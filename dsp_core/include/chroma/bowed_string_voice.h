@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 
 #include "chroma/svf.h"
 
@@ -16,13 +17,32 @@ struct Formant {
     float gain;
 };
 
+// Un intérprete de la sección: desafinación fija y nivel de su sierra.
+struct Player {
+    float cents;
+    float gain;
+};
+
 struct BowedStringPreset {
+    std::array<Player, 3> section;
+    float drift_cents; // Micro-deriva lenta e independiente de cada intérprete
+
     std::array<Formant, 4> formants; // Resonancias del cuerpo
     float body_dry;                  // Señal de cuerda que no pasa por el cuerpo
-    float rosin_level;               // Ruido de resina respecto a la cuerda
+
+    // Corte del paso bajo del arco, en múltiplos de la fundamental: arco sin
+    // apoyo y arco a fondo. Nunca supera bow_max_hz.
+    float bow_track_soft;
+    float bow_track_hard;
+    float bow_max_hz;
+
+    float rosin_level; // Fricción sostenida respecto a la cuerda
+    float rosin_bite;  // Refuerzo de la fricción en el ataque
     float rosin_hz;
+
     float attack_s;
     float release_s;
+    float grab_cents; // Desafinación inicial al agarrar la cuerda
     float vibrato_hz;
     float vibrato_cents;
     int lowest_midi;
@@ -31,23 +51,35 @@ struct BowedStringPreset {
 
 // Viola: Do3 a Mi6. Formantes aproximados (aire, madera, nasal y puente),
 // pendientes de ajuste fino de oído; no proceden de un instrumento medido.
+//
+// Los laterales suman menos que el centro (0.9 < 1) a propósito: así el batido
+// nunca anula la fundamental y la afinación media es exactamente la del centro.
 inline constexpr BowedStringPreset kViola{
-    .formants = {{{230.0f, 4.0f, 0.90f},
-                  {420.0f, 5.0f, 0.80f},
-                  {1000.0f, 3.0f, 0.70f},
-                  {2100.0f, 2.5f, 0.55f}}},
-    .body_dry = 0.28f,
-    .rosin_level = 0.10f,
-    .rosin_hz = 3200.0f,
+    .section = {{{0.0f, 1.0f}, {-5.5f, 0.45f}, {6.2f, 0.45f}}},
+    .drift_cents = 1.5f,
+    .formants = {{{230.0f, 3.0f, 0.70f},
+                  {420.0f, 3.5f, 0.55f},
+                  {1000.0f, 2.2f, 0.35f},
+                  {2100.0f, 2.0f, 0.22f}}},
+    .body_dry = 0.45f,
+    .bow_track_soft = 3.0f,
+    .bow_track_hard = 7.0f,
+    .bow_max_hz = 4500.0f,
+    .rosin_level = 0.05f,
+    .rosin_bite = 14.0f,
+    .rosin_hz = 2500.0f,
     .attack_s = 0.070f,
     .release_s = 0.060f,
+    .grab_cents = 10.0f,
     .vibrato_hz = 5.4f,
     .vibrato_cents = 11.0f,
     .lowest_midi = 48,
     .highest_midi = 88,
 };
 
-// Cuerda frotada: sierra PolyBLEP + ruido de resina -> 4 formantes -> envolvente.
+// Pequeña sección de cuerda frotada:
+//   3 sierras PolyBLEP desafinadas -> paso bajo del arco (2 polos, sigue la nota)
+//   + resina modulada por la cuerda -> 4 formantes -> envolvente.
 // La envolvente va al final para que apagar la voz nunca corte las resonancias.
 class BowedStringVoice {
 public:
@@ -57,16 +89,40 @@ public:
         fade_step_ = static_cast<float>(1.0 / (0.005 * sample_rate));
     }
 
+    // `seed` fija el ruido y las pequeñas diferencias de vibrato y agarre entre
+    // voces, de modo que el render es reproducible.
     void start(const BowedStringPreset& preset, int midi, float velocity, std::uint64_t gate_samples,
                std::uint32_t seed) noexcept {
+        rng_ = (seed * 2654435761u) | 1u; // xorshift no admite estado 0
+
         const double hz = 440.0 * std::exp2((midi - 69) / 12.0);
         base_increment_ = hz / sample_rate_;
-        phase_ = 0.5; // La sierra vale 0 aquí
-        vibrato_phase_ = 0.0f;
-        vibrato_increment_ = static_cast<float>(preset.vibrato_hz / sample_rate_);
-        vibrato_depth_ = static_cast<float>(std::exp2(preset.vibrato_cents / 1200.0) - 1.0);
+        for (std::size_t i = 0; i < players_.size(); ++i) {
+            Oscillator& player = players_[i];
+            player.gain = preset.section[i].gain;
+            player.ratio = std::exp2(preset.section[i].cents / 1200.0);
+            player.phase = 0.5 + 0.499 * noise();
+            player.drift_phase = 0.5f + 0.499f * noise();
+            // De 0.15 a 0.45 Hz: cada intérprete deriva a su propio ritmo.
+            player.drift_increment =
+                static_cast<float>((0.30 + 0.15 * noise()) * kControlInterval / sample_rate_);
+        }
+        drift_depth_ = cents_to_ratio(preset.drift_cents);
+        vibrato_phase_ = 0.5f + 0.499f * noise();
+        vibrato_increment_ =
+            static_cast<float>(preset.vibrato_hz / sample_rate_) * (1.0f + 0.07f * noise());
+        vibrato_depth_ = cents_to_ratio(preset.vibrato_cents) * (1.0f + 0.15f * noise());
         vibrato_amount_ = 0.0f;
         vibrato_coef_ = smoothing(0.25);
+        // Con tau = 12 ms, a los 35 ms queda ~5 % del agarre (medio cent).
+        grab_ = -cents_to_ratio(preset.grab_cents) * (1.0f + 0.2f * noise());
+        grab_coef_ = smoothing(0.012);
+
+        bow_filter_.reset();
+        bow_soft_hz_ = preset.bow_track_soft * hz;
+        bow_range_hz_ = (preset.bow_track_hard - preset.bow_track_soft) * hz;
+        bow_max_hz_ = preset.bow_max_hz;
+        control_count_ = 0;
 
         for (std::size_t i = 0; i < formants_.size(); ++i) {
             formants_[i].set(preset.formants[i].hz, preset.formants[i].q, sample_rate_);
@@ -75,12 +131,15 @@ public:
         }
         body_dry_ = preset.body_dry;
 
-        rosin_filter_.set(preset.rosin_hz, 0.8, sample_rate_);
+        rosin_filter_.set(preset.rosin_hz, 1.5, sample_rate_); // Banda de ~1.8 a 3.5 kHz
         rosin_filter_.reset();
         rosin_level_ = preset.rosin_level;
-        bite_ = 1.0f;
-        bite_coef_ = smoothing(0.040);
-        rng_ = (seed * 2654435761u) | 1u; // xorshift no admite estado 0
+        // Junto con la rampa del ataque, la fricción alcanza su pico hacia los 40 ms.
+        bite_ = preset.rosin_bite;
+        bite_coef_ = smoothing(0.030);
+        friction_ = 0.0f;
+        friction_coef_ = static_cast<float>(
+            1.0 - std::exp(-2.0 * std::numbers::pi * std::min(3.0 * base_increment_, 0.25)));
 
         gain_ = 0.22f * std::clamp(velocity, 0.0f, 1.0f);
         attack_step_ = static_cast<float>(1.0 / (preset.attack_s * sample_rate_));
@@ -103,29 +162,48 @@ public:
     bool is_fading() const noexcept { return stage_ == Stage::Fade; }
     float envelope() const noexcept { return envelope_; }
 
-    void render_add(float* out, std::uint32_t frames) noexcept {
+    // `expression` en [0, 1], ya suavizada y con un valor por muestra: aquí solo
+    // cambia el timbre (presión del arco); el volumen lo aplica la capa.
+    void render_add(float* out, const float* expression, std::uint32_t frames) noexcept {
         for (std::uint32_t i = 0; i < frames && stage_ != Stage::Idle; ++i) {
-            out[i] += next_sample();
+            out[i] += next_sample(expression[i]);
         }
     }
 
 private:
     enum class Stage : std::uint8_t { Idle, Attack, Sustain, Release, Fade };
 
+    // Cada cuántas muestras se actualizan la deriva y el paso bajo del arco. Se
+    // cuenta desde el inicio de la nota: no depende del tamaño de bloque.
+    static constexpr std::uint32_t kControlInterval = 16;
+
+    struct Oscillator {
+        double phase = 0.0;
+        double ratio = 1.0;   // Desafinación fija
+        double current = 1.0; // Desafinación con la deriva incluida
+        float gain = 0.0f;
+        float drift_phase = 0.0f, drift_increment = 0.0f;
+    };
+
     float smoothing(double seconds) const noexcept {
         return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * sample_rate_)));
     }
 
-    static float poly_blep(float phase, float increment) noexcept {
+    static float cents_to_ratio(float cents) noexcept {
+        return static_cast<float>(std::exp2(cents / 1200.0) - 1.0);
+    }
+
+    // Sierra PolyBLEP evaluada en una fase cualquiera de [0, 1).
+    static float saw(float phase, float increment) noexcept {
+        float value = 2.0f * phase - 1.0f;
         if (phase < increment) {
             const float t = phase / increment;
-            return t + t - t * t - 1.0f;
-        }
-        if (phase > 1.0f - increment) {
+            value -= t + t - t * t - 1.0f;
+        } else if (phase > 1.0f - increment) {
             const float t = (phase - 1.0f) / increment;
-            return t * t + t + t + 1.0f;
+            value -= t * t + t + t + 1.0f;
         }
-        return 0.0f;
+        return value;
     }
 
     float noise() noexcept {
@@ -166,47 +244,74 @@ private:
         if (is_held() && --gate_ == 0) stage_ = Stage::Release;
     }
 
-    float next_sample() noexcept {
-        advance_envelope();
-
+    double next_increment() noexcept {
         // El vibrato entra poco a poco, como al asentar la nota.
         vibrato_amount_ += vibrato_coef_ * (1.0f - vibrato_amount_);
         vibrato_phase_ += vibrato_increment_;
         if (vibrato_phase_ >= 1.0f) vibrato_phase_ -= 1.0f;
-        const double increment =
-            base_increment_ *
-            (1.0 + vibrato_depth_ * vibrato_amount_ * parabolic_sine(vibrato_phase_));
+        grab_ -= grab_ * grab_coef_;
+        return base_increment_ *
+               (1.0 + vibrato_depth_ * vibrato_amount_ * parabolic_sine(vibrato_phase_) + grab_);
+    }
 
-        phase_ += increment;
-        if (phase_ >= 1.0) phase_ -= 1.0;
-        const float phase = static_cast<float>(phase_);
-        const float saw = 2.0f * phase - 1.0f - poly_blep(phase, static_cast<float>(increment));
+    void update_control(float expression) noexcept {
+        for (auto& player : players_) {
+            player.drift_phase += player.drift_increment;
+            if (player.drift_phase >= 1.0f) player.drift_phase -= 1.0f;
+            player.current =
+                player.ratio * (1.0 + drift_depth_ * parabolic_sine(player.drift_phase));
+        }
+        const double cutoff = bow_soft_hz_ + bow_range_hz_ * (envelope_ * expression);
+        bow_filter_.set(std::min(cutoff, bow_max_hz_), 0.6, sample_rate_);
+    }
 
-        // La resina suena más tras cada deslizamiento de la cuerda y en el ataque.
+    float next_sample(float expression) noexcept {
+        advance_envelope();
+        if (control_count_ == 0) update_control(expression);
+        control_count_ = (control_count_ + 1) % kControlInterval;
+
+        const double increment = next_increment();
+        float string = 0.0f;
+        for (auto& player : players_) {
+            const double step = increment * player.current;
+            player.phase += step;
+            if (player.phase >= 1.0) player.phase -= 1.0;
+            string += player.gain *
+                      saw(static_cast<float>(player.phase), static_cast<float>(step));
+        }
+
+        // La resina se oye cuando la cuerda desliza: su amplitud sigue, suavizada,
+        // a la propia oscilación.
+        friction_ += friction_coef_ * (std::abs(string) - friction_);
         bite_ -= bite_ * bite_coef_;
-        const float slip = (1.0f - phase) * (1.0f - phase);
-        const float rosin = rosin_filter_.bandpass(noise()) * rosin_level_ *
-                            (0.4f + 1.2f * slip) * (1.0f + 2.5f * bite_);
+        const float rosin = rosin_filter_.bandpass(noise()) * rosin_level_ * (1.0f + bite_) *
+                            (0.15f + 1.4f * friction_);
 
-        const float string = saw + rosin;
-        float body = body_dry_ * string;
+        const float excitation = bow_filter_.lowpass(string) + rosin;
+        float body = body_dry_ * excitation;
         for (std::size_t i = 0; i < formants_.size(); ++i) {
-            body += formant_gains_[i] * formants_[i].bandpass(string);
+            body += formant_gains_[i] * formants_[i].bandpass(excitation);
         }
         return body * envelope_ * gain_;
     }
 
     double sample_rate_ = 48000.0;
     double base_increment_ = 0.0;
-    double phase_ = 0.0;
+    std::array<Oscillator, 3> players_{};
+    float drift_depth_ = 0.0f;
     float vibrato_phase_ = 0.0f, vibrato_increment_ = 0.0f, vibrato_depth_ = 0.0f;
     float vibrato_amount_ = 0.0f, vibrato_coef_ = 0.0f;
+    float grab_ = 0.0f, grab_coef_ = 0.0f;
+    Svf bow_filter_;
+    double bow_soft_hz_ = 0.0, bow_range_hz_ = 0.0, bow_max_hz_ = 0.0;
+    std::uint32_t control_count_ = 0;
     std::array<Svf, 4> formants_{};
     std::array<float, 4> formant_gains_{};
     float body_dry_ = 0.0f;
     Svf rosin_filter_;
     float rosin_level_ = 0.0f;
     float bite_ = 0.0f, bite_coef_ = 0.0f;
+    float friction_ = 0.0f, friction_coef_ = 0.0f;
     std::uint32_t rng_ = 1;
     float gain_ = 0.0f;
     float envelope_ = 0.0f, attack_step_ = 0.0f, release_coef_ = 0.0f, fade_step_ = 0.0f;

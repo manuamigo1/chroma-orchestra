@@ -67,6 +67,7 @@ private:
         std::uint64_t order = 0;
     };
 
+    float master_gain(float left, float right) noexcept;
     void read_modulation(bool snap) noexcept;
     void schedule(Layer& layer) const noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
@@ -83,6 +84,8 @@ private:
     std::uint64_t note_counter_ = 0;
     std::uint32_t control_phase_ = 0;
     bool was_playing_ = false;
+    float limiter_level_ = 0.0f, limiter_attack_ = 1.0f, limiter_release_ = 1.0f;
+    float limiter_gain_ = 1.0f, limiter_smoothing_ = 1.0f;
 
     std::atomic<bool> playing_{false};
     std::array<LayerModulation, kMaxLayers> modulation_{};

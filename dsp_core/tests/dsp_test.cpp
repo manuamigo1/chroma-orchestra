@@ -127,12 +127,14 @@ std::unique_ptr<Engine> make_viola_engine(double sample_rate = kSampleRate) {
     return engine;
 }
 
-// Barrido 0 -> 1 -> 0 durante los 8 segundos.
+// Filtro abierto y poca reverb hasta el segundo 3; después el filtro hace
+// 1 -> 0.15 -> 1 mientras la reverb sube, hasta el segundo 8.
 void sweep(Engine& engine, std::uint32_t frame) {
-    const float t = static_cast<float>(frame) / static_cast<float>(kRenderFrames);
-    const float value = 1.0f - std::abs(2.0f * t - 1.0f);
-    engine.modulation(0).filter_cutoff = value;
-    engine.modulation(0).reverb_send = value;
+    const float t = static_cast<float>(frame) / static_cast<float>(kSampleRate);
+    const float progress = std::max(0.0f, (t - 3.0f) / 5.0f);
+    const float closing = 1.0f - std::abs(2.0f * progress - 1.0f);
+    engine.modulation(0).filter_cutoff = 1.0f - 0.85f * closing;
+    engine.modulation(0).reverb_send = 0.12f + 0.48f * progress;
     if (frame == kStopFrame) engine.set_playing(false);
 }
 
@@ -200,7 +202,9 @@ double midi_hz(double midi) { return 440.0 * std::exp2((midi - 69.0) / 12.0); }
 
 // --- Detector de clicks ---------------------------------------------------------
 // Pico de la tercera diferencia (resalta discontinuidades) en ventanas de 10 ms,
-// comparado con la mediana de las 10 ventanas anteriores y de las 10 siguientes.
+// comparado con la mediana de las 10 ventanas anteriores, de las 10 siguientes y
+// de las 5 centradas en ella. Un click ocupa una o dos ventanas, así que no altera
+// esta última; un cambio musical de brillo dura más y sí la eleva.
 
 struct ClickReport {
     double ratio = 0.0;
@@ -229,7 +233,8 @@ ClickReport worst_click(const std::vector<float>& x, double sr) {
     for (std::size_t i = 0; i < peaks.size(); ++i) {
         const double before = median(i > 10 ? i - 10 : 0, i);
         const double after = median(i + 1, std::min(i + 11, peaks.size()));
-        const double ratio = peaks[i] / std::max({before, after, 1.0e-3});
+        const double around = median(i > 2 ? i - 2 : 0, std::min(i + 3, peaks.size()));
+        const double ratio = peaks[i] / std::max({before, after, around, 1.0e-3});
         if (ratio > worst.ratio) worst = {ratio, static_cast<double>(i * window) / sr};
     }
     return worst;
@@ -287,22 +292,47 @@ void test_svf() {
           "SVF: paso bajo correcto", text("50 Hz %.3f, corte %.3f (Q 0.9), 8 kHz %.4f", low, corner, high));
 }
 
-std::vector<float> render_voice(int midi, double sr, float vibrato_cents) {
+// Un solo intérprete, sin resina, vibrato, agarre ni deriva: aísla cada elemento.
+BowedStringPreset plain_viola() {
     BowedStringPreset preset = kViola;
-    preset.vibrato_cents = vibrato_cents;
+    preset.section = {{{0.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}}};
+    preset.drift_cents = 0.0f;
+    preset.rosin_level = 0.0f;
+    preset.vibrato_cents = 0.0f;
+    preset.grab_cents = 0.0f;
+    return preset;
+}
+
+std::vector<float> render_frames(BowedStringVoice& voice, std::size_t frames, float expression = 0.8f) {
+    std::vector<float> out(frames);
+    const std::vector<float> bow(frames, expression);
+    voice.render_add(out.data(), bow.data(), static_cast<std::uint32_t>(frames));
+    return out;
+}
+
+// Un segundo de una nota sostenida, desde el inicio del ataque.
+std::vector<float> render_note(const BowedStringPreset& preset, int midi, float expression = 0.8f,
+                               std::uint32_t seed = 1, double sr = kSampleRate) {
     BowedStringVoice voice;
     voice.prepare(sr);
-    voice.start(preset, midi, 0.8f, static_cast<std::uint64_t>(10 * sr), 1);
-    std::vector<float> out(static_cast<std::size_t>(sr));
-    voice.render_add(out.data(), static_cast<std::uint32_t>(out.size()));
-    return {out.begin() + static_cast<std::ptrdiff_t>(0.4 * sr), out.end()};
+    voice.start(preset, midi, 0.8f, static_cast<std::uint64_t>(10 * sr), seed);
+    return render_frames(voice, static_cast<std::size_t>(sr), expression);
+}
+
+// Zona estable de la nota, 150 ms después del ataque.
+std::vector<float> render_voice(int midi, double sr) {
+    BowedStringPreset preset = plain_viola();
+    preset.rosin_level = kViola.rosin_level;
+    preset.grab_cents = kViola.grab_cents;
+    const auto out = render_note(preset, midi, 0.8f, 1, sr);
+    return {out.begin() + static_cast<std::ptrdiff_t>(0.15 * sr), out.end()};
 }
 
 void test_tuning() {
     double worst = 0.0;
     for (double sr : {44100.0, 48000.0, 96000.0}) {
         for (int midi = kViola.lowest_midi; midi <= kViola.highest_midi; midi += 4) {
-            const double error = cents(measure_hz(render_voice(midi, sr, 0.0f), sr), midi_hz(midi));
+            const double error = cents(measure_hz(render_voice(midi, sr), sr), midi_hz(midi));
             if (std::abs(error) > std::abs(worst)) worst = error;
         }
     }
@@ -310,12 +340,14 @@ void test_tuning() {
           text("peor error %+.3f cents (limite 1)", worst));
 
     // Control: la misma voz medida contra una referencia desafinada 5 cents.
-    const double control = cents(measure_hz(render_voice(60, kSampleRate, 0.0f), kSampleRate), midi_hz(60.05));
+    const double control = cents(measure_hz(render_voice(60, kSampleRate), kSampleRate), midi_hz(60.05));
     check(std::abs(control + 5.0) < 1.0, "  control: el detector mide un desvio de 5 cents",
           text("%+.3f cents", control));
 
     // Cadena completa armonía -> reloj -> voz, promediando un ciclo de vibrato.
     LayerConfig layer;
+    layer.preset = plain_viola();
+    layer.preset.vibrato_cents = kViola.vibrato_cents;
     layer.pattern.add({0.0, 4.0, {}, 0.8f});
     auto engine = std::make_unique<Engine>();
     engine->prepare();
@@ -327,6 +359,168 @@ void test_tuning() {
                                220.0);
     check(std::abs(error) < 5.0, "Afinacion: fundamental de Am en el motor completo = La3, con vibrato",
           text("%+.2f cents", error));
+}
+
+double rms(const std::vector<float>& x, double from_s, double to_s) {
+    double sum = 0.0;
+    const auto from = static_cast<std::size_t>(from_s * kSampleRate);
+    const auto to = static_cast<std::size_t>(to_s * kSampleRate);
+    for (std::size_t i = from; i < to; ++i) sum += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(sum / static_cast<double>(to - from));
+}
+
+double db(double ratio) { return 20.0 * std::log10(ratio); }
+
+// Brillo: nivel de la segunda diferencia respecto a la señal. Pesa los armónicos
+// altos, que son los que mueve el paso bajo del arco.
+double brightness_db(const std::vector<float>& x, double from_s, double to_s) {
+    std::vector<float> d(x.size());
+    for (std::size_t i = 2; i < x.size(); ++i) d[i] = x[i] - 2.0f * x[i - 1] + x[i - 2];
+    return db(rms(d, from_s, to_s) / rms(x, from_s, to_s));
+}
+
+void test_bow() {
+    const BowedStringPreset dry = plain_viola();
+
+    // Espectro de la excitación, sin cuerpo: cada armónico debe ser más débil que
+    // el anterior. Una onda de pulso tendría ceros y mesetas.
+    BowedStringPreset bare = dry;
+    bare.body_dry = 1.0f;
+    for (auto& formant : bare.formants) formant.gain = 0.0f;
+    const auto harmonic = [](const std::vector<float>& x, int n) {
+        return std::abs(project(x.data() + 12000, 24000, n * midi_hz(57), kSampleRate, 0.0));
+    };
+    const auto excitation = render_note(bare, 57);
+    double smallest_drop = 1.0e9, largest_drop = 0.0;
+    for (int n = 1; n < 20; ++n) {
+        const double drop = db(harmonic(excitation, n) / harmonic(excitation, n + 1));
+        smallest_drop = std::min(smallest_drop, drop);
+        largest_drop = std::max(largest_drop, drop);
+    }
+    const double slope = db(harmonic(excitation, 5) / harmonic(excitation, 10));
+    check(smallest_drop > 0.0 && largest_drop < 8.0, "Arco: armonicos siempre decrecientes, sin ceros de pulso",
+          text("caida entre vecinos de %.1f a %.1f dB", smallest_drop, largest_drop));
+    check(slope > 9.0, "Arco: caida mas dulce que la sierra cruda (6 dB/oct)",
+          text("%.1f dB del armonico 5 al 10", slope));
+
+    // Sección: tres afinaciones distintas (8 s dan resolución de sobra a 880 Hz).
+    BowedStringPreset section = dry;
+    section.section = kViola.section;
+    const auto render_long = [](const BowedStringPreset& preset, int midi) {
+        BowedStringVoice voice;
+        voice.prepare(kSampleRate);
+        voice.start(preset, midi, 0.8f, 480000 * 2, 1);
+        return render_frames(voice, 9 * 48000);
+    };
+    const auto chord = render_long(section, 81);
+    const auto line = [&](double offset_cents) {
+        return std::abs(project(chord.data() + 24000, 8 * 48000, midi_hz(81.0 + offset_cents / 100.0), kSampleRate, 0.0));
+    };
+    const double centre = line(0.0), flat = line(-5.5) / centre, sharp = line(6.2) / centre;
+    const double gap = std::max(line(-2.75), line(3.1)) / centre;
+    check(std::abs(flat - 0.45) < 0.03 && std::abs(sharp - 0.45) < 0.03 && gap < 0.05,
+          "Seccion: tres violas en 0, -5.5 y +6.2 cents",
+          text("niveles %.2f y %.2f respecto al centro; entre ellas %.3f", flat, sharp, gap));
+
+    // Afinación media de la sección completa, con deriva: avance de fase en 8 s.
+    section.drift_cents = kViola.drift_cents;
+    double worst_mean = 0.0;
+    for (const int midi : {48, 57, 69, 81}) {
+        const auto x = render_long(section, midi);
+        const std::size_t hop = 1200, window = 4800;
+        double previous = 0.0, phase = 0.0;
+        std::size_t hops = 0;
+        for (std::size_t from = 24000; from + window <= x.size(); from += hop, ++hops) {
+            const double now = std::arg(project(x.data() + from, window, midi_hz(midi), kSampleRate,
+                                                static_cast<double>(from) / kSampleRate));
+            if (hops > 0) phase += std::remainder(now - previous, 2.0 * std::numbers::pi);
+            previous = now;
+        }
+        const double seconds = static_cast<double>((hops - 1) * hop) / kSampleRate;
+        const double error = cents(midi_hz(midi) + phase / (2.0 * std::numbers::pi * seconds), midi_hz(midi));
+        if (std::abs(error) > std::abs(worst_mean)) worst_mean = error;
+    }
+    check(std::abs(worst_mean) < 1.5, "Seccion: afinacion media con ensemble y deriva",
+          text("peor media %+.2f cents (limite 1.5)", worst_mean));
+
+    // Brillo: crece al apretar el arco y es menor al inicio del ataque y en el release.
+    const double soft = brightness_db(render_note(dry, 57, 0.1f), 0.3, 0.8);
+    const double hard = brightness_db(render_note(dry, 57, 1.0f), 0.3, 0.8);
+    BowedStringVoice voice;
+    voice.prepare(kSampleRate);
+    voice.start(dry, 57, 0.8f, 24000, 1);
+    const auto shape = render_frames(voice, 48000);
+    const double onset = brightness_db(shape, 0.005, 0.020), held = brightness_db(shape, 0.3, 0.45),
+                 tail = brightness_db(shape, 0.60, 0.68);
+    check(hard > soft + 3.0, "Arco: expression abre el timbre", text("%.1f -> %.1f dB", soft, hard));
+    check(held > onset + 2.0 && held > tail + 2.0, "Arco: ataque y release mas oscuros",
+          text("%.1f / %.1f / %.1f dB", onset, held, tail));
+
+    // Resina aislada: la voz es lineal respecto a ella, así que basta restar.
+    BowedStringPreset rosin = dry;
+    rosin.rosin_level = kViola.rosin_level;
+    const auto with = render_note(rosin, 57), without = render_note(dry, 57);
+    std::vector<float> friction(with.size());
+    for (std::size_t i = 0; i < with.size(); ++i) friction[i] = with[i] - without[i];
+    double loudest = 0.0, loudest_at = 0.0;
+    for (double t = 0.0; t < 0.5; t += 0.005) {
+        const double level = rms(friction, t, t + 0.015);
+        if (level > loudest) {
+            loudest = level;
+            loudest_at = t + 0.0075;
+        }
+    }
+    const double sustained = rms(friction, 0.4, 0.9);
+    check(loudest_at > 0.020 && loudest_at < 0.060 && loudest > 2.0 * sustained,
+          "Arco: mordida de resina en el ataque",
+          text("pico a %.0f ms, %.1f dB sobre el sostenido", 1000 * loudest_at, db(loudest / sustained)));
+    std::printf("[INFO] Resina frente a cuerda: %.1f dB en el ataque, %.1f dB en el sostenido\n",
+                db(loudest / rms(without, loudest_at - 0.0075, loudest_at + 0.0075)),
+                db(sustained / rms(without, 0.4, 0.9)));
+
+    // Agarre: desfase acumulado frente a una gemela sin agarre. Su derivada es el
+    // desvío de afinación, sin que influyan los filtros, idénticos en ambas.
+    BowedStringPreset grab = dry;
+    grab.grab_cents = kViola.grab_cents;
+    const int high = 88; // Muchos ciclos dentro del ataque
+    const auto grabbed = render_note(grab, high), straight = render_note(dry, high);
+    const auto detune = [&](double at_s) {
+        constexpr double kHop = 0.003;
+        const auto relative_phase = [&](double t) {
+            const auto from = static_cast<std::size_t>(t * kSampleRate);
+            return std::arg(project(grabbed.data() + from, 384, midi_hz(high), kSampleRate, t) *
+                            std::conj(project(straight.data() + from, 384, midi_hz(high), kSampleRate, t)));
+        };
+        const double hz = std::remainder(relative_phase(at_s + kHop) - relative_phase(at_s), 2.0 * std::numbers::pi) /
+                          (2.0 * std::numbers::pi * kHop);
+        return cents(midi_hz(high) + hz, midi_hz(high));
+    };
+    const double early = detune(0.001), settled = detune(0.045);
+    check(early < -3.0 && early > -12.0 && std::abs(settled) < 1.0, "Arco: agarre de afinacion que se estabiliza",
+          text("%+.1f cents a ~7 ms, %+.2f cents a ~50 ms", early, settled));
+
+    // Descorrelación: la fase relativa entre dos voces con la misma nota debe
+    // oscilar. Un desfase inicial constante no cuenta como movimiento.
+    BowedStringPreset vibrato = dry;
+    vibrato.vibrato_cents = kViola.vibrato_cents;
+    const auto phase_drift = [&](const BowedStringPreset& preset, std::uint32_t seed) {
+        const auto a = render_note(preset, 69, 0.8f, 1), b = render_note(preset, 69, 0.8f, seed);
+        double previous = 0.0, phase = 0.0, low = 0.0, high_phase = 0.0;
+        for (int k = 0; k < 50; ++k) {
+            const double t = 0.4 + 0.01 * k;
+            const auto from = static_cast<std::size_t>(t * kSampleRate);
+            const double now = std::arg(project(a.data() + from, 960, 440.0, kSampleRate, t) *
+                                        std::conj(project(b.data() + from, 960, 440.0, kSampleRate, t)));
+            if (k > 0) phase += std::remainder(now - previous, 2.0 * std::numbers::pi);
+            previous = now;
+            low = std::min(low, phase);
+            high_phase = std::max(high_phase, phase);
+        }
+        return high_phase - low;
+    };
+    const double moving = phase_drift(vibrato, 2), fixed = phase_drift(dry, 2);
+    check(moving > 0.2 && fixed < 0.01, "Arco: vibrato descorrelacionado entre voces",
+          text("la fase relativa oscila %.2f rad (sin vibrato: %.4f)", moving, fixed));
 }
 
 void test_timing() {
@@ -367,10 +561,10 @@ void test_clicks(const std::vector<float>& reference) {
 
     // Control: un escalón pequeño insertado en la zona más brillante del render.
     std::vector<float> damaged = reference;
-    for (std::size_t i = 2 * 192000 + 200; i < damaged.size(); ++i) damaged[i] += 0.1f;
+    for (std::size_t i = 2 * 192000 + 200; i < damaged.size(); ++i) damaged[i] += 0.03f;
     const ClickReport control = worst_click(channel(damaged, 0), kSampleRate);
     check(control.ratio > kClickThreshold && std::abs(control.seconds - 4.0) < 0.02,
-          "  control: el detector encuentra un escalon de 0.1",
+          "  control: el detector encuentra un escalon de 0.03",
           text("ratio %.2f en %.2f s", control.ratio, control.seconds));
 
     // Saltos bruscos de todos los parámetros y paradas a mitad de nota.
@@ -397,16 +591,13 @@ void test_transitions() {
             BowedStringVoice voice;
             voice.prepare(kSampleRate);
             voice.start(kViola, 57, 1.0f, 480000, 1);
-            std::vector<float> lead(at);
-            voice.render_add(lead.data(), at);
+            const auto lead = render_frames(voice, at);
             BowedStringVoice twin = voice;
             if (action == Action::Release) voice.release();
             if (action == Action::Steal) voice.steal();
             if (action == Action::HardCut) voice.prepare(kSampleRate);
 
-            std::vector<float> a(48000), b(48000);
-            voice.render_add(a.data(), 48000);
-            twin.render_add(b.data(), 48000);
+            const auto a = render_frames(voice, 48000), b = render_frames(twin, 48000);
             const double level = peak(lead);
             worst = std::max(worst, std::abs(static_cast<double>(a[0]) - b[0]) / level);
             // El final también debe llegar a cero sin escalón.
@@ -464,29 +655,61 @@ void test_bad_modulation() {
 
 // 12 capas x 6 notas = 72 notas pedidas a la vez y renovadas cada medio beat.
 void test_voice_limit() {
-    auto engine = std::make_unique<Engine>();
-    engine->prepare();
-    for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
-        LayerConfig layer;
-        for (int n = 0; n < 6; ++n) {
-            const double start = 0.5 * n + 0.04 * static_cast<double>(l);
-            layer.pattern.add({start, 3.0, {NoteRef::ChordTone, n, 0, 0}, 0.8f});
-        }
-        engine->set_layer(l, layer);
-    }
-    engine->set_playing(true);
+    // Varios niveles: el limitador debe ser limpio en todos, no solo en un volumen concreto.
     int most = 0;
-    const auto begin = std::chrono::steady_clock::now();
-    const auto out = render(*engine, kRenderFrames, {256}, [&](Engine& e, std::uint32_t) {
-        most = std::max(most, e.feedback().active_voices.load());
-    });
-    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+    float full_peak = 0.0f;
+    bool finite = true;
+    double load = 0.0;
+    ClickReport worst;
+    for (const float velocity : {0.3f, 0.45f, 0.6f, 0.8f, 1.0f}) {
+        auto engine = std::make_unique<Engine>();
+        engine->prepare();
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            LayerConfig layer;
+            for (int n = 0; n < 6; ++n) {
+                const double start = 0.5 * n + 0.04 * static_cast<double>(l);
+                layer.pattern.add({start, 3.0, {NoteRef::ChordTone, n, 0, 0}, velocity});
+            }
+            engine->set_layer(l, layer);
+        }
+        engine->set_playing(true);
+        const auto begin = std::chrono::steady_clock::now();
+        const auto out = render(*engine, kRenderFrames, {256}, [&](Engine& e, std::uint32_t) {
+            most = std::max(most, e.feedback().active_voices.load());
+        });
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+        load = std::max(load, 100.0 * elapsed.count() / 8.0);
+        finite &= all_finite(out);
+        full_peak = std::max(full_peak, peak(out));
+        for (const std::size_t side : {0u, 1u}) {
+            const ClickReport report = worst_click(channel(out, side), kSampleRate);
+            if (report.ratio > worst.ratio) worst = report;
+        }
+    }
     check(most == static_cast<int>(Engine::kMaxVoices), "Voces: tope global de 24 con 72 notas pedidas",
           text("maximo %d", most));
-    check(all_finite(out), "Voces: sin NaN/Inf a plena carga");
-    check_no_clicks(out, "Clicks: robo continuo de voces");
-    std::printf("[INFO] Plena carga (12 capas, 24 voces): pico %.2f, %.1f %% de un nucleo\n", peak(out),
-                100.0 * elapsed.count() / 8.0);
+    check(finite, "Voces: sin NaN/Inf a plena carga");
+    check(worst.ratio < kClickThreshold, "Clicks: robo continuo de voces y limitador, a 5 niveles",
+          text("peor ratio %.2f en %.2f s (umbral %.1f)", worst.ratio, worst.seconds, kClickThreshold));
+    std::printf("[INFO] Plena carga (12 capas, 24 voces): %.1f %% de un nucleo\n", load);
+
+    // Peor caso: además, todas las modulaciones al máximo desde el principio.
+    auto loud = std::make_unique<Engine>();
+    for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+        LayerConfig layer;
+        for (int n = 0; n < 6; ++n) layer.pattern.add({0.0, 3.9, {NoteRef::ChordTone, n, 0, 0}, 1.0f});
+        loud->set_layer(l, layer);
+        loud->modulation(l).filter_cutoff = 1.0f;
+        loud->modulation(l).reverb_send = 1.0f;
+        loud->modulation(l).expression = 1.0f;
+    }
+    loud->prepare();
+    loud->set_playing(true);
+    const auto extreme = render(*loud, 4 * 48000, {256});
+    const float extreme_peak = peak(extreme);
+    check(full_peak < 1.0f && extreme_peak < 1.0f, "Master: plena carga por debajo de 0 dBFS",
+          text("%.2f dBFS; con todo al maximo %.2f dBFS", db(full_peak), db(extreme_peak)));
+    check_no_clicks(extreme, "Clicks: limitador con ataque simultaneo de todas las capas");
 
     // Vientos: con max_polyphony = 1 solo queda una nota sostenida.
     LayerConfig mono_layer = viola_layer();
@@ -504,7 +727,7 @@ void test_voice_limit() {
 }
 
 void test_sweep_is_audible(const std::vector<float>& reference) {
-    // Proporción de energía por encima de ~3 kHz (primera diferencia frente a señal).
+    // Primera diferencia frente a señal, en dos segundos con el mismo material.
     const auto brightness = [&](double from_s, double to_s) {
         double hf = 0.0, all = 0.0;
         for (auto i = static_cast<std::size_t>(from_s * kSampleRate); i < static_cast<std::size_t>(to_s * kSampleRate); ++i) {
@@ -514,8 +737,8 @@ void test_sweep_is_audible(const std::vector<float>& reference) {
         }
         return 10.0 * std::log10(hf / all);
     };
-    const double start = brightness(0.1, 0.6), middle = brightness(3.8, 4.3), end = brightness(7.1, 7.6);
-    check(middle > start + 3.0 && middle > end + 3.0, "Barrido: el brillo sube y vuelve a bajar",
+    const double start = brightness(1.0, 2.0), middle = brightness(5.0, 6.0), end = brightness(7.0, 7.6);
+    check(start > middle + 2.0 && end > middle + 2.0, "Barrido: el brillo baja y vuelve a subir",
           text("%.1f / %.1f / %.1f dB", start, middle, end));
 
     double side = 0.0;
@@ -572,6 +795,7 @@ int main(int argc, char** argv) {
     test_harmony();
     test_svf();
     test_tuning();
+    test_bow();
     test_timing();
 
     auto engine = make_viola_engine();
@@ -580,6 +804,9 @@ int main(int argc, char** argv) {
     const float p = peak(reference);
     check(p < 1.0f && p > 0.1f, "Senal: sin clipping y con nivel util",
           text("pico %.3f (%.1f dBFS)", p, 20.0 * std::log10(p)));
+    // El limitador solo puede actuar tras una entrada mayor que su umbral, que
+    // saldría sin atenuar. Un pico menor demuestra que no ha intervenido.
+    check(p < 0.5f, "Master: una sola capa no activa el limitador");
 
     test_block_invariance(reference);
     test_clicks(reference);

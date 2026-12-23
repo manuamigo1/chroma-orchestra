@@ -13,10 +13,31 @@ constexpr double kMinCutoffHz = 350.0;
 constexpr double kMaxCutoffHz = 12000.0;
 constexpr double kFilterQ = 0.9;
 
+// Bus maestro. Por debajo de kLimiterThreshold es totalmente lineal. El margen
+// hasta kSaturationKnee deja pasar limpios los picos que el limitador aún no ha
+// frenado; si ambos coinciden, la saturación los recorta y se oyen como clicks.
+constexpr float kMasterGain = 0.85f;      // Headroom: -1.4 dB
+constexpr float kLimiterThreshold = 0.50f; // -6 dBFS
+constexpr float kSaturationKnee = 0.70f;   // -3.1 dBFS
+constexpr float kCeiling = 0.98f;          // -0.2 dBFS: la salida nunca lo supera
+constexpr double kLimiterAttackSeconds = 0.001;
+constexpr double kLimiterReleaseSeconds = 0.150;
+constexpr double kLimiterSmoothingSeconds = 0.001;
+
 float read_unit(const std::atomic<float>& parameter) noexcept {
     const float value = parameter.load(std::memory_order_relaxed);
     if (!(value > 0.0f)) return 0.0f; // También descarta NaN
     return std::min(value, 1.0f);
+}
+
+// Última red de seguridad: recta hasta el codo y tanh hacia el techo, con
+// pendiente continua en la unión.
+float soft_clip(float x) noexcept {
+    const float magnitude = std::abs(x);
+    if (magnitude <= kSaturationKnee) return x;
+    constexpr float kRoom = kCeiling - kSaturationKnee;
+    return std::copysign(
+        kSaturationKnee + kRoom * std::tanh((magnitude - kSaturationKnee) / kRoom), x);
 }
 
 int fold_into_range(int midi, const BowedStringPreset& preset) noexcept {
@@ -41,6 +62,14 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.loop = 0;
         schedule(layer);
     }
+    const auto coefficient = [sample_rate](double seconds) {
+        return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * sample_rate)));
+    };
+    limiter_level_ = 0.0f;
+    limiter_attack_ = coefficient(kLimiterAttackSeconds);
+    limiter_release_ = coefficient(kLimiterReleaseSeconds);
+    limiter_smoothing_ = coefficient(kLimiterSmoothingSeconds);
+    limiter_gain_ = 1.0f;
     read_modulation(true);
     note_counter_ = 0;
     control_phase_ = 0;
@@ -174,19 +203,35 @@ void Engine::update_filters() noexcept {
     }
 }
 
+// Limitador estéreo enlazado: ataque rápido, recuperación lenta y sin latencia.
+// La ganancia se suaviza aparte porque su pendiente cambia de golpe al cruzar el
+// umbral, y ese quiebro se oye como un click leve.
+float Engine::master_gain(float left, float right) noexcept {
+    const float level = std::max(std::abs(left), std::abs(right));
+    limiter_level_ +=
+        (level > limiter_level_ ? limiter_attack_ : limiter_release_) * (level - limiter_level_);
+    const float target =
+        limiter_level_ > kLimiterThreshold ? kLimiterThreshold / limiter_level_ : 1.0f;
+    limiter_gain_ += limiter_smoothing_ * (target - limiter_gain_);
+    return limiter_gain_;
+}
+
 void Engine::render(float* out, std::uint32_t frames) noexcept {
     std::array<float, kControlInterval> dry{};
     std::array<float, kControlInterval> wet{};
 
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
+        std::array<float, kControlInterval> expression;
+        for (std::uint32_t n = 0; n < frames; ++n) expression[n] = layer.expression.next();
+
         std::array<float, kControlInterval> buffer{};
         for (auto& voice : voices_) {
-            if (voice.layer == i) voice.synth.render_add(buffer.data(), frames);
+            if (voice.layer == i) voice.synth.render_add(buffer.data(), expression.data(), frames);
         }
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
-            const float sample = layer.filter.lowpass(buffer[n]) * layer.expression.next();
+            const float sample = layer.filter.lowpass(buffer[n]) * expression[n];
             dry[n] += sample;
             wet[n] += sample * layer.send.next();
         }
@@ -196,8 +241,11 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
         float left = dry[n];
         float right = dry[n];
         reverb_.process_add(wet[n], left, right);
-        out[2 * n] = left;
-        out[2 * n + 1] = right;
+        left *= kMasterGain;
+        right *= kMasterGain;
+        const float gain = master_gain(left, right);
+        out[2 * n] = soft_clip(left * gain);
+        out[2 * n + 1] = soft_clip(right * gain);
     }
 }
 
