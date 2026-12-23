@@ -25,7 +25,7 @@ var spin := 0.0 ## Ángulo del dibujo del remolino, en radianes
 func _init() -> void:
 	radius = MIN_RADIUS
 	push = LOOSE
-	cutoff_depth = 0.5
+	opening_depth = 0.85
 	reverb_depth = 0.35
 	tremolo_depth = 0.6
 	wobble_depth = 0.4

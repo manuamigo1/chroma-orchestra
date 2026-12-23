@@ -1644,6 +1644,92 @@ void test_mixed_layers() {
     check(residue == 0.0f, "Mezcla: una capa borrada no deja restos, sea cual sea su instrumento", text("%.6f", residue));
 }
 
+// El lienzo lleno: 12 trazos repartidos entre los cinco instrumentos, todos a fondo.
+void test_full_ensemble() {
+    const auto fill = [](Engine& engine) {
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine.set_layer(l, role_layer(static_cast<int>(l) % kStrokePatternCount));
+            LayerModulation& m = engine.modulation(l);
+            m.filter_cutoff = 1.0f;
+            m.reverb_send = 0.75f;
+            m.expression = 1.0f;
+            m.tremolo = 0.5f;
+            m.pitch_wobble = 0.5f;
+            m.pan = static_cast<float>(l) / 5.5f - 1.0f;
+        }
+    };
+    auto engine = make_empty_engine();
+    fill(*engine);
+    int most = 0;
+    const auto begin = std::chrono::steady_clock::now();
+    const auto out = render(*engine, 2 * kRenderFrames, {256}, [&](Engine& e, std::uint32_t) {
+        most = std::max(most, e.feedback().active_voices.load());
+    });
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+    const auto hot = std::count_if(out.begin(), out.end(), [](float v) { return std::abs(v) > 0.7f; });
+    const double saturated = 100.0 * static_cast<double>(hot) / static_cast<double>(out.size());
+    check(all_finite(out) && peak(out) < 0.98f && saturated < 0.1,
+          "Lienzo lleno: 12 trazos con los cinco instrumentos a fondo, techo limpio",
+          text("pico %.2f dBFS, saturado el %.3f %%, %.1f %% de un nucleo", db(peak(out)), saturated,
+               100.0 * elapsed.count() / 16.0));
+    check(most == static_cast<int>(Engine::kMaxVoices), "  llega al tope de 24 voces sin pasarlo", text("%d", most));
+
+    // Robo de voces: cada capa, oída a través de la mezcla llena, debe conservar el nivel
+    // que tiene sola y no dar chasquidos. Una nota perdida o cortada deja un hueco. Las
+    // capas 7-11 son las últimas en pedir voz y cubren los cinco instrumentos.
+    constexpr std::size_t kWindow = 2400; // 50 ms
+    for (std::size_t target = 7; target < Engine::kMaxLayers; ++target) {
+        const LayerConfig layer = role_layer(static_cast<int>(target) % kStrokePatternCount);
+        // Las `companions` primeras capas ocupan voz, pero en silencio.
+        const auto listen = [&](std::size_t companions) {
+            auto e = make_empty_engine();
+            for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+                if (l < companions || l == target) e->set_layer(l, role_layer(static_cast<int>(l) % kStrokePatternCount));
+                LayerModulation& m = e->modulation(l);
+                m.filter_cutoff = 1.0f;
+                m.reverb_send = 0.0f;
+                m.expression = l == target ? 0.7f : 0.0f;
+            }
+            return channel(render(*e, kRenderFrames, {512}), 0);
+        };
+        const auto levels = [](const std::vector<float>& x) {
+            std::vector<double> result;
+            for (std::size_t at = 0; at + kWindow <= x.size(); at += kWindow) {
+                double sum = 0.0;
+                for (std::size_t i = at; i < at + kWindow; ++i) sum += static_cast<double>(x[i]) * x[i];
+                result.push_back(10.0 * std::log10(sum / kWindow + 1e-12));
+            }
+            return result;
+        };
+        // Los intérpretes de una sección baten entre sí, distinto en cada toma: cuenta lo
+        // más bajo que llega sola en cuatro tomas, todas lejos del tope de voces.
+        auto alone = levels(listen(0));
+        for (const std::size_t companions : {1u, 2u, 3u}) {
+            const auto take = levels(listen(companions));
+            for (std::size_t i = 0; i < alone.size(); ++i) alone[i] = std::min(alone[i], take[i]);
+        }
+        const auto crowded = listen(Engine::kMaxLayers);
+        const auto mixed = levels(crowded);
+        const double loudest = *std::max_element(alone.begin(), alone.end());
+        double worst = 0.0, at = 0.0;
+        for (std::size_t i = 0; i < alone.size(); ++i) {
+            if (alone[i] < loudest - 20.0) continue; // Una cola ya débil sí puede cederse
+            if (alone[i] - mixed[i] > worst) {
+                worst = alone[i] - mixed[i];
+                at = 0.05 * static_cast<double>(i);
+            }
+        }
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(layer.instrument)];
+        check(worst < 6.0, "Robo de voces: ninguna nota se pierde en el lienzo lleno",
+              text("%s: cae %.1f dB como mucho, en %.2f s (limite 6)", name, worst, at));
+        // En arpa y celesta el propio ataque es un pico legítimo; se miran los robos que
+        // provocan las demás capas entre sus notas.
+        const bool plucked = layer.instrument == Instrument::Harp || layer.instrument == Instrument::Celesta;
+        const ClickReport click = plucked ? worst_click_between_onsets(crowded, layer, 8.0) : worst_click(crowded, kSampleRate);
+        check(click.ratio < kClickThreshold, "  y sin clicks", text("%s: peor ratio %.2f en %.2f s", name, click.ratio, click.seconds));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1661,7 +1747,8 @@ int main(int argc, char** argv) {
     const std::string group = argc > 2 ? argv[2] : "";
     const auto runs = [&](const char* name) { return group.empty() || group == name; };
     if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces") &&
-        !runs("capas") && !runs("instrumentos") && !runs("volumen") && !runs("conjunto")) {
+        !runs("capas") && !runs("instrumentos") && !runs("volumen") && !runs("conjunto") &&
+        !runs("lienzo")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -1717,6 +1804,7 @@ int main(int argc, char** argv) {
         test_ensemble(folder);
         test_mixed_layers();
     }
+    if (runs("lienzo")) test_full_ensemble();
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
           text("%d operaciones", g_memory_ops.load()));

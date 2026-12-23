@@ -5,7 +5,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "chroma/demo_layers.h"
-#include "chroma/stroke_patterns.h"
+#include "chroma/role_layers.h"
 
 using namespace godot;
 
@@ -37,7 +37,7 @@ int AudioBridge::add_demo_stroke() {
 
 bool AudioBridge::add_stroke(int layer_id, int pattern_id, float pan) {
     ERR_FAIL_INDEX_V_MSG(pattern_id, chroma::kStrokePatternCount, false, "El patron no existe.");
-    ERR_FAIL_COND_V_MSG(!audio_->add_stroke(layer_id, chroma::viola_pattern_layer(pattern_id), pan),
+    ERR_FAIL_COND_V_MSG(!audio_->add_stroke(layer_id, chroma::role_layer(pattern_id), pan),
                         false, "La capa no existe, esta ocupada o la cola de audio esta llena.");
     return true;
 }

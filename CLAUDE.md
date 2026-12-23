@@ -87,11 +87,21 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **No tocar sin pedirlo:** la viola, idéntica bit a bit a la del Slice 2. Al cello no se le añade brillo con más sierra (suena a sinte): su presencia sale de la resina.
 - **Volumen:** los cuatro nuevos, calibrados en dB(A) con la viola; la celesta, 3 dB por debajo. Lo comprueba el grupo `volumen` de `dsp_test`.
 
-## Hito actual: Slice 4b, los cinco instrumentos en el lienzo (alcance por confirmar)
-**Punto de partida:** el lienzo suena aún solo con violas. `AudioBridge::add_stroke` usa `viola_pattern_layer(pattern_id)`; `audio_device` ya transporta el `LayerConfig` completo, así que no debería hacer falta tocarlo.
-- [ ] **Puente:** pasar `add_stroke` a `role_layer(pattern_id)`. Los `pattern_id` 0-4 coinciden con los papeles, así que la firma no cambia. `add_demo_stroke` sigue siendo la viola.
-- [ ] **Filtro en reposo:** `REST_CUTOFF = 0.35` (`musical_stroke.gd`) son unos 1,2 kHz, y los WAV aprobados usan de 0,8 a 1,0 (5,9 a 12 kHz). Tal cual, celesta y arpa sonarán apagadas: hay que decidir un reposo por papel y conservar recorrido para el gesto.
-- [ ] **Expresión en pulsados:** arpa y celesta leen `expression` solo al atacar cada nota; después el gesto les cambia volumen y filtro, no el timbre de la cuerda o la barra.
-- [ ] **Interfaz:** `stroke_palette.gd` aún nombra los papeles (Bajo, Colchón...); decidir si muestra los instrumentos.
-- [ ] **Comprobar:** `audio_bridge_check.gd`, `main_canvas_check.gd` y prueba a mano con la Wacom a 12 capas. Se llegará al tope de 24 voces; el motor roba primero las colas en *release*.
+## Slice 4b, completado ("Cinco instrumentos en el lienzo"), probado con la Wacom y los remolinos
+- **Puente:** `add_stroke` usa `role_layer(pattern_id)`; misma firma. `add_demo_stroke` sigue siendo la viola.
+- **Voces:** hay un slot de fundido por voz (`kFadeSlots = kMaxVoices`). Con los 8 de antes, 12 capas atacando a la vez perdían notas enteras. Lo comprueba el grupo `lienzo` de `dsp_test`: cada capa, oída a través de la mezcla llena, conserva el nivel que tiene sola.
+- **Filtro (`role_sound.gd`):** reposo y tope por instrumento. Lápiz, gesto y remolinos no suman un corte fijo: abren una parte (`opening`, de 0 a 1) de ese recorrido.
+- **Arpa y celesta:** `expression` solo decide el timbre al atacar; a cambio, sus pesos de reverb, trémolo y wobble son algo mayores.
+- **Interfaz:** `stroke_palette.gd` nombra los instrumentos; salen en los tooltips y en una etiqueta junto a la paleta.
+- **No tocar sin pedirlo:** los valores de `role_sound.gd` están validados con la Wacom.
 - **DLL:** Release y Debug escriben el mismo archivo en `godot/bin/`. Para probar en Godot, compilar Release en último lugar; para los tests en Debug basta `cmake --build --preset debug --target dsp_test`.
+- **Tests del lienzo:** un lápiz a fondo se simula con presión 0,99; 1,0 exacto se interpreta como ratón.
+
+## Hito actual: Slice 5, patrones importados de Unison MIDI (alcance por confirmar)
+**Punto de partida:** los cinco patrones son propios y fijos (`stroke_patterns.h`), sobre una única progresión Am-F-Dm-E. No hay importador ni forma de cargar patrones en marcha.
+- [ ] **Antes de empezar:** pedir al usuario la ruta de la librería y confirmar qué se importa primero (patrones, progresiones o ambos) y cómo se eligen en el lienzo. `mido` no está instalado en el Python del sistema.
+- [ ] **Importador (`tools/`):** script corto con `mido` que convierta las notas a `RelativeNote` según el acorde de origen y etiquete `CMajor` o `AMinor`. Probarlo primero con unos pocos archivos.
+- [ ] **Licencia:** los patrones derivados tampoco se versionan. Su carpeta de salida debe estar en `.gitignore` antes de generar nada (hoy solo cubre `*.mid` y `*.midi`), se cargan como datos y no como header, y sin ellos la app debe seguir con los patrones propios.
+- [ ] **Límites del motor:** 128 eventos por patrón (`MidiPattern::kMaxEvents`), 16 acordes por progresión (`HarmonyEngine::kMaxSteps`) y acordes de 4 notas como máximo. El importador debe avisar de lo que no quepa, no recortarlo en silencio.
+- [ ] **Polifonía:** los papeles actuales gastan 1 o 2 voces por capa para que 12 capas quepan en 24. Un patrón importado más denso necesita un `max_polyphony` acorde; pasar el grupo `lienzo` con ellos.
+- [ ] **Progresiones:** `set_progression` solo es válido con el audio detenido y ni `AudioDevice` ni `AudioBridge` lo exponen. Cambiarla en marcha exige un evento nuevo en la cola SPSC.

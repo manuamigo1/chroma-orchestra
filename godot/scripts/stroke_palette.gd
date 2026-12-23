@@ -1,7 +1,7 @@
 extends RefCounted
-## Un color por papel musical, en el mismo orden que stroke_patterns.h.
+## Un color por instrumento, en el mismo orden que role_layers.h.
 
-const NAMES: Array[String] = ["Bajo", "Colchón", "Arpegio", "Canto", "Ostinato"]
+const NAMES: Array[String] = ["Cello", "Viola", "Arpa", "Clarinete", "Celesta"]
 
 ## Hebras luminosas del trazo; también el color de su botón.
 const FLAME: Array[Color] = [

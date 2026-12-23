@@ -62,8 +62,9 @@ public:
     void process(float* interleaved_stereo, std::uint32_t frames) noexcept;
 
 private:
-    // Slots extra para que las voces robadas terminen su fundido de 5 ms.
-    static constexpr std::size_t kFadeSlots = 8;
+    // Slots extra para que las voces robadas terminen su fundido de 5 ms. Uno por voz:
+    // aunque las 12 capas ataquen a la vez, ninguna nota nueva se queda sin sitio.
+    static constexpr std::size_t kFadeSlots = kMaxVoices;
     // Cada cuántas muestras se recalculan los coeficientes del SVF. Se cuenta
     // en muestras absolutas para no depender del tamaño de bloque.
     static constexpr std::uint32_t kControlInterval = 16;

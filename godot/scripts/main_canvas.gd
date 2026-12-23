@@ -5,6 +5,7 @@ extends Node2D
 const StylusInput := preload("res://scripts/stylus_input.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
+const RoleSound := preload("res://scripts/role_sound.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const ManualForceField := preload("res://scripts/manual_force_field.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
@@ -308,8 +309,8 @@ func _update_sound(stroke: MusicalStroke, delta: float) -> void:
 	stroke.update_sound(delta)
 	if not stroke.is_sounding:
 		return
-	_modulation.cutoff = stroke.cutoff
-	_modulation.reverb = MusicalStroke.REST_REVERB
+	_modulation.opening = stroke.opening
+	_modulation.reverb = 0.0
 	_modulation.expression = stroke.expression
 	_modulation.tremolo = 0.0
 	_modulation.wobble = 0.0
@@ -317,9 +318,14 @@ func _update_sound(stroke: MusicalStroke, delta: float) -> void:
 		var influence := 1.0 if field == _manual_field else stroke.vortex_influence
 		if field.strength * influence > 0.0:
 			field.apply_to(_modulation, stroke.distance_to(field.position, field.radius), influence)
+	var role := stroke.pattern_id
 	# El motor acota a [0, 1].
-	_audio.update_layer_modulation(stroke.layer_id, _modulation.cutoff, _modulation.reverb,
-			_modulation.expression, _modulation.tremolo, _modulation.wobble)
+	_audio.update_layer_modulation(stroke.layer_id,
+			RoleSound.cutoff_at(role, _modulation.opening),
+			MusicalStroke.REST_REVERB + _modulation.reverb * RoleSound.REVERB_GAIN[role],
+			_modulation.expression,
+			_modulation.tremolo * RoleSound.TREMOLO_GAIN[role],
+			_modulation.wobble * RoleSound.WOBBLE_GAIN[role])
 	_audio.set_layer_pan(stroke.layer_id, stroke.pan)
 
 

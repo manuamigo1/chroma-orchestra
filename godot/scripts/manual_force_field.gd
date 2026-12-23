@@ -27,7 +27,7 @@ var _grabbed := false
 
 
 func _init() -> void:
-	cutoff_depth = 0.6
+	opening_depth = 1.0
 	reverb_depth = 0.45
 	expression_depth = 0.45
 	tremolo_depth = 0.8

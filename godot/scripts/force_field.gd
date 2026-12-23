@@ -17,7 +17,7 @@ var push := 1.0 ## Cuánto estira el lienzo: filtro y reverb
 var agitation := 1.0 ## Cuánto se agita: trémolo y wobble
 
 ## Parámetros de LayerModulation a los que afecta: cuánto suma cada uno como máximo.
-var cutoff_depth := 0.0
+var opening_depth := 0.0 ## Parte del recorrido del filtro de cada instrumento
 var reverb_depth := 0.0
 var expression_depth := 0.0
 var tremolo_depth := 0.0
@@ -32,7 +32,7 @@ static func falloff(distance: float, field_radius: float) -> float:
 ## Suma su efecto sobre un trazo situado a `distance`, atenuado por `influence`.
 func apply_to(modulation: LayerModulation, distance: float, influence := 1.0) -> void:
 	var weight := falloff(distance, radius) * strength * influence
-	modulation.cutoff += cutoff_depth * weight * push
+	modulation.opening += opening_depth * weight * push
 	modulation.reverb += reverb_depth * weight * push
 	modulation.expression += expression_depth * weight
 	modulation.tremolo += tremolo_depth * weight * agitation

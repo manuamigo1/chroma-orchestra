@@ -20,7 +20,7 @@ if(BUILD_TESTING)
     endif()
 
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
-    foreach(group basico render transiciones voces capas instrumentos volumen conjunto)
+    foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

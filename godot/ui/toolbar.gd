@@ -17,6 +17,7 @@ const IconButton := preload("res://ui/icon_button.gd")
 const BeatDot := preload("res://ui/beat_dot.gd")
 const Palette := preload("res://scripts/stroke_palette.gd")
 
+@onready var _instrument_label: Label = %InstrumentLabel
 @onready var _mode_button: Button = %ModeButton
 @onready var _vortex_button: IconButton = %VortexButton
 @onready var _undo_button: IconButton = %UndoButton
@@ -42,13 +43,20 @@ func _ready() -> void:
 			swatch.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 		%Swatches.add_child(swatch)
 		swatch.button_pressed = id == 0
-		swatch.pressed.connect(func() -> void: pattern_selected.emit(id))
+		swatch.pressed.connect(func() -> void:
+				_show_instrument(id)
+				pattern_selected.emit(id))
+	_show_instrument(0)
 	_mode_button.pressed.connect(mode_pressed.emit)
 	_vortex_button.pressed.connect(vortex_pressed.emit)
 	_undo_button.pressed.connect(undo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
 	%TouchButton.toggled.connect(touch_start_toggled.emit)
+
+
+func _show_instrument(id: int) -> void:
+	_instrument_label.text = Palette.NAMES[id]
 
 
 func show_mode(mode: Mode) -> void:

@@ -8,6 +8,7 @@ extends SceneTree
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+const RoleSound := preload("res://scripts/role_sound.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
 
 const SIZE := Vector2i(1152, 648)
@@ -52,6 +53,7 @@ func _initialize() -> void:
 		await _check_deformation()
 		await _check_temporary_deform()
 		await _check_toolbar()
+		await _check_instruments()
 	if _only != "trazos":
 		await _check_vortices()
 		await _check_vortex_editing()
@@ -176,11 +178,11 @@ func _check_deformation() -> void:
 		await _seconds(0.015)
 	await _seconds(0.3)
 	_check(_audio.layers.size() == 2, "En Deformar no se crean trazos")
-	_check(near.cutoff > MusicalStroke.REST_CUTOFF + 0.3 and near.reverb > MusicalStroke.REST_REVERB + 0.2,
+	_check(_opening(near) > 0.75 and near.reverb > MusicalStroke.REST_REVERB + 0.2,
 			"Empujar abre filtro (%.2f) y reverb (%.2f)" % [near.cutoff, near.reverb])
 	_check(near.expression > MusicalStroke.REST_EXPRESSION + 0.3, "La presion sube la expresion (%.2f)" % near.expression)
 	_check(near.tremolo < 0.05 and near.wobble < 0.05, "Empujar despacio no agita")
-	_check(absf(far.cutoff - MusicalStroke.REST_CUTOFF) < 0.01 and far.tremolo == 0.0, "El trazo lejano no cambia")
+	_check(_opening(far) < 0.02 and far.tremolo == 0.0, "El trazo lejano no cambia")
 	await _shot("2_empuje")
 
 	# Presión: menos fuerza, menos deformación.
@@ -201,12 +203,12 @@ func _check_deformation() -> void:
 	_check(tremolo > 0.35 and wobble > 0.4, "Agitar trae tremolo (%.2f) y wobble (%.2f)" % [tremolo, wobble])
 	_check(far.tremolo == 0.0 and far.wobble == 0.0, "  y tampoco afecta al lejano")
 
-	var before := near.cutoff
+	var before := _opening(near)
 	_button(Vector2(560, 180), false)
 	await _frames(2)
-	_check(near.cutoff > lerpf(MusicalStroke.REST_CUTOFF, before, 0.4), "Al soltar no hay salto")
+	_check(_opening(near) > 0.4 * before, "Al soltar no hay salto")
 	await _seconds(3.0)
-	_check(is_zero_approx(near.tremolo) and absf(near.cutoff - MusicalStroke.REST_CUTOFF) < 0.01, "Tras soltar vuelve a reposo")
+	_check(is_zero_approx(near.tremolo) and _opening(near) < 0.02, "Tras soltar vuelve a reposo")
 	await _click(_ui("ModeButton"))
 	_canvas.clear()
 
@@ -264,20 +266,20 @@ func _check_vortices() -> void:
 	_check(_ui("ModeButton").text == "Remolino" and _ui("CountLabel").text == "0/11", "Modo Remolino")
 	_tap(Vector2(560, 180))
 	await _frames(1)
-	_check(near.cutoff < MusicalStroke.REST_CUTOFF + 0.2, "Un remolino nace sin salto")
+	_check(_opening(near) < 0.35, "Un remolino nace sin salto")
 	await _seconds(0.8)
 	_check(_audio.layers.size() == 2 and _canvas._vortices.count() == 1, "Tocar un hueco crea un remolino, no un trazo")
-	_check(near.cutoff > MusicalStroke.REST_CUTOFF + 0.4 and near.reverb > MusicalStroke.REST_REVERB + 0.25
+	_check(_opening(near) > 0.7 and near.reverb > MusicalStroke.REST_REVERB + 0.25
 			and near.tremolo > 0.5 and near.wobble > 0.3,
 			"Solo, abre filtro (%.2f) y reverb (%.2f) y trae tremolo (%.2f) y wobble (%.2f)"
 			% [near.cutoff, near.reverb, near.tremolo, near.wobble])
-	_check(absf(far.cutoff - MusicalStroke.REST_CUTOFF) < 0.01 and far.tremolo == 0.0, "El trazo lejano no cambia")
+	_check(_opening(far) < 0.02 and far.tremolo == 0.0, "El trazo lejano no cambia")
 	await _shot("3_remolino_apretado")
 
-	var tight := near.cutoff
+	var tight := _opening(near)
 	_audio.beat = 8.0
 	await _seconds(0.5)
-	_check(near.cutoff < tight - 0.3, "Al compas del reloj se afloja (%.2f a %.2f)" % [tight, near.cutoff])
+	_check(_opening(near) < tight - 0.5, "Al compas del reloj se afloja (%.2f a %.2f del recorrido)" % [tight, _opening(near)])
 	var vortex: VortexField = _canvas._vortices.fields[0]
 	var still := vortex.twist
 	await _seconds(0.2)
@@ -364,6 +366,70 @@ func _check_toolbar() -> void:
 	_check(_audio.layers.is_empty() and _canvas._strokes.is_empty(), "Boton Limpiar")
 	await _seconds(0.4)
 	_check(_canvas.get_node("Strokes").get_child_count() == 0, "Los trazos borrados se liberan")
+
+
+## Los cinco instrumentos en paralelo: cada uno con su reposo, su tope y su respuesta.
+func _check_instruments() -> void:
+	const NAMES := ["Cello", "Viola", "Arpa", "Clarinete", "Celesta"]
+	const REST := [0.55, 0.45, 0.75, 0.65, 0.82]
+	const TOP := [0.98, 0.98, 1.0, 0.98, 1.0]
+	_canvas.clear()
+	var named := true
+	var live := true
+	for role in 5:
+		var swatch: Button = _ui("Swatches").get_child(role)
+		await _click(swatch)
+		named = named and swatch.tooltip_text == NAMES[role] and _ui("InstrumentLabel").text == NAMES[role]
+		_button(Vector2(200, 300 + 4 * role), true)
+		for x in range(200, 950, 25):
+			_motion(Vector2(x, 300 + 4 * role), 0.99) # 1 exacto sería un ratón
+		await _seconds(0.3)
+		live = live and absf(_audio.layers[role].cutoff - TOP[role]) < 0.02
+		_button(Vector2(950, 300 + 4 * role), false)
+	_check(named, "Cada color nombra su instrumento en la barra y en su tooltip")
+	_check(live, "Al dibujar, la presion a fondo abre el filtro hasta el tope de cada uno")
+	await _seconds(2.5)
+	var rests := range(5).all(func(role: int) -> bool:
+			return absf(_audio.layers[role].cutoff - REST[role]) < 0.01)
+	_check(rests, "Al soltar, cada instrumento reposa en su filtro")
+
+	# El mismo gesto, a fondo, sobre los cinco a la vez.
+	await _shot("8_instrumentos")
+	await _click(_ui("ModeButton"))
+	_button(Vector2(560, 308), true)
+	var highest := {}
+	for i in 60:
+		_motion(Vector2(560 + 130 * sin(i * 0.5), 308), 0.99)
+		await _seconds(0.015)
+		for role in 5:
+			var layer: FakeAudioBridge.Layer = _audio.layers[role]
+			var now := [layer.cutoff, layer.reverb, layer.tremolo, layer.wobble]
+			var best: Array = highest.get(role, [0.0, 0.0, 0.0, 0.0])
+			highest[role] = range(4).map(func(k: int) -> float: return maxf(best[k], now[k]))
+	_button(Vector2(560, 308), false)
+	var opens := true
+	var bounded := true
+	var livelier := true
+	for role in 5:
+		var top: Array = highest[role]
+		print("       %s: filtro %.2f a %.2f, reverb %.2f, tremolo %.2f, wobble %.2f"
+				% [NAMES[role], REST[role], top[0], top[1], top[2], top[3]])
+		opens = opens and top[0] > lerpf(REST[role], TOP[role], 0.75)
+		bounded = bounded and top[0] <= TOP[role] + 1e-4 and top.max() <= 1.0
+		if role in [2, 4]: # Frente al clarinete, que está entre ambos
+			for k in [1, 2, 3]:
+				livelier = livelier and top[k] > 1.04 * highest[3][k]
+	_check(opens and bounded, "El gesto recorre el filtro de cada instrumento sin pasarse")
+	_check(livelier, "Arpa y celesta responden algo mas en reverb, tremolo y wobble")
+	await _click(_ui("ModeButton"))
+	_canvas.clear()
+	await _seconds(0.5)
+
+
+## Parte del recorrido del filtro de su instrumento que ha abierto la capa.
+func _opening(layer: FakeAudioBridge.Layer) -> float:
+	return inverse_lerp(RoleSound.REST_CUTOFF[layer.pattern], RoleSound.TOP_CUTOFF[layer.pattern],
+			layer.cutoff)
 
 
 ## Dibuja una recta, la deforma en vertical y busca el núcleo en los píxeles.

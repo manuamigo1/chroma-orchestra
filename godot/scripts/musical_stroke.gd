@@ -17,12 +17,11 @@ const BEND_REACH := 5 # Puntos vecinos a los que alcanza una curva cerrada
 
 const FADE_OUT_TIME := 0.18
 
-# Sonido del trazo en reposo; los campos suman a partir de aquí.
-const REST_CUTOFF := 0.35
+# Sonido del trazo en reposo; los campos suman a partir de aquí. El filtro depende del
+# instrumento: role_sound.gd.
 const REST_REVERB := 0.15
 const REST_EXPRESSION := 0.55
-# Mientras se dibuja, la presión recorre estos márgenes.
-const LIVE_CUTOFF := Vector2(0.25, 0.80)
+# Mientras se dibuja, la presión recorre este margen y abre el filtro de reposo a tope.
 const LIVE_EXPRESSION := Vector2(0.25, 1.0)
 const LIVE_TIME := 0.04 # Constantes de tiempo, en segundos
 const PAN_TIME := 0.08
@@ -31,7 +30,7 @@ const SETTLE_TIME := 0.35
 var layer_id := -1
 var pattern_id := 0
 var is_sounding := false ## Tiene ya su capa en el motor
-var cutoff := REST_CUTOFF
+var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## [-1, 1]
 var vortex_influence := 0.0 ## 0 mientras se dibuja, para que la tinta siga al lápiz
@@ -60,7 +59,7 @@ func begin(pos: Vector2, pressure: float) -> void:
 	_last_pos = pos
 	_last_pressure = pressure
 	pan = _pan_at(pos.x)
-	cutoff = lerpf(LIVE_CUTOFF.x, LIVE_CUTOFF.y, pressure)
+	opening = pressure
 	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
 	set_instance_shader_parameter(&"vortex_influence", 0.0)
 
@@ -78,14 +77,14 @@ func update_sound(delta: float) -> void:
 	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
 	var follow := 1.0 - exp(-delta / PAN_TIME)
 	if _finished:
-		cutoff = lerpf(cutoff, REST_CUTOFF, settle)
+		opening = lerpf(opening, 0.0, settle)
 		expression = lerpf(expression, REST_EXPRESSION, settle)
 		pan = lerpf(pan, _rest_pan, follow)
 		if vortex_influence < 1.0:
 			vortex_influence = minf(lerpf(vortex_influence, 1.01, settle), 1.0)
 			set_instance_shader_parameter(&"vortex_influence", vortex_influence)
 	else:
-		cutoff = lerpf(cutoff, lerpf(LIVE_CUTOFF.x, LIVE_CUTOFF.y, _last_pressure), settle)
+		opening = lerpf(opening, _last_pressure, settle)
 		expression = lerpf(expression,
 				lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, _last_pressure), settle)
 		pan = lerpf(pan, _pan_at(_last_pos.x), follow)

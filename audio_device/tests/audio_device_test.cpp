@@ -18,7 +18,7 @@
 #include "chroma/audio_device.h"
 #include "chroma/demo_layers.h"
 #include "chroma/spsc_queue.h"
-#include "chroma/stroke_patterns.h"
+#include "chroma/role_layers.h"
 
 namespace {
 std::atomic<bool> g_count_memory{false};
@@ -144,6 +144,17 @@ void test_commands() {
     pump(audio, 4800);
     check(audio.feedback().active_voices.load() >= 1 && audio.feedback().active_voices.load() <= 2,
           "Capas: tras limpiar solo suena la nueva");
+
+    // El lienzo lleno, tal como lo pide el puente: los cinco instrumentos en 12 capas.
+    audio.clear_strokes();
+    bool ensemble = true;
+    for (int i = 0; i < static_cast<int>(Engine::kMaxLayers); ++i) {
+        ensemble &= audio.add_stroke(i, role_layer(i % kStrokePatternCount), 0.0f);
+    }
+    float loudest = 0.0f;
+    for (int i = 0; i < 40; ++i) loudest = std::max(loudest, pump(audio, 4800));
+    check(ensemble && loudest > 0.1f && loudest < 0.98f && audio.feedback().active_voices.load() <= 24,
+          "Capas: 12 trazos con los cinco instrumentos");
     audio.set_playing(false);
     check(g_memory_ops == 0, "Memoria: cero asignaciones en render(), comandos incluidos");
 }
