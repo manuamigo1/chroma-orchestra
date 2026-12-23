@@ -48,6 +48,10 @@ public:
         silent_ = ir.size();
     }
 
+    // Cambia la respuesta sin reservar memoria: la nueva debe medir lo mismo. Solo con el
+    // filtro limpio, porque el historial se conserva.
+    void set_response(std::span<const float> ir) noexcept { ir_ = ir; }
+
     void clear() noexcept {
         std::fill(history_.begin(), history_.end(), 0.0f);
         silent_ = ir_.size();

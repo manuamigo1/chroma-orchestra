@@ -34,6 +34,11 @@ public:
         return k_ * v1_;
     }
 
+    float highpass(float in) noexcept {
+        tick(in);
+        return in - k_ * v1_ - v2_;
+    }
+
 private:
     void tick(float in) noexcept {
         const float v3 = in - ic2_;

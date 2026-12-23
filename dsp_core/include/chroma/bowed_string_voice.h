@@ -7,7 +7,9 @@
 #include <cstdint>
 #include <numbers>
 
+#include "chroma/instrument_voice.h"
 #include "chroma/svf.h"
+#include "chroma/voice_math.h"
 
 namespace chroma {
 
@@ -38,6 +40,7 @@ struct BowedStringPreset {
     float vibrato_cents;
     int lowest_midi;
     int highest_midi;
+    float level = 0.22f;
 };
 
 // Viola: Do3 a Mi6. Aquí solo está el arco; la caja es kViolaBodyIR y la aplica
@@ -65,15 +68,47 @@ inline constexpr BowedStringPreset kViola{
     .highest_midi = 88,
 };
 
+// Cello: Do2 a Mi5, con el mismo arco que la viola. La caja (dos modos
+// graves y kCelloBodyIR) la aplica la capa. Cuerdas más largas y pesadas: arranca más despacio,
+// vibra más lento y la resina se oye más que en la viola.
+inline constexpr BowedStringPreset kCello{
+    .section = {{{0.0f, 1.0f}, {-4.5f, 0.45f}, {5.1f, 0.45f}}},
+    .drift_cents = 1.3f,
+    // Ajustado de oído: igualar los 2-4 kHz de las muestras a base de sierra suena a
+    // zumbido de sinte. La cuerda se queda más oscura y la presencia la pone la resina.
+    .bow_track_soft = 5.0f,
+    .bow_track_hard = 26.0f,
+    .bow_max_hz = 2600.0f,
+    .rosin_level = 0.10f,
+    .rosin_bite = 19.0f,
+    .rosin_hz = 2300.0f,
+    .attack_s = 0.085f,
+    .release_s = 0.080f,
+    .grab_cents = 9.0f,
+    .vibrato_hz = 5.0f,
+    .vibrato_cents = 9.0f,
+    .lowest_midi = 36,
+    .highest_midi = 76,
+};
+
 // Pequeña sección de cuerda frotada:
 //   3 sierras PolyBLEP desafinadas -> paso bajo del arco (2 polos, sigue la nota)
 //   + resina modulada por la cuerda -> envolvente.
-class BowedStringVoice {
+class BowedStringVoice : public IInstrumentVoice {
 public:
-    void prepare(double sample_rate) noexcept {
+    explicit BowedStringVoice(const BowedStringPreset& preset = kViola) noexcept : preset_(preset) {}
+
+    // Preset de las notas que se inicien con start(midi, ...).
+    void set_preset(const BowedStringPreset& preset) noexcept { preset_ = preset; }
+
+    void prepare(double sample_rate) noexcept override {
         sample_rate_ = sample_rate;
         stage_ = Stage::Idle;
         fade_step_ = static_cast<float>(1.0 / (0.005 * sample_rate));
+    }
+
+    void start(int midi, float velocity, std::uint64_t gate_samples, std::uint32_t seed) noexcept override {
+        start(preset_, midi, velocity, gate_samples, seed);
     }
 
     // `seed` fija el ruido y las pequeñas diferencias de vibrato y agarre entre
@@ -121,7 +156,7 @@ public:
         friction_coef_ = static_cast<float>(
             1.0 - std::exp(-2.0 * std::numbers::pi * std::min(3.0 * base_increment_, 0.25)));
 
-        gain_ = 0.22f * std::clamp(velocity, 0.0f, 1.0f);
+        gain_ = preset.level * std::clamp(velocity, 0.0f, 1.0f);
         attack_step_ = static_cast<float>(1.0 / (preset.attack_s * sample_rate_));
         release_coef_ = smoothing(preset.release_s);
         gate_ = std::max<std::uint64_t>(gate_samples, 1);
@@ -129,28 +164,28 @@ public:
         stage_ = Stage::Attack;
     }
 
-    void release() noexcept {
+    void release() noexcept override {
         if (is_held()) stage_ = Stage::Release;
     }
     // Apagado rápido (5 ms) para el robo de voces.
-    void steal() noexcept {
+    void steal() noexcept override {
         if (stage_ != Stage::Idle) stage_ = Stage::Fade;
     }
 
     // Corte inmediato: solo si ya no se oye, p. ej. al terminar el fundido de su capa.
-    void kill() noexcept {
+    void kill() noexcept override {
         stage_ = Stage::Idle;
         envelope_ = 0.0f;
     }
 
-    bool is_idle() const noexcept { return stage_ == Stage::Idle; }
-    bool is_held() const noexcept { return stage_ == Stage::Attack || stage_ == Stage::Sustain; }
-    bool is_fading() const noexcept { return stage_ == Stage::Fade; }
-    float envelope() const noexcept { return envelope_; }
+    bool is_idle() const noexcept override { return stage_ == Stage::Idle; }
+    bool is_held() const noexcept override { return stage_ == Stage::Attack || stage_ == Stage::Sustain; }
+    bool is_fading() const noexcept override { return stage_ == Stage::Fade; }
+    float envelope() const noexcept override { return envelope_; }
 
     // `expression` en [0, 1], ya suavizada y con un valor por muestra: aquí solo
     // cambia el timbre (presión del arco); el volumen lo aplica la capa.
-    void render_add(float* out, const float* expression, std::uint32_t frames) noexcept {
+    void render_add(float* out, const float* expression, std::uint32_t frames) noexcept override {
         for (std::uint32_t i = 0; i < frames && stage_ != Stage::Idle; ++i) {
             out[i] += next_sample(expression[i]);
         }
@@ -179,31 +214,7 @@ private:
         return static_cast<float>(std::exp2(cents / 1200.0) - 1.0);
     }
 
-    // Sierra PolyBLEP evaluada en una fase cualquiera de [0, 1).
-    static float saw(float phase, float increment) noexcept {
-        float value = 2.0f * phase - 1.0f;
-        if (phase < increment) {
-            const float t = phase / increment;
-            value -= t + t - t * t - 1.0f;
-        } else if (phase > 1.0f - increment) {
-            const float t = (phase - 1.0f) / increment;
-            value -= t * t + t + t + 1.0f;
-        }
-        return value;
-    }
-
-    float noise() noexcept {
-        rng_ ^= rng_ << 13;
-        rng_ ^= rng_ >> 17;
-        rng_ ^= rng_ << 5;
-        return static_cast<float>(static_cast<std::int32_t>(rng_)) * (1.0f / 2147483648.0f);
-    }
-
-    // Seno aproximado (parábola) de una fase en [0, 1); suficiente para vibrato.
-    static float parabolic_sine(float phase) noexcept {
-        const float x = 2.0f * phase - 1.0f;
-        return -4.0f * x * (1.0f - std::abs(x));
-    }
+    float noise() noexcept { return white_noise(rng_); }
 
     void advance_envelope() noexcept {
         switch (stage_) {
@@ -263,7 +274,7 @@ private:
             player.phase += step;
             if (player.phase >= 1.0) player.phase -= 1.0;
             string += player.gain *
-                      saw(static_cast<float>(player.phase), static_cast<float>(step));
+                      poly_saw(static_cast<float>(player.phase), static_cast<float>(step));
         }
 
         // La resina se oye cuando la cuerda desliza: su amplitud sigue, suavizada,
@@ -276,6 +287,7 @@ private:
         return (bow_filter_.lowpass(string) + rosin) * envelope_ * gain_;
     }
 
+    BowedStringPreset preset_;
     double sample_rate_ = 48000.0;
     double base_increment_ = 0.0;
     std::array<Oscillator, 3> players_{};
@@ -295,6 +307,11 @@ private:
     float envelope_ = 0.0f, attack_step_ = 0.0f, release_coef_ = 0.0f, fade_step_ = 0.0f;
     std::uint64_t gate_ = 0;
     Stage stage_ = Stage::Idle;
+};
+
+class CelloVoice final : public BowedStringVoice {
+public:
+    CelloVoice() noexcept : BowedStringVoice(kCello) {}
 };
 
 } // namespace chroma

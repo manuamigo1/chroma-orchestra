@@ -9,7 +9,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
   - Consola: `C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe`
 - **Audio y Motor Musical:** C++20 compilado vía CMake. `dsp_core` es una librería autónoma; la GDExtension (`godot-cpp`) la enlaza y usa `miniaudio` para la salida de baja latencia, independiente del hilo gráfico.
 - **Compilador en Windows:** MSVC 2022, generador `Visual Studio 17 2022` x64, siempre mediante `CMakePresets.json`. No usar MinGW ni otras versiones de Visual Studio.
-- **Instrumentos (timbre 100 % sintetizado, cero samples):** Piano, Violín, Viola, Cello, Clarinete, Fagot, Oboe. "Generativo" se refiere al timbre y a la adaptación armónica; los patrones rítmico-melódicos sí pueden ser importados.
+- **Instrumentos (timbre 100 % sintetizado, cero samples):** Piano, Violín, Viola, Cello, Arpa, Celesta, Clarinete, Fagot, Oboe. "Generativo" se refiere al timbre y a la adaptación armónica; los patrones rítmico-melódicos sí pueden ser importados.
 
 ## Reglas arquitectónicas innegociables
 1. **Separación estricta de capas:** `dsp_core/` NO puede incluir headers de Godot, `godot-cpp` ni `miniaudio`. Debe compilar y pasar tests unitarios de forma autónoma. El dispositivo de audio vive en un target aparte.
@@ -40,10 +40,10 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Audio nativo de Godot:** desactivarlo (driver `Dummy`) para que no compita por el dispositivo ni por la sesión de audio.
 
 ## Convenciones de trabajo con Claude Code
-- Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 7 instrumentos a la vez si el hito activo no lo pide.
+- Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 9 instrumentos a la vez si el hito activo no lo pide.
 - Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
 - Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
-- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`. Los renders quedan en `out/test_viola.wav` y `out/test_capas.wav` (los cinco patrones).
+- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) y un solo de `cello`, `harp`, `clarinet` y `celesta`.
   - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
   - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
 - **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`. Con `-- --only=trazos` y `-- --only=remolinos` se pasa por mitades, que pueden ir en paralelo. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
@@ -80,4 +80,18 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Shader:** los giros se encadenan (sumados, plegarían los trazos) y los arrastres se suman. El audio usa siempre la distancia al trazo en reposo.
 - **Al pintar:** los remolinos no actúan sobre el trazo en curso (`vortex_influence`), para que la tinta siga al lápiz; entran al soltar.
 
-## Hito actual: Slice 4, por definir
+## Slice 4a, completado ("Cinco instrumentos", solo `dsp_core`), escuchado y aprobado
+- **Papeles (`role_layers.h`):** 0 cello (una octava por debajo de su patrón), 1 viola, 2 arpa, 3 clarinete, 4 celesta. Los patrones son los de `stroke_patterns.h`.
+- **Motor:** `LayerConfig::instrument` elige la voz. Cada slot tiene ya creadas las cinco (`IInstrumentVoice`) y el FIR de caja va por capa, solo en viola, cello y arpa.
+- **Medidas y ajustes:** `instrument_profiles.h` lo genera `tools/extract_instruments.py` con muestras CC0 (la celesta sale del glockenspiel) y no se edita a mano. Lo ajustado de oído está en cada voz; los modos graves del cello, en `engine.cpp`.
+- **No tocar sin pedirlo:** la viola, idéntica bit a bit a la del Slice 2. Al cello no se le añade brillo con más sierra (suena a sinte): su presencia sale de la resina.
+- **Volumen:** los cuatro nuevos, calibrados en dB(A) con la viola; la celesta, 3 dB por debajo. Lo comprueba el grupo `volumen` de `dsp_test`.
+
+## Hito actual: Slice 4b, los cinco instrumentos en el lienzo (alcance por confirmar)
+**Punto de partida:** el lienzo suena aún solo con violas. `AudioBridge::add_stroke` usa `viola_pattern_layer(pattern_id)`; `audio_device` ya transporta el `LayerConfig` completo, así que no debería hacer falta tocarlo.
+- [ ] **Puente:** pasar `add_stroke` a `role_layer(pattern_id)`. Los `pattern_id` 0-4 coinciden con los papeles, así que la firma no cambia. `add_demo_stroke` sigue siendo la viola.
+- [ ] **Filtro en reposo:** `REST_CUTOFF = 0.35` (`musical_stroke.gd`) son unos 1,2 kHz, y los WAV aprobados usan de 0,8 a 1,0 (5,9 a 12 kHz). Tal cual, celesta y arpa sonarán apagadas: hay que decidir un reposo por papel y conservar recorrido para el gesto.
+- [ ] **Expresión en pulsados:** arpa y celesta leen `expression` solo al atacar cada nota; después el gesto les cambia volumen y filtro, no el timbre de la cuerda o la barra.
+- [ ] **Interfaz:** `stroke_palette.gd` aún nombra los papeles (Bajo, Colchón...); decidir si muestra los instrumentos.
+- [ ] **Comprobar:** `audio_bridge_check.gd`, `main_canvas_check.gd` y prueba a mano con la Wacom a 12 capas. Se llegará al tope de 24 voces; el motor roba primero las colas en *release*.
+- **DLL:** Release y Debug escriben el mismo archivo en `godot/bin/`. Para probar en Godot, compilar Release en último lugar; para los tests en Debug basta `cmake --build --preset debug --target dsp_test`.

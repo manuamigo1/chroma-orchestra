@@ -8,7 +8,11 @@
 
 #include "chroma/body_filter.h"
 #include "chroma/bowed_string_voice.h"
+#include "chroma/celesta_voice.h"
+#include "chroma/clarinet_voice.h"
 #include "chroma/harmony_engine.h"
+#include "chroma/harp_voice.h"
+#include "chroma/instrument_voice.h"
 #include "chroma/lfo.h"
 #include "chroma/master_clock.h"
 #include "chroma/midi_pattern.h"
@@ -22,7 +26,8 @@ namespace chroma {
 
 struct LayerConfig {
     MidiPattern pattern;
-    BowedStringPreset preset = kViola;
+    Instrument instrument = Instrument::Viola;
+    BowedStringPreset preset = kViola; // Solo para la viola
     int register_base = 48;  // La fundamental cae en [register_base, register_base + 11]
     int max_polyphony = 6;   // Vientos: 1, o 2 en divisi
 };
@@ -77,19 +82,34 @@ private:
         std::uint64_t loop = 0;
         std::uint64_t next_sample = 0;
         BodyFilter body;
+        bool has_body = false;
+        std::array<Svf, 2> low_modes;           // Resonancias que la IR no resuelve
+        std::array<float, 2> low_mode_gain{};   // 0 = sin modo
         Svf filter;
         ModDelay wobble_line;
         Lfo tremolo_lfo, wobble_lfo;
         OnePoleSmoother cutoff, send, expression, tremolo, wobble, left, right;
     };
+    // Cada slot tiene ya creados los cinco instrumentos; `synth` apunta al que suena.
     struct Voice {
-        BowedStringVoice synth;
+        BowedStringVoice viola;
+        CelloVoice cello;
+        HarpVoice harp;
+        ClarinetVoice clarinet;
+        CelestaVoice celesta;
+        IInstrumentVoice* synth = &viola;
+
+        Voice() = default;
+        Voice(const Voice&) = delete; // `synth` apunta al propio slot
+        Voice& operator=(const Voice&) = delete;
+        IInstrumentVoice& of(Instrument instrument) noexcept;
         std::size_t layer = 0;
         std::uint64_t order = 0;
     };
 
     float master_gain(float left, float right) noexcept;
     void read_modulation(std::size_t layer_index, bool snap) noexcept;
+    void configure_body(Layer& layer) const noexcept;
     void start_layer(std::size_t index, const LayerConfig& config) noexcept;
     void finish_fade(std::size_t index) noexcept;
     void join_pattern(std::size_t layer_index) noexcept;
@@ -103,7 +123,8 @@ private:
     MasterClock clock_;
     HarmonyEngine harmony_;
     Reverb reverb_;
-    std::vector<float> body_ir_; // kViolaBodyIR adaptada al sample_rate
+    // Respuestas de caja adaptadas al sample_rate, por instrumento; vacía si no tiene.
+    std::array<std::vector<float>, kInstrumentCount> body_irs_;
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::uint64_t note_counter_ = 0;

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <span>
 
 #include "chroma/denormals.h"
+#include "instrument_profiles.h"
 #include "viola_body_ir.h"
 
 namespace chroma {
@@ -31,6 +33,13 @@ constexpr double kFilterQ = 0.9;
 // La IR tiene RMS unidad, pero sus resonancias (+13 dB) caen justo donde la cuerda
 // tiene más energía. Se compensa aquí, ya incluido en los coeficientes.
 constexpr float kBodyGain = 0.262f;
+// Igualan el volumen percibido (ponderación A) con el de la viola; los fija dsp_test.
+constexpr float kCelloBodyGain = 0.335f;
+// Modos graves del cello, ajustados de oído. Los medidos (kCelloLowModes, 103 y 200 Hz)
+// dejaban sin cuerpo el registro del bajo, Do2-Si2. Son más anchos que aquellos para no
+// abrir un hueco en 100-130 Hz, donde la IR cuenta con ellos.
+constexpr std::array<BodyMode, 2> kCelloVoicedModes{{{68.0f, 1.0f, 15.0f}, {165.0f, 1.2f, 11.0f}}};
+constexpr float kHarpBodyGain = 0.0973f;
 
 // Bus maestro. Por debajo de kLimiterThreshold es totalmente lineal. El margen
 // hasta kSaturationKnee deja pasar limpios los picos que el limitador aún no ha
@@ -65,21 +74,59 @@ float soft_clip(float x) noexcept {
         kSaturationKnee + kRoom * std::tanh((magnitude - kSaturationKnee) / kRoom), x);
 }
 
-int fold_into_range(int midi, const BowedStringPreset& preset) noexcept {
-    while (midi > preset.highest_midi) midi -= 12;
-    while (midi < preset.lowest_midi) midi += 12;
+struct Range {
+    int lowest, highest;
+};
+
+Range range_of(const LayerConfig& config) noexcept {
+    switch (config.instrument) {
+        case Instrument::Cello: return {kCello.lowest_midi, kCello.highest_midi};
+        case Instrument::Harp: return {HarpVoice::kLowestMidi, HarpVoice::kHighestMidi};
+        case Instrument::Clarinet: return {ClarinetVoice::kLowestMidi, ClarinetVoice::kHighestMidi};
+        case Instrument::Celesta: return {CelestaVoice::kLowestMidi, CelestaVoice::kHighestMidi};
+        case Instrument::Viola: break;
+    }
+    return {config.preset.lowest_midi, config.preset.highest_midi};
+}
+
+int fold_into_range(int midi, const LayerConfig& config) noexcept {
+    const Range range = range_of(config);
+    while (midi > range.highest) midi -= 12;
+    while (midi < range.lowest) midi += 12;
     return midi;
 }
 
 } // namespace
 
+IInstrumentVoice& Engine::Voice::of(Instrument instrument) noexcept {
+    switch (instrument) {
+        case Instrument::Cello: return cello;
+        case Instrument::Harp: return harp;
+        case Instrument::Clarinet: return clarinet;
+        case Instrument::Celesta: return celesta;
+        case Instrument::Viola: break;
+    }
+    return viola;
+}
+
 void Engine::prepare(double sample_rate, double bpm) {
     sample_rate_ = sample_rate;
     clock_.prepare(sample_rate, bpm);
     reverb_.prepare(sample_rate);
-    for (auto& voice : voices_) voice.synth.prepare(sample_rate);
-    body_ir_ = resample_ir(kViolaBodyIR, kViolaBodyIRSampleRate, sample_rate);
-    for (float& tap : body_ir_) tap *= kBodyGain;
+    for (auto& voice : voices_) {
+        for (int i = 0; i < kInstrumentCount; ++i) voice.of(static_cast<Instrument>(i)).prepare(sample_rate);
+    }
+    // Todas las respuestas miden lo mismo: una capa cambia de caja sin reservar memoria.
+    static_assert(kViolaBodyIRLength == kInstrumentIRLength &&
+                  kViolaBodyIRSampleRate == kInstrumentIRSampleRate);
+    const auto load_body = [&](Instrument instrument, std::span<const float> ir, float gain) {
+        auto& adapted = body_irs_[static_cast<std::size_t>(instrument)];
+        adapted = resample_ir(ir, kInstrumentIRSampleRate, sample_rate);
+        for (float& tap : adapted) tap *= gain;
+    };
+    load_body(Instrument::Viola, kViolaBodyIR, kBodyGain);
+    load_body(Instrument::Cello, kCelloBodyIR, kCelloBodyGain);
+    load_body(Instrument::Harp, kHarpBodyIR, kHarpBodyGain);
     const auto samples = [sample_rate](double seconds) {
         return static_cast<std::uint32_t>(std::lround(seconds * sample_rate));
     };
@@ -96,7 +143,8 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.has_pending = false;
         layer.join = false;
         layer.fade_left = 0;
-        layer.body.prepare(body_ir_);
+        layer.body.prepare(body_irs_[static_cast<std::size_t>(Instrument::Viola)]);
+        configure_body(layer);
         layer.filter.reset();
         layer.wobble_line.prepare(sample_rate, kWobbleSeconds);
         const double spread = 1.0 + kLfoSpread * (static_cast<double>(i % 5) - 2.0);
@@ -141,6 +189,22 @@ bool Engine::set_layer(std::size_t index, const LayerConfig& config) noexcept {
     return true;
 }
 
+// Clarinete y celesta no tienen caja: su timbre ya sale completo de la voz.
+void Engine::configure_body(Layer& layer) const noexcept {
+    const auto& ir = body_irs_[static_cast<std::size_t>(layer.config.instrument)];
+    layer.has_body = !ir.empty();
+    if (layer.has_body) layer.body.set_response(ir);
+    layer.low_mode_gain = {};
+    if (layer.config.instrument != Instrument::Cello) return;
+    for (std::size_t i = 0; i < layer.low_modes.size(); ++i) {
+        // Campana con el SVF: la entrada más su paso banda.
+        const double a = std::pow(10.0, kCelloVoicedModes[i].gain_db / 40.0);
+        layer.low_modes[i].set(kCelloVoicedModes[i].hz, kCelloVoicedModes[i].q * a, sample_rate_);
+        layer.low_modes[i].reset();
+        layer.low_mode_gain[i] = static_cast<float>(a * a - 1.0);
+    }
+}
+
 void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept {
     Layer& layer = layers_[index];
     layer.config = config;
@@ -150,6 +214,7 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     layer.fade_left = was_playing_ ? fade_in_samples_ : 0;
     read_modulation(index, true);
     update_filter(layer);
+    configure_body(layer);
 
     // Se incorpora en el primer evento que aún no haya pasado.
     layer.loop = static_cast<std::uint64_t>(clock_.beats() / config.pattern.length_beats());
@@ -182,7 +247,7 @@ void Engine::finish_fade(std::size_t index) noexcept {
     Layer& layer = layers_[index];
     if (layer.state != LayerState::FadingOut) return;
     for (auto& voice : voices_) {
-        if (voice.layer == index) voice.synth.kill();
+        if (voice.layer == index) voice.synth->kill();
     }
     layer.state = LayerState::Off;
     layer.body.clear();
@@ -238,7 +303,7 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
             clock_.sample_at(start + event.duration_beat) - layer.next_sample;
         const int midi =
             resolve_note(event.note, harmony_.chord_at(start), layer.config.register_base);
-        start_note(layer_index, fold_into_range(midi, layer.config.preset), event.velocity, gate);
+        start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
 
         if (++layer.next_event == pattern.size()) {
             layer.next_event = 0;
@@ -260,7 +325,7 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
     const auto play = [&](const PatternEvent& event, double start, std::uint64_t gate) {
         const int midi =
             resolve_note(event.note, harmony_.chord_at(start), layer.config.register_base);
-        start_note(layer_index, fold_into_range(midi, layer.config.preset), event.velocity, gate);
+        start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
     };
 
     bool sounding = false;
@@ -300,12 +365,12 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     Voice* quietest_releasing = nullptr;
     Voice* oldest = nullptr;
     for (auto& voice : voices_) {
-        if (voice.synth.is_idle() || voice.synth.is_fading()) continue;
+        if (voice.synth->is_idle() || voice.synth->is_fading()) continue;
         ++sounding;
         if (!oldest || voice.order < oldest->order) oldest = &voice;
-        if (!voice.synth.is_held()) {
+        if (!voice.synth->is_held()) {
             if (!quietest_releasing ||
-                voice.synth.envelope() < quietest_releasing->synth.envelope()) {
+                voice.synth->envelope() < quietest_releasing->synth->envelope()) {
                 quietest_releasing = &voice;
             }
         } else if (voice.layer == layer_index) {
@@ -315,18 +380,21 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     }
 
     const auto free_slot = std::find_if(voices_.begin(), voices_.end(),
-                                        [](const Voice& voice) { return voice.synth.is_idle(); });
+                                        [](const Voice& voice) { return voice.synth->is_idle(); });
     // Sin slot libre solo cabría cortar de golpe: se descarta la nota nueva.
     if (free_slot == voices_.end()) return;
 
-    if (held >= config.max_polyphony) oldest_in_layer->synth.release();
+    if (held >= config.max_polyphony) oldest_in_layer->synth->release();
     if (sounding >= kMaxVoices) {
-        (quietest_releasing ? quietest_releasing : oldest)->synth.steal();
+        (quietest_releasing ? quietest_releasing : oldest)->synth->steal();
     }
 
     free_slot->layer = layer_index;
     free_slot->order = note_counter_++;
-    free_slot->synth.start(config.preset, midi, velocity, gate,
+    // El slot estaba libre: ninguno de sus instrumentos suena.
+    if (config.instrument == Instrument::Viola) free_slot->viola.set_preset(config.preset);
+    free_slot->synth = &free_slot->of(config.instrument);
+    free_slot->synth->start(midi, velocity, gate,
                            static_cast<std::uint32_t>(note_counter_));
 }
 
@@ -362,9 +430,16 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
 
         std::array<float, kControlInterval> buffer{};
         for (auto& voice : voices_) {
-            if (voice.layer == i) voice.synth.render_add(buffer.data(), expression.data(), frames);
+            if (voice.layer == i) voice.synth->render_add(buffer.data(), expression.data(), frames);
         }
-        layer.body.process(buffer.data(), frames);
+        if (layer.has_body) layer.body.process(buffer.data(), frames);
+        for (std::size_t m = 0; m < layer.low_modes.size(); ++m) {
+            const float gain = layer.low_mode_gain[m];
+            if (gain == 0.0f) continue;
+            for (std::uint32_t n = 0; n < frames; ++n) {
+                buffer[n] += gain * layer.low_modes[m].bandpass(buffer[n]);
+            }
+        }
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
             float sample = layer.filter.lowpass(buffer[n]) * expression[n];
@@ -402,7 +477,7 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
     for (std::size_t i = 0; i < kMaxLayers; ++i) read_modulation(i, false);
     const bool playing = playing_.load(std::memory_order_relaxed);
     if (was_playing_ && !playing) {
-        for (auto& voice : voices_) voice.synth.release();
+        for (auto& voice : voices_) voice.synth->release();
     }
     if (playing && !was_playing_) {
         for (auto& layer : layers_) layer.join = true;
@@ -437,7 +512,7 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
     }
 
     const auto active = std::count_if(voices_.begin(), voices_.end(), [](const Voice& voice) {
-        return !voice.synth.is_idle() && !voice.synth.is_fading();
+        return !voice.synth->is_idle() && !voice.synth->is_fading();
     });
     feedback_.active_voices.store(static_cast<int>(active), std::memory_order_relaxed);
     feedback_.beat_position.store(clock_.beats(), std::memory_order_relaxed);

@@ -1,5 +1,6 @@
 // Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
-// Grupos: basico, render, transiciones, voces, capas. Sin grupo se ejecutan todos.
+// Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto.
+// Sin grupo se ejecutan todos.
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
 // señal defectuosa a propósito: un detector que nunca falla no demuestra nada.
@@ -27,7 +28,9 @@
 
 #include "chroma/demo_layers.h"
 #include "chroma/engine.h"
+#include "chroma/role_layers.h"
 #include "chroma/stroke_patterns.h"
+#include "instrument_profiles.h"
 #include "viola_body_ir.h"
 
 // --- Contador de asignaciones ----------------------------------------------
@@ -1181,6 +1184,466 @@ void test_full_canvas(const std::string& wav_path) {
     check(write_wav(wav_path, out), "WAV: los cinco patrones, 28 s", wav_path);
 }
 
+// --- Instrumentos nuevos: cello, arpa, clarinete y celesta ----------------------------
+
+const char* const kInstrumentNames[] = {"viola", "cello", "arpa", "clarinete", "celesta"};
+constexpr int kNewInstruments[] = {1, 2, 3, 4};
+
+// Sin sección, resina, vibrato ni soplo: deja solo la afinación de la síntesis.
+std::unique_ptr<IInstrumentVoice> make_voice(Instrument instrument, bool plain = false) {
+    BowedStringPreset cello = kCello;
+    if (plain) {
+        cello.section = plain_viola().section;
+        cello.drift_cents = cello.rosin_level = cello.vibrato_cents = cello.grab_cents = 0.0f;
+    }
+    ClarinetPreset clarinet;
+    if (plain) clarinet = {4.6f, 0.0f, 0.0f, 0.0f, 0.0f};
+    switch (instrument) {
+        case Instrument::Cello: return std::make_unique<BowedStringVoice>(cello);
+        case Instrument::Harp: return std::make_unique<HarpVoice>();
+        case Instrument::Clarinet: return std::make_unique<ClarinetVoice>(clarinet);
+        case Instrument::Celesta: return std::make_unique<CelestaVoice>();
+        case Instrument::Viola: break;
+    }
+    return std::make_unique<BowedStringVoice>(plain ? plain_viola() : kViola);
+}
+
+struct NoteRange {
+    int low, high;
+};
+NoteRange note_range(Instrument instrument) {
+    switch (instrument) {
+        case Instrument::Cello: return {kCello.lowest_midi, kCello.highest_midi};
+        case Instrument::Harp: return {HarpVoice::kLowestMidi, HarpVoice::kHighestMidi};
+        case Instrument::Clarinet: return {ClarinetVoice::kLowestMidi, ClarinetVoice::kHighestMidi};
+        case Instrument::Celesta: return {CelestaVoice::kLowestMidi, CelestaVoice::kHighestMidi};
+        case Instrument::Viola: break;
+    }
+    return {kViola.lowest_midi, kViola.highest_midi};
+}
+
+std::vector<float> play_note(IInstrumentVoice& voice, int midi, double seconds, float expression = 0.8f,
+                             double sr = kSampleRate, double gate_s = 60.0) {
+    voice.prepare(sr);
+    voice.start(midi, 0.8f, static_cast<std::uint64_t>(gate_s * sr), 7);
+    std::vector<float> out(static_cast<std::size_t>(seconds * sr));
+    const std::vector<float> level(out.size(), expression);
+    voice.render_add(out.data(), level.data(), static_cast<std::uint32_t>(out.size()));
+    return out;
+}
+
+// Afinación de un parcial: el más fuerte a menos de un semitono de `expected`, afinado
+// por avance de fase con dos separaciones crecientes para no saltarse ciclos.
+double partial_error_cents(const std::vector<float>& x, std::size_t from, double expected, double sr) {
+    const auto window = static_cast<std::size_t>(0.1 * sr);
+    double hz = expected, strongest = 0.0;
+    for (int step = -9; step <= 9; ++step) {
+        const double candidate = expected * std::exp2(step / 120.0);
+        const double level = std::abs(project(x.data() + from, window, candidate, sr, 0.0));
+        if (level > strongest) {
+            strongest = level;
+            hz = candidate;
+        }
+    }
+    for (const double hop_s : {0.005, 0.1}) {
+        const auto hop = static_cast<std::size_t>(hop_s * sr);
+        const double seconds = static_cast<double>(hop) / sr;
+        const auto a = project(x.data() + from, window, hz, sr, 0.0);
+        const auto b = project(x.data() + from + hop, window, hz, sr, seconds);
+        hz += std::arg(b * std::conj(a)) / (2.0 * std::numbers::pi * seconds);
+    }
+    return cents(hz, expected);
+}
+
+void test_instrument_tuning() {
+    for (const int id : kNewInstruments) {
+        const auto instrument = static_cast<Instrument>(id);
+        const NoteRange range = note_range(instrument);
+        double worst = 0.0;
+        const auto voice = make_voice(instrument, true);
+        for (const double sr : {44100.0, 48000.0, 96000.0}) {
+            for (int midi = range.low; midi <= range.high; midi += 5) {
+                const auto note = play_note(*voice, midi, 0.32, 0.8f, sr);
+                const double error =
+                    partial_error_cents(note, static_cast<std::size_t>(0.1 * sr), midi_hz(midi), sr);
+                if (std::abs(error) > std::abs(worst)) worst = error;
+            }
+        }
+        check(std::abs(worst) < 0.5, "Afinacion por instrumento, a 44.1, 48 y 96 kHz",
+              text("%s, MIDI %d-%d: peor error %+.3f cents (limite 0.5)", kInstrumentNames[id], range.low,
+                   range.high, worst));
+    }
+    const auto harp = make_voice(Instrument::Harp);
+    const double control = partial_error_cents(play_note(*harp, 60, 0.32), 4800, midi_hz(60.02), kSampleRate);
+    check(std::abs(control + 2.0) < 0.3, "  control: el detector mide un desvio de 2 cents",
+          text("%+.3f cents", control));
+
+    // Con vibrato, deriva y agarre, la media de una nota larga sigue en su sitio.
+    const auto clarinet = make_voice(Instrument::Clarinet);
+    const auto held = play_note(*clarinet, 69, 5.0);
+    double sum = 0.0;
+    int count = 0;
+    for (std::size_t from = 24000; from + 9600 < held.size(); from += 2400, ++count) {
+        sum += partial_error_cents(held, from, 440.0, kSampleRate);
+    }
+    check(std::abs(sum / count) < 1.5, "Afinacion: clarinete con vibrato y deriva, media de 5 s",
+          text("%+.2f cents", sum / count));
+}
+
+// Nivel de un armónico o parcial, en dB, desde `from_s` y durante 0.1 s.
+double partial_db(const std::vector<float>& x, double hz, double from_s, double window_s = 0.1) {
+    return db(std::abs(project(x.data() + static_cast<std::size_t>(from_s * kSampleRate),
+                               static_cast<std::size_t>(window_s * kSampleRate), hz, kSampleRate, 0.0)));
+}
+
+void test_instrument_timbre() {
+    // Clarinete: energía de impares frente a pares hasta el armónico 7.
+    const auto odd_even = [](int midi) {
+        const auto voice = make_voice(Instrument::Clarinet, true);
+        const auto x = play_note(*voice, midi, 0.6, 0.6f);
+        double odd = 0.0, even = 0.0;
+        for (int k = 1; k <= 7; ++k) {
+            (k % 2 ? odd : even) += std::pow(10.0, partial_db(x, k * midi_hz(midi), 0.3, 0.2) / 10.0);
+        }
+        return 10.0 * std::log10(odd / even);
+    };
+    const double chalumeau = odd_even(55), clarino = odd_even(76);
+    check(chalumeau > 18.0 && clarino > 3.0 && clarino < 12.0, "Clarinete: impares dominantes, menos en el clarino",
+          text("%+.1f dB en Sol3 (medido +25.7) y %+.1f dB en Mi5 (medido +6.7)", chalumeau, clarino));
+
+    // Arpa: la caída de los armónicos debe ser la medida, alargada en los graves.
+    double worst = 1.0;
+    for (const int midi : {48, 60, 72}) {
+        const auto voice = make_voice(Instrument::Harp);
+        const auto x = play_note(*voice, midi, 1.0);
+        for (const int k : {1, 3, 5}) {
+            const double f0 = midi_hz(midi), hz = k * f0;
+            const double scale = HarpVoice::decay_scale(f0);
+            const double expected = scale * (kHarpDecayBase + kHarpDecayPerHz * f0) +
+                                    0.5 * f0 * std::log1p(scale * kHarpDecayLoss * hz * hz / f0);
+            const double measured = (partial_db(x, hz, 0.1) - partial_db(x, hz, 0.5)) / (8.686 * 0.4);
+            const double ratio = measured / expected;
+            if (std::abs(std::log(ratio)) > std::abs(std::log(worst))) worst = ratio;
+        }
+    }
+    check(worst > 0.9 && worst < 1.1, "Arpa: caida de los armonicos segun lo previsto",
+          text("peor razon entre obtenida y prevista: %.2f", worst));
+
+    // Celesta: razones y T60 de los modos fuertes.
+    const auto celesta = make_voice(Instrument::Celesta);
+    const auto bar = play_note(*celesta, 80, 0.8, 1.0f);
+    double detune = 0.0, decay = 1.0;
+    for (const int i : {0, 1, 3}) {
+        const double hz = midi_hz(80) * kCelestaModes[i].ratio;
+        detune = std::max(detune, std::abs(partial_error_cents(bar, 480, hz, kSampleRate)));
+        const double t60 = 60.0 * 0.2 / (partial_db(bar, hz, 0.05) - partial_db(bar, hz, 0.25));
+        const double ratio = t60 / CelestaVoice::mode_t60(static_cast<std::size_t>(i));
+        if (std::abs(std::log(ratio)) > std::abs(std::log(decay))) decay = ratio;
+    }
+    check(detune < 0.5 && decay > 0.95 && decay < 1.05, "Celesta: modos con las razones medidas y las caidas previstas",
+          text("desvio maximo %.3f cents, T60 x%.3f", detune, decay));
+
+    for (const int id : kNewInstruments) {
+        const auto instrument = static_cast<Instrument>(id);
+        const int midi = instrument == Instrument::Cello ? 43 : instrument == Instrument::Celesta ? 82 : 67;
+        const auto voice = make_voice(instrument);
+        // En los sostenidos se mide ya pasado el ataque, que tiene su propio ruido.
+        const bool sustained = instrument == Instrument::Cello || instrument == Instrument::Clarinet;
+        const double from = sustained ? 0.2 : 0.0;
+        const double soft = brightness_db(play_note(*voice, midi, 0.6, 0.1f), from, from + 0.4);
+        const double hard = brightness_db(play_note(*voice, midi, 0.6, 1.0f), from, from + 0.4);
+        check(hard > soft + 2.0, "Expression: abre el timbre",
+              text("%s: %.1f -> %.1f dB", kInstrumentNames[id], soft, hard));
+    }
+}
+
+// Como test_transitions(), para una clase de voz cualquiera.
+template <typename Voice>
+void check_transitions(const char* name, int midi, bool rings) {
+    enum class Action { Release, Steal, HardCut };
+    const auto run = [](Voice& voice, std::size_t frames) {
+        std::vector<float> out(frames);
+        const std::vector<float> level(frames, 0.8f);
+        voice.render_add(out.data(), level.data(), static_cast<std::uint32_t>(frames));
+        return out;
+    };
+    double attack = 0.0, ringing = 0.0;
+    const auto jump = [&](Action action) {
+        double worst = 0.0;
+        for (std::size_t at = 9600; at < 10000; at += 23) {
+            Voice voice;
+            voice.prepare(kSampleRate);
+            voice.start(midi, 1.0f, 480000, 1);
+            const auto lead = run(voice, at);
+            const double level = peak(lead);
+            attack = std::max(attack, std::abs(static_cast<double>(lead[0])) / level);
+            Voice twin = voice;
+            if (action == Action::Release) voice.release();
+            if (action == Action::Steal) voice.steal();
+            if (action == Action::HardCut) voice.kill();
+            const auto a = run(voice, 5 * 48000), b = run(twin, 4800);
+            worst = std::max(worst, std::abs(static_cast<double>(a[0]) - b[0]) / level);
+            const auto last = std::find_if(a.rbegin(), a.rend(), [](float v) { return v != 0.0f; });
+            if (last != a.rend()) worst = std::max(worst, std::abs(static_cast<double>(*last)) / level);
+            if (!voice.is_idle()) worst = 1.0; // Debe terminar por sí sola
+            if (action == Action::Release) ringing = db(rms(a, 0.04, 0.10) / rms(b, 0.04, 0.10));
+        }
+        return worst;
+    };
+    const double release = jump(Action::Release), steal = jump(Action::Steal), cut = jump(Action::HardCut);
+    check(release < 0.01 && steal < 0.01 && attack < 0.02 && cut > 0.05,
+          "Transiciones: ataque, release y robo sin escalon",
+          text("%s: %.2f, %.2f y %.2f %% del pico (control, corte brusco: %.0f %%)", name, 100 * attack,
+               100 * release, 100 * steal, 100 * cut));
+    if (rings) {
+        check(ringing > -6.0, "Release natural: la nota sigue sonando al soltarla",
+              text("%s: %.1f dB entre 40 y 100 ms despues", name, ringing));
+    }
+}
+
+// Ponderación A (IEC 61672) con secciones de primer orden por transformación bilineal.
+std::vector<double> a_weighted(const std::vector<float>& x) {
+    std::vector<double> y(x.begin(), x.end());
+    const auto section = [&](double hz, bool highpass) {
+        const double g = std::tan(std::numbers::pi * hz / kSampleRate);
+        double state = 0.0;
+        for (double& sample : y) {
+            const double v = (sample - state) * g / (1.0 + g);
+            const double low = v + state;
+            state = low + v;
+            sample = highpass ? sample - low : low;
+        }
+    };
+    for (const double hz : {20.6, 20.6, 107.7, 737.9}) section(hz, true);
+    for (int i = 0; i < 2; ++i) section(12194.0, false);
+    for (double& sample : y) sample *= 1.2589; // +2 dB: 0 dB a 1 kHz
+    return y;
+}
+
+// Nivel A con constante Fast (125 ms): la curva que daría un sonómetro.
+std::vector<double> fast_levels(const std::vector<float>& x) {
+    std::vector<double> levels;
+    double energy = 0.0;
+    const double coef = 1.0 - std::exp(-1.0 / (0.125 * kSampleRate));
+    std::size_t n = 0;
+    for (const double v : a_weighted(x)) {
+        energy += coef * (v * v - energy);
+        if (++n % 480 == 0) levels.push_back(10.0 * std::log10(energy + 1e-20));
+    }
+    return levels;
+}
+
+double fast_max(const std::vector<float>& x) {
+    const auto levels = fast_levels(x);
+    return *std::max_element(levels.begin(), levels.end());
+}
+
+LayerConfig single_note(Instrument instrument, int midi) {
+    LayerConfig layer;
+    layer.instrument = instrument;
+    layer.pattern = MidiPattern(Mode::AMinor, 64.0);
+    layer.register_base = 57; // La fundamental de La menor
+    layer.pattern.add({0.0, 1.9, {NoteRef::ChordTone, 0, 0, midi - 57}, 0.7f});
+    return layer;
+}
+
+void test_loudness() {
+    std::vector<float> tone(48000);
+    const auto weighting = [&](double hz) {
+        for (std::size_t i = 0; i < tone.size(); ++i) {
+            tone[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / kSampleRate));
+        }
+        return fast_max(tone) + 3.01;
+    };
+    const double at_100 = weighting(100.0), at_1000 = weighting(1000.0), at_4000 = weighting(4000.0);
+    check(std::abs(at_1000) < 0.2 && std::abs(at_100 + 19.1) < 0.4 && std::abs(at_4000 - 1.0) < 0.4,
+          "  control: ponderacion A", text("100 Hz %.1f, 1 kHz %.1f, 4 kHz %+.1f dB", at_100, at_1000, at_4000));
+
+    // La misma nota escrita (velocidad y expression iguales) en el registro de cada papel.
+    const auto level_of = [](Instrument instrument, int low, int high) {
+        double sum = 0.0, lowest = 1.0e9, highest = -1.0e9;
+        int count = 0;
+        for (int midi = low; midi <= high; midi += 2, ++count) {
+            auto engine = make_layer_engine(single_note(instrument, midi));
+            engine->modulation(0).filter_cutoff = 1.0f;
+            const double level = fast_max(channel(render(*engine, 48000, {512}), 0));
+            sum += level;
+            lowest = std::min(lowest, level);
+            highest = std::max(highest, level);
+        }
+        return std::array{sum / count, lowest, highest};
+    };
+    const std::array<std::array<int, 2>, kInstrumentCount> registers{
+        {{57, 69}, {36, 48}, {57, 77}, {67, 81}, {80, 86}}};
+    const double viola = level_of(Instrument::Viola, registers[0][0], registers[0][1])[0];
+    std::printf("[INFO] Nivel A de la viola: %.1f dB\n", viola);
+    for (const int id : kNewInstruments) {
+        const auto& r = registers[static_cast<std::size_t>(id)];
+        const auto [mean, low, high] = level_of(static_cast<Instrument>(id), r[0], r[1]);
+        // La celesta va 3 dB por debajo: es un brillo sobre la mezcla, no un solista.
+        const double wanted = static_cast<Instrument>(id) == Instrument::Celesta ? -3.0 : 0.0;
+        check(std::abs(mean - viola - wanted) < 1.0, "Volumen percibido: el previsto respecto a la viola (+-1 dB A)",
+              text("%s: %+.1f dB (previsto %+.0f); de %+.1f a %+.1f segun la nota", kInstrumentNames[id], mean - viola, wanted,
+                   low - viola, high - viola));
+    }
+}
+
+// --- Los cinco papeles juntos ---------------------------------------------------------------
+
+constexpr float kEnsemblePans[] = {0.0f, -0.35f, 0.45f, 0.2f, -0.6f};
+
+// Dos vueltas de la progresión: la primera contenida y la segunda, con más expresión.
+void ensemble_session(Engine& engine, std::uint32_t frame) {
+    const double t = frame / kSampleRate;
+    const auto swell = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi * std::clamp((t - 7.0) / 5.0, 0.0, 1.0)));
+    for (int role = 0; role < kStrokePatternCount; ++role) {
+        LayerModulation& m = engine.modulation(static_cast<std::size_t>(role));
+        m.pan = kEnsemblePans[role];
+        m.expression = 0.60f + 0.30f * swell;
+        m.filter_cutoff = 0.80f + 0.20f * swell;
+        m.reverb_send = 0.22f;
+        if (frame == 0) engine.set_layer(static_cast<std::size_t>(role), role_layer(role));
+    }
+    if (t >= 16.0) engine.set_playing(false);
+}
+
+// Una ventana con un ataque de arpa o celesta tiene un pico legítimo: se excluye.
+ClickReport worst_click_between_onsets(const std::vector<float>& x, const LayerConfig& layer, double playing_s) {
+    std::vector<float> quiet = x;
+    double worst_ratio = 0.0, at = 0.0;
+    std::vector<double> onsets;
+    for (double loop = 0.0; 0.5 * loop < playing_s; loop += layer.pattern.length_beats()) {
+        for (std::size_t i = 0; i < layer.pattern.size(); ++i) onsets.push_back(0.5 * (loop + layer.pattern[i].start_beat));
+    }
+    std::sort(onsets.begin(), onsets.end());
+    onsets.push_back(static_cast<double>(x.size()) / kSampleRate);
+    for (std::size_t i = 0; i + 1 < onsets.size(); ++i) {
+        const auto from = static_cast<std::size_t>((onsets[i] + 0.030) * kSampleRate);
+        const auto to = static_cast<std::size_t>((onsets[i + 1] - 0.002) * kSampleRate);
+        if (to <= from + 4800 || to > x.size()) continue;
+        const std::vector<float> piece(x.begin() + static_cast<std::ptrdiff_t>(from), x.begin() + static_cast<std::ptrdiff_t>(to));
+        const ClickReport report = worst_click(piece, kSampleRate);
+        if (report.ratio > worst_ratio) {
+            worst_ratio = report.ratio;
+            at = onsets[i] + 0.030 + report.seconds;
+        }
+    }
+    return {worst_ratio, at};
+}
+
+void test_solo_renders(const std::string& folder) {
+    const char* const files[] = {"test_cello.wav", nullptr, "test_harp.wav", "test_clarinet.wav", "test_celesta.wav"};
+    for (int role = 0; role < kStrokePatternCount; ++role) {
+        if (!files[role]) continue; // La viola ya tiene su WAV
+        const LayerConfig layer = role_layer(role);
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(layer.instrument)];
+        auto engine = make_empty_engine();
+        const auto out = render(*engine, 18 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            const double t = frame / kSampleRate;
+            // Expression en olas de 4 s, cada vez mayores: enseña todo el rango del timbre.
+            e.modulation(0).expression = static_cast<float>(0.60 + (t < 8.0 ? 0.15 : 0.35) * std::sin(t * std::numbers::pi / 2.0));
+            e.modulation(0).filter_cutoff = 1.0f;
+            e.modulation(0).reverb_send = 0.20f;
+            if (frame == 0) e.set_layer(0, layer);
+            if (t >= 16.0) e.set_playing(false);
+        });
+        const auto left = channel(out, 0);
+        const ClickReport click = worst_click_between_onsets(left, layer, 16.0);
+        check(all_finite(out) && peak(out) < 0.98f && peak(out) > 0.02f && click.ratio < kClickThreshold,
+              "Solo: sin NaN, clipping ni clicks",
+              text("%s: pico %.1f dBFS, peor ratio %.2f en %.2f s", name, db(peak(out)), click.ratio, click.seconds));
+        check(write_wav(folder + files[role], out), "WAV: 18 s", folder + files[role]);
+    }
+    // Control: el mismo detector, con un escalón en mitad de una nota de cello.
+    auto engine = make_empty_engine();
+    engine->set_layer(0, role_layer(0));
+    auto damaged = channel(render(*engine, 3 * 48000, {512}), 0);
+    for (std::size_t i = 40000; i < damaged.size(); ++i) damaged[i] += 0.03f;
+    const ClickReport control = worst_click_between_onsets(damaged, role_layer(0), 3.0);
+    check(control.ratio > kClickThreshold && std::abs(control.seconds - 0.833) < 0.02,
+          "  control: el detector encuentra un escalon de 0.03", text("ratio %.1f en %.2f s", control.ratio, control.seconds));
+}
+
+void test_ensemble(const std::string& folder) {
+    constexpr std::uint32_t kFrames = 19 * 48000;
+    const auto run = [](const std::vector<std::uint32_t>& blocks) {
+        return render(*make_empty_engine(), kFrames, blocks, ensemble_session);
+    };
+    int most = 0;
+    const auto begin = std::chrono::steady_clock::now();
+    const auto reference = render(*make_empty_engine(), kFrames, {512}, [&](Engine& e, std::uint32_t frame) {
+        ensemble_session(e, frame);
+        most = std::max(most, e.feedback().active_voices.load());
+    });
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+    const auto differing = [&](const std::vector<float>& other) {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < other.size(); ++i) count += other[i] != reference[i];
+        return count;
+    };
+    const std::size_t by_64 = differing(run({64})), irregular = differing(run({1, 37, 211, 480, 7, 128}));
+    check(by_64 == 0 && irregular == 0, "Conjunto: identico bit a bit con bloques de 64, 512 e irregulares",
+          text("%zu y %zu muestras distintas", by_64, irregular));
+    const auto hot = std::count_if(reference.begin(), reference.end(), [](float v) { return std::abs(v) > 0.7f; });
+    check(all_finite(reference) && peak(reference) < 0.98f && hot == 0, "Conjunto: sin NaN, clipping ni saturacion",
+          text("pico %.1f dBFS, %d voces, %.1f %% de un nucleo", db(peak(reference)), most, 100.0 * elapsed.count() / 19.0));
+    check(most <= static_cast<int>(Engine::kMaxVoices), "Conjunto: dentro de las 24 voces");
+    check(write_wav(folder + "test_ensemble_5.wav", reference), "WAV: los cinco instrumentos, 19 s", folder + "test_ensemble_5.wav");
+
+    // Equilibrio de la mezcla: nivel A que cada papel supera el 10 % del tiempo.
+    for (int role = 0; role < kStrokePatternCount; ++role) {
+        const LayerConfig layer = role_layer(role);
+        auto engine = make_layer_engine(layer);
+        engine->modulation(0).filter_cutoff = 0.9f;
+        int voices = 0;
+        auto levels = fast_levels(channel(render(*engine, 8 * 48000, {512}, [&](Engine& e, std::uint32_t) {
+            voices = std::max(voices, e.feedback().active_voices.load());
+        }), 0));
+        std::sort(levels.begin(), levels.end());
+        std::printf("[INFO] Papel %d (%s): LA10 %.1f dB, hasta %d voces\n", role, kInstrumentNames[static_cast<std::size_t>(layer.instrument)],
+                    levels[levels.size() * 9 / 10], voices);
+    }
+}
+
+// Altas, bajas y cambios de instrumento sobre el mismo slot, con todo en movimiento.
+void test_mixed_layers() {
+    const auto session = [](Engine& engine, std::uint32_t frame) {
+        busy_session(engine, frame);
+        const std::uint32_t step = frame / kGrid;
+        if (step < 12) engine.set_layer(step, role_layer(static_cast<int>(step) % kStrokePatternCount));
+        if (step >= 60 && step % 23 == 0) engine.set_layer((step / 23) % 12, role_layer(static_cast<int>(step / 23) % 5));
+    };
+    int most = 0;
+    const auto begin = std::chrono::steady_clock::now();
+    const auto reference = render(*make_empty_engine(), kRenderFrames, {512}, [&](Engine& e, std::uint32_t frame) {
+        session(e, frame);
+        most = std::max(most, e.feedback().active_voices.load());
+    });
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+    const auto other = render(*make_empty_engine(), kRenderFrames, {64}, session);
+    check(other == reference, "Mezcla: 12 capas de instrumentos distintos, identico con bloques de 64 y 512");
+    check(all_finite(reference) && peak(reference) < 1.0f && most <= static_cast<int>(Engine::kMaxVoices),
+          "Mezcla: sin NaN ni clipping y dentro de las 24 voces",
+          text("pico %.1f dBFS, %d voces, %.1f %% de un nucleo", db(peak(reference)), most, 100.0 * elapsed.count() / 8.0));
+
+    // Cambiar de instrumento equivale a empezar de cero: no queda nada del anterior.
+    const auto after_swap = [](Instrument first) {
+        auto engine = make_empty_engine();
+        engine->modulation(0).reverb_send = 0.0f;
+        LayerConfig before = role_layer(1);
+        before.instrument = first;
+        engine->set_layer(0, before);
+        render(*engine, 24000, {512});
+        engine->clear_layer(0);
+        return peak(channel(render(*engine, 48000, {512}), 0)) > 0.0f
+                   ? peak(render(*engine, 4800, {512}))
+                   : 1.0f;
+    };
+    float residue = 0.0f;
+    for (int i = 0; i < kInstrumentCount; ++i) residue = std::max(residue, after_swap(static_cast<Instrument>(i)));
+    check(residue == 0.0f, "Mezcla: una capa borrada no deja restos, sea cual sea su instrumento", text("%.6f", residue));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1198,7 +1661,7 @@ int main(int argc, char** argv) {
     const std::string group = argc > 2 ? argv[2] : "";
     const auto runs = [&](const char* name) { return group.empty() || group == name; };
     if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces") &&
-        !runs("capas")) {
+        !runs("capas") && !runs("instrumentos") && !runs("volumen") && !runs("conjunto")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -1238,6 +1701,21 @@ int main(int argc, char** argv) {
         test_patterns();
         const auto slash = wav_path.find_last_of("/\\") + 1; // 0 si no hay carpeta
         test_full_canvas(wav_path.substr(0, slash) + "test_capas.wav");
+    }
+    if (runs("instrumentos")) {
+        test_instrument_tuning();
+        test_instrument_timbre();
+        check_transitions<CelloVoice>("cello", 43, false);
+        check_transitions<HarpVoice>("arpa", 64, true);
+        check_transitions<ClarinetVoice>("clarinete", 72, false);
+        check_transitions<CelestaVoice>("celesta", 82, true);
+    }
+    if (runs("volumen")) test_loudness();
+    if (runs("conjunto")) {
+        const std::string folder = wav_path.substr(0, wav_path.find_last_of("/\\") + 1);
+        test_solo_renders(folder);
+        test_ensemble(folder);
+        test_mixed_layers();
     }
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
