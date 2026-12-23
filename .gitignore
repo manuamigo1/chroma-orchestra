@@ -1,0 +1,6 @@
+﻿build/
+out/
+.vs/
+*.wav
+godot/.godot/
+godot/bin/
