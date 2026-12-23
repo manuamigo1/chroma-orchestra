@@ -137,9 +137,10 @@ script = ExtResource("3")
 
 [node name="CountLabel" type="Label" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(38, 0)
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
+mouse_filter = 1
 theme_override_colors/font_color = Color(1, 1, 1, 0.5)
 theme_override_font_sizes/font_size = 13
-text = "0/12"
+text = "0 trazos"
 horizontal_alignment = 2

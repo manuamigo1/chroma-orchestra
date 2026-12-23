@@ -1,8 +1,9 @@
 extends Node2D
-## Trazo vectorial vinculado a una capa de audio. Se dibuja como una cinta de
+## Trazo vectorial vinculado a una capa de audio, que puede compartir con otros. Se dibuja como una cinta de
 ## triángulos que deforma y colorea stroke_deform.gdshader.
 
 const Palette := preload("res://scripts/stroke_palette.gd")
+const ForceField := preload("res://scripts/force_field.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -27,19 +28,20 @@ const LIVE_TIME := 0.04 # Constantes de tiempo, en segundos
 const PAN_TIME := 0.08
 const SETTLE_TIME := 0.35
 
-var layer_id := -1
+var layer_id := -1 ## Capa del motor en la que suena; -1 = ninguna
 var pattern_id := 0
-var is_sounding := false ## Tiene ya su capa en el motor
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
-var pan := 0.0 ## [-1, 1]
+var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
 var vortex_influence := 0.0 ## 0 mientras se dibuja, para que la tinta siga al lápiz
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 
 var _finished := false
-var _rest_pan := 0.0
 var _bounds := Rect2()
+# Distancia a cada campo: solo se recalcula cuando el campo se mueve.
+var _field_positions := PackedVector2Array()
+var _field_distances := PackedFloat32Array()
 var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
 var _last_pos := Vector2.ZERO
 var _last_pressure := 0.0
@@ -64,6 +66,12 @@ func begin(pos: Vector2, pressure: float) -> void:
 	set_instance_shader_parameter(&"vortex_influence", 0.0)
 
 
+## Para unirse a una capa que ya suena: parte del reposo y no de golpe en la presión.
+func start_from_rest() -> void:
+	opening = 0.0
+	expression = REST_EXPRESSION
+
+
 ## Cambia el color de toda la cinta.
 func set_pattern(id: int) -> void:
 	pattern_id = id
@@ -71,15 +79,13 @@ func set_pattern(id: int) -> void:
 	set_instance_shader_parameter(&"edge_color", Palette.EDGE[id])
 
 
-## Lleva sonido y paneo hacia su destino: el lápiz mientras se dibuja, el reposo después.
+## Lleva el sonido hacia su destino: el lápiz mientras se dibuja, el reposo después.
 ## Al terminar, también deja entrar poco a poco a los remolinos.
 func update_sound(delta: float) -> void:
 	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
-	var follow := 1.0 - exp(-delta / PAN_TIME)
 	if _finished:
 		opening = lerpf(opening, 0.0, settle)
 		expression = lerpf(expression, REST_EXPRESSION, settle)
-		pan = lerpf(pan, _rest_pan, follow)
 		if vortex_influence < 1.0:
 			vortex_influence = minf(lerpf(vortex_influence, 1.01, settle), 1.0)
 			set_instance_shader_parameter(&"vortex_influence", vortex_influence)
@@ -87,7 +93,6 @@ func update_sound(delta: float) -> void:
 		opening = lerpf(opening, _last_pressure, settle)
 		expression = lerpf(expression,
 				lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, _last_pressure), settle)
-		pan = lerpf(pan, _pan_at(_last_pos.x), follow)
 
 
 ## Se apaga y se libera.
@@ -100,6 +105,7 @@ func fade_out() -> void:
 
 func extend_to(pos: Vector2, pressure: float) -> void:
 	_last_pos = pos
+	pan = _pan_at(pos.x)
 	_last_pressure = pressure
 	if points.size() == 1:
 		pressures[0] = pressure # La pulsación no trae presión real; el movimiento sí
@@ -128,7 +134,10 @@ func finish() -> void:
 	for point in points:
 		sum += point.x
 		_bounds = _bounds.expand(point)
-	_rest_pan = _pan_at(sum / points.size())
+	pan = _pan_at(sum / points.size())
+	_field_positions.resize(ForceField.MAX_FIELDS)
+	_field_positions.fill(Vector2.INF)
+	_field_distances.resize(ForceField.MAX_FIELDS)
 
 
 func is_long_enough() -> bool:
@@ -145,6 +154,19 @@ func distance_to(pos: Vector2, reach := INF) -> float:
 		var closest := Geometry2D.get_closest_point_to_segment(pos, points[i - 1], points[i])
 		nearest = minf(nearest, pos.distance_squared_to(closest))
 	return sqrt(nearest)
+
+
+## Lo mismo para el campo que ocupa el índice `slot`, de alcance `reach`. Con muchos trazos,
+## los remolinos quietos no cuestan nada.
+func distance_to_field(slot: int, pos: Vector2, reach: float) -> float:
+	if not _finished:
+		return distance_to(pos, reach)
+	if not _bounds.grow(reach).has_point(pos):
+		return INF
+	if _field_positions[slot] != pos:
+		_field_positions[slot] = pos
+		_field_distances[slot] = distance_to(pos)
+	return _field_distances[slot]
 
 
 func _draw() -> void:

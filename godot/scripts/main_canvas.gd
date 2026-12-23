@@ -1,10 +1,11 @@
 extends Node2D
-## Lienzo: hasta 12 trazos luminosos, cada uno ligado a una capa de audio viva, que se
-## deforman y modulan juntos con el lápiz o con remolinos anclados.
+## Lienzo: muchos trazos luminosos que se deforman con el lápiz o con remolinos anclados.
+## Los cercanos del mismo color comparten una de las 12 capas de audio (layer_pool.gd).
 
 const StylusInput := preload("res://scripts/stylus_input.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
-const LayerModulation := preload("res://scripts/layer_modulation.gd")
+const AudioLayer := preload("res://scripts/audio_layer.gd")
+const LayerPool := preload("res://scripts/layer_pool.gd")
 const RoleSound := preload("res://scripts/role_sound.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const ManualForceField := preload("res://scripts/manual_force_field.gd")
@@ -13,7 +14,8 @@ const Vortices := preload("res://scripts/vortices.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
 const Mode := Toolbar.Mode
 
-const MAX_STROKES := 12
+const MAX_STROKES := 128
+const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
 const PULSE_DECAY := 4.0 # Por beat
 
 @export var stroke_material: ShaderMaterial
@@ -36,7 +38,7 @@ var _was_down := false
 
 var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
-var _modulation := LayerModulation.new()
+var _pool := LayerPool.new()
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
 @onready var _audio: Node = $AudioBridge
@@ -75,9 +77,11 @@ func _process(delta: float) -> void:
 	for vortex in _vortices.fields:
 		_fields.append(vortex)
 	for stroke in _strokes:
-		_update_sound(stroke, delta)
+		stroke.update_sound(delta)
 	if _drawing != null:
-		_update_sound(_drawing, delta)
+		_drawing.update_sound(delta)
+	for layer in _pool.layers:
+		_update_layer(layer, delta)
 	_update_visuals()
 
 
@@ -228,6 +232,7 @@ func clear() -> void:
 	for stroke in _strokes:
 		stroke.fade_out()
 	_strokes.clear()
+	_pool.layers.clear()
 	_history.clear()
 	_vortices.clear()
 	_show_count()
@@ -241,10 +246,10 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 	_drawing.material = stroke_material
 	$Strokes.add_child(_drawing)
 	_drawing.set_pattern(_pattern_id)
-	_drawing.layer_id = _free_layer()
 	_drawing.begin(sample.pos, sample.pressure)
 	if _sound_on_touch:
 		_start_sound(_drawing)
+		_show_count()
 
 
 func _finish_drawing() -> void:
@@ -255,40 +260,52 @@ func _finish_drawing() -> void:
 	stroke.finish()
 	if not stroke.is_long_enough():
 		_discard(stroke)
+		_show_count()
 		return
 	_strokes.append(stroke)
 	_history.append(stroke)
-	if not stroke.is_sounding:
+	if stroke.layer_id < 0:
 		_start_sound(stroke)
 	_show_count()
 
 
+## Une el trazo a la capa cercana de su color o le abre una nueva. Decide el punto donde
+## empezó, lo único que se sabe al apoyar el lápiz.
 func _start_sound(stroke: MusicalStroke) -> void:
-	stroke.is_sounding = _audio.add_stroke(stroke.layer_id, stroke.pattern_id, stroke.pan)
-	_update_sound(stroke, 0.0)
+	var role := stroke.pattern_id
+	var reach := JOIN_DISTANCE * get_viewport_rect().size.x
+	var layer := _pool.find(role, stroke.points[0], reach)
+	if layer != null:
+		stroke.start_from_rest()
+		layer.join(stroke)
+	else:
+		layer = _pool.open(role)
+		if not _audio.add_stroke(layer.id, role, stroke.pan):
+			_pool.layers.erase(layer)
+			return
+		layer.start_with(stroke)
+	_update_layer(layer, 0.0)
 
 
+## La capa solo se apaga con su última pincelada.
 func _discard(stroke: MusicalStroke) -> void:
 	_history.erase(stroke)
-	if stroke.is_sounding:
-		_audio.remove_stroke(stroke.layer_id)
+	var layer := _pool.by_id(stroke.layer_id)
+	if layer != null:
+		layer.strokes.erase(stroke)
+		if layer.strokes.is_empty():
+			_pool.layers.erase(layer)
+			_audio.remove_stroke(layer.id)
 	stroke.fade_out()
-
-
-func _free_layer() -> int:
-	var used := _strokes.map(func(stroke: MusicalStroke) -> int: return stroke.layer_id)
-	for id in MAX_STROKES:
-		if id not in used:
-			return id
-	return -1
 
 
 ## El contador es el de lo que se está creando: trazos o remolinos.
 func _show_count() -> void:
 	if _mode == Mode.VORTEX:
-		_toolbar.show_count(_vortices.count(), Vortices.MAX_VORTICES)
+		_toolbar.show_vortex_count(_vortices.count(), Vortices.MAX_VORTICES)
 	else:
-		_toolbar.show_count(_strokes.size(), MAX_STROKES)
+		_toolbar.show_stroke_count(_strokes.size(), MAX_STROKES,
+				_pool.layers.size(), LayerPool.MAX_LAYERS)
 	_toolbar.show_can_undo(not _history.is_empty())
 
 
@@ -305,28 +322,18 @@ func _on_vortex_removed(vortex: VortexField) -> void:
 # --- Sonido e imagen -------------------------------------------------------------
 
 
-func _update_sound(stroke: MusicalStroke, delta: float) -> void:
-	stroke.update_sound(delta)
-	if not stroke.is_sounding:
-		return
-	_modulation.opening = stroke.opening
-	_modulation.reverb = 0.0
-	_modulation.expression = stroke.expression
-	_modulation.tremolo = 0.0
-	_modulation.wobble = 0.0
-	for field in _fields:
-		var influence := 1.0 if field == _manual_field else stroke.vortex_influence
-		if field.strength * influence > 0.0:
-			field.apply_to(_modulation, stroke.distance_to(field.position, field.radius), influence)
-	var role := stroke.pattern_id
+func _update_layer(layer: AudioLayer, delta: float) -> void:
+	layer.update(delta, _fields)
+	var modulation := layer.modulation
+	var role := layer.role
 	# El motor acota a [0, 1].
-	_audio.update_layer_modulation(stroke.layer_id,
-			RoleSound.cutoff_at(role, _modulation.opening),
-			MusicalStroke.REST_REVERB + _modulation.reverb * RoleSound.REVERB_GAIN[role],
-			_modulation.expression,
-			_modulation.tremolo * RoleSound.TREMOLO_GAIN[role],
-			_modulation.wobble * RoleSound.WOBBLE_GAIN[role])
-	_audio.set_layer_pan(stroke.layer_id, stroke.pan)
+	_audio.update_layer_modulation(layer.id,
+			RoleSound.cutoff_at(role, modulation.opening),
+			MusicalStroke.REST_REVERB + modulation.reverb * RoleSound.REVERB_GAIN[role],
+			modulation.expression,
+			modulation.tremolo * RoleSound.TREMOLO_GAIN[role],
+			modulation.wobble * RoleSound.WOBBLE_GAIN[role])
+	_audio.set_layer_pan(layer.id, layer.pan)
 
 
 func _update_visuals() -> void:

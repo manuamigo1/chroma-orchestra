@@ -2,11 +2,12 @@ extends SceneTree
 ## Comprobación automática y silenciosa del lienzo: simula los gestos del usuario.
 ## godot --headless --path godot --script res://tests/main_canvas_check.gd
 ## Sin --headless compila además el shader y compara su deformación con la de la CPU.
-## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos` o `-- --only=remolinos`
-## pasa solo esa mitad, y las dos se pueden lanzar a la vez.
+## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos`, `-- --only=capas` o
+## `-- --only=remolinos` pasa solo ese grupo, y los tres se pueden lanzar a la vez.
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
+const AudioLayer := preload("res://scripts/audio_layer.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const RoleSound := preload("res://scripts/role_sound.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
@@ -26,7 +27,7 @@ func _initialize() -> void:
 			_shots = argument.trim_prefix("--shots=")
 		elif argument.begins_with("--only="):
 			_only = argument.trim_prefix("--only=")
-	if _only not in ["", "trazos", "remolinos"]:
+	if _only not in ["", "trazos", "capas", "remolinos"]:
 		push_error("Grupo desconocido: " + _only)
 		quit(1)
 		return
@@ -45,7 +46,7 @@ func _initialize() -> void:
 	root.add_child(_canvas)
 	await _frames(3)
 
-	if _only != "remolinos":
+	if _only in ["", "trazos"]:
 		await _check_touch()
 		await _check_drawing()
 		await _check_sound_on_release()
@@ -54,7 +55,11 @@ func _initialize() -> void:
 		await _check_temporary_deform()
 		await _check_toolbar()
 		await _check_instruments()
-	if _only != "trazos":
+	if _only in ["", "capas"]:
+		await _check_shared_layers()
+		await _check_group_sound()
+		await _check_many_strokes()
+	if _only in ["", "remolinos"]:
 		await _check_vortices()
 		await _check_vortex_editing()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
@@ -142,19 +147,22 @@ func _check_twelve() -> void:
 		_line(Vector2(x, 90 + 120 * (i / 3)), Vector2(x + 260, 130 + 120 * (i / 3)), 0.3 + 0.05 * i)
 	var patterns := _audio.layers.values().map(func(l: FakeAudioBridge.Layer) -> int: return l.pattern)
 	_check(_audio.layers.size() == 12 and patterns.slice(0, 6) == [0, 1, 2, 3, 4, 0],
-			"En pausa se pintan 12 trazos, cada uno con su patron")
-	_line(Vector2(300, 550), Vector2(600, 550), 0.6)
-	_check(_audio.layers.size() == 12 and _canvas._strokes.size() == 12, "El trazo 13 se rechaza")
-	_check(_ui("CountLabel").text == "12/12", "Contador 12/12")
+			"En pausa se pintan 12 trazos separados, cada uno con su capa")
+	_line(Vector2(800, 550), Vector2(1100, 550), 0.6)
+	_check(_audio.layers.size() == 12 and _canvas._strokes.size() == 13, "El trazo 13 se une a una capa")
+	_check(_ui("CountLabel").text == "13 trazos" and "12/12" in _ui("CountLabel").tooltip_text,
+			"Contador de trazos, con las capas en el tooltip")
 	await _click(_ui("PlayButton"))
 	_check(_audio.playing, "Reanudar")
 	_audio.beat = 4.0
 	await _shot("1_doce_trazos")
 
 	_key(KEY_Z, true, true)
-	_check(_audio.layers.size() == 11 and not _audio.layers.has(11), "Ctrl+Z quita el ultimo")
+	_check(_audio.layers.size() == 12 and _canvas._strokes.size() == 12, "Ctrl+Z quita el 13 sin tocar las capas")
+	_key(KEY_Z, true, true)
+	_check(_audio.layers.size() == 11 and not _audio.layers.has(11), "  y el 12 con la suya")
 	_canvas._discard(_canvas._strokes.pop_at(4))
-	_line(Vector2(300, 550), Vector2(600, 550), 0.6)
+	_line(Vector2(800, 550), Vector2(1100, 550), 0.6)
 	_check(_canvas._strokes[-1].layer_id == 4, "Se reutiliza la primera capa libre")
 	_canvas.clear()
 	await _seconds(0.3)
@@ -346,13 +354,25 @@ func _check_vortex_editing() -> void:
 	await _click(_ui("ModeButton"))
 	_check(_ui("ModeButton").text == "Pintar", "El boton de modo sale de Remolino")
 	await _shot("5_remolinos")
-	for i in 12:
-		_line(Vector2(80, 60 + 40 * i), Vector2(1070, 80 + 40 * i), 0.5)
+	for i in 128:
+		_line(Vector2(80, 60 + 4 * i), Vector2(1070, 80 + 4 * i), 0.5, 10)
+		if i % 16 == 0:
+			await _frames(1)
 	await _seconds(2.0)
+	_check(_canvas._strokes.size() == 128, "Caben 128 trazos con 11 remolinos")
 	var start := Time.get_ticks_usec()
 	for i in 20:
 		_canvas._process(0.0)
-	print("       12 trazos y 11 remolinos: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 20000.0))
+	print("       128 trazos y 11 remolinos: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 20000.0))
+	_key(KEY_SPACE, true)
+	_button(Vector2(500, 300), true)
+	start = Time.get_ticks_usec()
+	for i in 20:
+		_motion(Vector2(500 + 10 * i, 300), 0.9)
+		_canvas._process(0.016)
+	print("       lo mismo arrastrando el lapiz: %.2f ms" % ((Time.get_ticks_usec() - start) / 20000.0))
+	_button(Vector2(690, 300), false)
+	_key(KEY_SPACE, false)
 	await _shot("6_todo_lleno")
 	_canvas.clear()
 	await _seconds(1.5)
@@ -424,6 +444,112 @@ func _check_instruments() -> void:
 	await _click(_ui("ModeButton"))
 	_canvas.clear()
 	await _seconds(0.5)
+
+
+## 30 trazos: 16 seguidos de cello, 4 de cada uno de los tres siguientes y 2 de celesta.
+func _check_shared_layers() -> void:
+	_canvas.clear()
+	await _seconds(0.3)
+	var most := 0
+	var fifth_was_free := false
+	for role in 5:
+		await _click(_ui("Swatches").get_child(role))
+		if role == 4:
+			fifth_was_free = _audio.layers.size() < 12 and _layers_of(4).is_empty()
+		for i: int in [16, 4, 4, 4, 2][role]:
+			var start := Vector2(60 + 480 * (i % 3), 60 + 35 * (i / 3) + 90 * role)
+			_line(start, start + Vector2(60, 25), 0.6, 8)
+			most = maxi(most, _audio.layers.size())
+		await _frames(1)
+	var strokes: Array = _canvas._strokes
+	var counts := range(5).map(func(role: int) -> int: return _layers_of(role).size())
+	_check(strokes.size() == 30, "Se pintan 30 trazos, 16 seguidos de un color")
+	_check(fifth_was_free and counts == [3, 3, 3, 2, 1], "Los 5 instrumentos tienen capa, tambien el ultimo %s" % [counts])
+	_check(most == 12 and _audio.errors == 0, "Nunca mas de 12 capas (%d) ni de 3 por color" % most)
+	_check(strokes.all(func(s: MusicalStroke) -> bool:
+			return _audio.layers.has(s.layer_id) and _audio.layers[s.layer_id].pattern == s.pattern_id),
+			"Cada trazo suena en una capa de su color")
+	_check(_ui("CountLabel").text == "30 trazos"
+			and "%d/12" % _audio.layers.size() in _ui("CountLabel").tooltip_text, "Contador 30 trazos")
+	await _shot("9_treinta_trazos")
+
+	var exact := true
+	var kept := 0
+	while not strokes.is_empty():
+		var id: int = strokes[-1].layer_id
+		var before := _audio.layers.size()
+		var shared := strokes.slice(0, -1).any(func(s: MusicalStroke) -> bool: return s.layer_id == id)
+		_key(KEY_Z, true, true)
+		exact = exact and _audio.layers.has(id) == shared
+		exact = exact and _audio.layers.size() == before - int(not shared)
+		kept += int(shared)
+	_check(exact and kept == 30 - counts.reduce(func(a: int, b: int) -> int: return a + b),
+			"Deshacer solo libera la capa con su ultimo trazo (%d veces la conserva)" % kept)
+	_check(_audio.layers.is_empty() and _canvas._pool.layers.is_empty(), "  y al final no queda ninguna")
+	await _seconds(0.3)
+
+
+## Dos trazos juntos comparten sonido; el tercero, lejos, tiene el suyo.
+func _check_group_sound() -> void:
+	await _click(_ui("Swatches").get_child(1))
+	_line(Vector2(80, 120), Vector2(280, 120), 0.6)
+	_line(Vector2(850, 500), Vector2(1050, 500), 0.6)
+	await _seconds(2.5)
+	var near: FakeAudioBridge.Layer = _audio.layers[0]
+	var far: FakeAudioBridge.Layer = _audio.layers[1]
+	var solo_pan := near.pan
+	var rest := MusicalStroke.REST_EXPRESSION
+	_check(absf(near.expression - rest) < 0.01, "Un trazo solo reposa donde siempre")
+
+	_button(Vector2(300, 330), true) # A 211 px del primero
+	_check(_audio.layers.size() == 2 and _canvas._drawing.layer_id == 0, "Un trazo cercano se une nada mas apoyar")
+	var accent := near.expression - rest
+	_check(absf(accent - AudioLayer.ACCENT) < 0.02, "  con un acento de expresion (+%.2f)" % accent)
+	_check(absf(near.pan - solo_pan) < 0.01, "  y sin salto de paneo")
+	for x in range(300, 510, 10):
+		_motion(Vector2(x, 330), 0.5)
+	_button(Vector2(500, 330), false)
+	await _seconds(3.0)
+	var presence := near.expression - rest
+	_check(presence > 0.03 and presence <= AudioLayer.MAX_PRESENCE, "El acento pasa y queda algo mas de presencia (+%.3f)" % presence)
+	var center := (2.0 * 180 / SIZE.x - 1.0 + 2.0 * 400 / SIZE.x - 1.0) / 2.0
+	_check(absf(near.pan - center) < 0.03, "El paneo va al centroide (%.2f a %.2f)" % [solo_pan, near.pan])
+
+	# Cualquiera de los dos mueve el grupo, y solo el suyo.
+	await _click(_ui("ModeButton"))
+	for pos: Vector2 in [Vector2(120, 120), Vector2(460, 330)]:
+		_button(pos, true)
+		for i in 20:
+			_motion(pos + Vector2(0, -3 * i), 0.8)
+			await _seconds(0.015)
+		_check(_opening(near) > 0.6 and _opening(far) < 0.02, "Deformar un trazo del grupo abre su capa (%.2f)" % _opening(near))
+		_button(pos, false)
+		await _seconds(2.0)
+	await _click(_ui("ModeButton"))
+
+	# Muchos trazos juntos: la presencia no pasa de su limite.
+	for i in 20:
+		_line(Vector2(90, 100 + 5 * i), Vector2(270, 100 + 5 * i), 0.5, 8)
+	await _seconds(3.0)
+	_check(near.expression - rest <= AudioLayer.MAX_PRESENCE + 0.005, "Con 22 trazos la presencia sigue acotada (+%.3f)" % (near.expression - rest))
+	_canvas.clear()
+	_check(_canvas._pool.layers.is_empty(), "Limpiar suelta todas las capas")
+	await _seconds(0.3)
+
+
+func _check_many_strokes() -> void:
+	for i in 129:
+		_line(Vector2(60 + 60 * (i % 16), 60 + 55 * (i / 16)), Vector2(100 + 60 * (i % 16), 60 + 55 * (i / 16)), 0.5, 4)
+	_check(_canvas._strokes.size() == 128 and _canvas._drawing == null, "El trazo 129 se rechaza")
+	_check(_audio.layers.size() == 3, "  y 128 seguidos de lado a lado de un color ocupan sus 3 capas")
+	var pans := _audio.layers.values().map(func(l: FakeAudioBridge.Layer) -> float: return l.pan)
+	_check(pans.max() - pans.min() > 0.5, "  repartidas por el estereo (%.2f a %.2f)" % [pans.min(), pans.max()])
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+func _layers_of(role: int) -> Array:
+	return _audio.layers.values().filter(func(l: FakeAudioBridge.Layer) -> bool: return l.pattern == role)
 
 
 ## Parte del recorrido del filtro de su instrumento que ha abierto la capa.

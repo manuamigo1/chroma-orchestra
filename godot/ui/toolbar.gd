@@ -69,8 +69,15 @@ func show_playing(playing: bool) -> void:
 	_play_button.tooltip_text = "Pausa" if playing else "Reanudar"
 
 
-func show_count(count: int, maximum: int) -> void:
+func show_stroke_count(count: int, maximum: int, layers: int, max_layers: int) -> void:
+	_count_label.text = "1 trazo" if count == 1 else "%d trazos" % count
+	_count_label.tooltip_text = ("Capas de audio: %d/%d\nLos trazos cercanos del mismo color comparten capa. Caben %d trazos."
+			% [layers, max_layers, maximum])
+
+
+func show_vortex_count(count: int, maximum: int) -> void:
 	_count_label.text = "%d/%d" % [count, maximum]
+	_count_label.tooltip_text = "Remolinos"
 
 
 func show_can_undo(can_undo: bool) -> void:
