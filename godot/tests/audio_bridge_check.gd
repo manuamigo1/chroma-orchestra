@@ -1,0 +1,47 @@
+extends SceneTree
+## Comprobación automática y silenciosa del puente contra el dispositivo real.
+## godot --headless --path godot --script res://tests/audio_bridge_check.gd
+
+var _failures := 0
+
+
+func _initialize() -> void:
+	_check(ProjectSettings.get_setting("audio/driver/driver") == "Dummy", "Driver de Godot: Dummy")
+	_check(ClassDB.class_exists("AudioBridge"), "AudioBridge registrada")
+	if _failures == 0:
+		await _check_bridge()
+	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
+	quit(0 if _failures == 0 else 1)
+
+
+func _check_bridge() -> void:
+	# Sin tipo estático: así el script compila aunque falte la extensión.
+	var audio: Node = ClassDB.instantiate("AudioBridge")
+	root.add_child(audio)
+	_check(audio.start_audio(), "start_audio")
+	var layer: int = audio.add_demo_stroke()
+	_check(layer == 0, "add_demo_stroke")
+	audio.update_layer_modulation(layer, 0.5, 0.5, 0.0) # Expresión 0: no suena
+
+	await create_timer(0.2).timeout
+	_check(audio.get_clock_beat() == 0.0, "En Stop el reloj no avanza")
+
+	audio.set_playing(true)
+	await create_timer(0.3).timeout
+	var from: float = audio.get_clock_beat()
+	var begin := Time.get_ticks_usec()
+	await create_timer(2.0).timeout
+	var rate: float = (audio.get_clock_beat() - from) / ((Time.get_ticks_usec() - begin) / 1e6)
+	_check(absf(rate - 2.0) < 0.1, "Reloj de audio a 120 BPM (medido: %.1f)" % (rate * 60.0))
+
+	audio.stop_audio()
+	var stopped: float = audio.get_clock_beat()
+	await create_timer(0.1).timeout
+	_check(audio.get_clock_beat() == stopped, "stop_audio detiene el reloj")
+	audio.free()
+
+
+func _check(ok: bool, label: String) -> void:
+	print("[%s] %s" % [" OK " if ok else "FALLO", label])
+	if not ok:
+		_failures += 1

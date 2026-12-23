@@ -4,7 +4,9 @@
 App interactiva de pintura musical multiplataforma (prototipo en escritorio con Wacom Intuos; objetivo final Android e iOS). El usuario dibuja trazos luminosos estilo Flame Painter sobre fondo negro; cada trazo es un objeto vivo vinculado a una capa orquestal generativa sincronizada a un reloj maestro y una armonía global. En modo reproducción, deformar el lienzo manualmente (lápiz/dedo) o con moduladores anclados (remolinos) deforma visualmente solo los trazos cercanos y modula su audio en tiempo real.
 
 ## Stack fijo
-- **Gráficos, Input y App:** Godot 4 (renderer `Mobile`, `hdr_2d = true` para Bloom 2D). La versión exacta se fija al instalarlo, antes del Slice 1b; `GODOTCPP_API_VERSION` debe apuntar a esa misma versión (`godot-cpp` 10.0.1 admite 4.3 a 4.8).
+- **Gráficos, Input y App:** **Godot 4.8 estándar** (renderer `Mobile`, `hdr_2d = true` para Bloom 2D). `GODOTCPP_API_VERSION` está fijada a `4.8` en `gdextension/CMakeLists.txt` (`godot-cpp` 10.0.1); si cambia una versión, cambian las dos.
+  - Editor: `C:\Tools\Godot\Godot_v4.8-stable_win64.exe`
+  - Consola: `C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe`
 - **Audio y Motor Musical:** C++20 compilado vía CMake. `dsp_core` es una librería autónoma; la GDExtension (`godot-cpp`) la enlaza y usa `miniaudio` para la salida de baja latencia, independiente del hilo gráfico.
 - **Compilador en Windows:** MSVC 2022, generador `Visual Studio 17 2022` x64, siempre mediante `CMakePresets.json`. No usar MinGW ni otras versiones de Visual Studio.
 - **Instrumentos (timbre 100 % sintetizado, cero samples):** Piano, Violín, Viola, Cello, Clarinete, Fagot, Oboe. "Generativo" se refiere al timbre y a la adaptación armónica; los patrones rítmico-melódicos sí pueden ser importados.
@@ -42,6 +44,9 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
 - Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
 - **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`. El render queda en `out/test_viola.wav`.
+  - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
+  - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
+- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real.
 
 ## Armonía y patrones
 - **La progresión gobierna:** `HarmonyEngine` mantiene un único acorde global. Las progresiones importadas alimentan ese acorde global; no suenan como una capa más.
@@ -59,5 +64,5 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 
 ## Hito actual: Slice 1 ("Un trazo, un sonido, una deformación")
 - [x] **Slice 1a — `dsp_core` offline:** CMake, `MasterClock` (120 BPM), `HarmonyEngine` (La menor), `MidiPattern`, `BowedStringVoice` (sección de 3 violas), caja por convolución (`viola_body_ir.h`, IR extraída de muestras CC0 con `tools/extract_body_ir.py`), SVF, envío a Reverb, bus maestro con limitador, `dsp_test` y `test_viola.wav`. Sin Godot ni `miniaudio`.
-- [ ] **Slice 1b — Audio en vivo y puente:** fijar la versión de Godot, target de dispositivo con `miniaudio`, cola SPSC y GDExtension mínima (`audio_bridge`) exponiendo `add_stroke`, `set_playing` y `update_layer_modulation`.
+- [x] **Slice 1b — Audio en vivo y puente:** Godot 4.8, `audio_device/` (`miniaudio`, cola SPSC y slots de trazos; tests con backend nulo), GDExtension `AudioBridge` (`start_audio`, `stop_audio`, `set_playing`, `add_demo_stroke`, `update_layer_modulation`, `get_clock_beat`) y escena `audio_smoke_test.tscn`. Trazos con patrón propio (`add_stroke`) pendientes para el 1c.
 - [ ] **Slice 1c — Trazo y deformación:** escena Godot con fondo negro, Bloom 2D (`hdr_2d`) y 1 spline luminosa con presión de Wacom. En modo Play, arrastrar el lápiz sobre el trazo deforma sus vértices en el shader y modula el filtro SVF + envío de reverb de esa capa en tiempo real.

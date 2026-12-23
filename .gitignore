@@ -3,7 +3,9 @@ out/
 .vs/
 *.wav
 godot/.godot/
-godot/bin/
+godot/bin/*
+!godot/bin/*.gdextension
+!godot/bin/*.uid
 *.mid
 *.midi
 tools/tmp_samples/

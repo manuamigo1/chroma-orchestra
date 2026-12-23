@@ -27,18 +27,22 @@ struct LayerConfig {
 
 // Motor completo e independiente del dispositivo de audio.
 //
-// Con el audio detenido: prepare(), set_layer(), clear_layer(), harmony().
+// Con el audio detenido: prepare(), harmony().
+// Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer() y
+//                        set_bpm(). También valen con el audio detenido.
 // Desde cualquier hilo:  set_playing(), modulation(), feedback().
-// Hilo de audio:         process().
 class Engine {
 public:
     static constexpr std::size_t kMaxLayers = 12;
     static constexpr std::size_t kMaxVoices = 24;
+    static constexpr double kMinBpm = 20.0, kMaxBpm = 300.0;
 
     // Reserva toda la memoria y vuelve al beat 0.
     void prepare(double sample_rate = 48000.0, double bpm = 120.0);
     bool set_layer(std::size_t index, const LayerConfig& config) noexcept;
     void clear_layer(std::size_t index) noexcept;
+    // Cambia el tempo sin saltar de beat; las notas ya iniciadas conservan su duración.
+    bool set_bpm(double bpm) noexcept;
     HarmonyEngine& harmony() noexcept { return harmony_; }
 
     void set_playing(bool playing) noexcept { playing_.store(playing, std::memory_order_relaxed); }

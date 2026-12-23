@@ -1,0 +1,64 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "chroma/engine.h"
+
+namespace chroma {
+
+enum class AudioBackend : std::uint8_t {
+    System, // El del sistema operativo (WASAPI en Windows)
+    Null,   // Sin hardware: para tests
+};
+
+struct AudioDeviceInfo {
+    std::string name;
+    std::string backend;
+    std::uint32_t sample_rate = 0;        // El del motor
+    std::uint32_t device_sample_rate = 0; // Si difiere, miniaudio remuestrea
+    std::uint32_t period_frames = 0;      // En muestras de device_sample_rate
+    std::uint32_t periods = 0;
+};
+
+// Conecta Engine con la salida de audio. Un único hilo de control (el principal de
+// Godot) llama a todo menos a render(), que es del hilo de audio.
+//
+// Los eventos discretos viajan por una cola SPSC y se aplican al empezar el
+// siguiente bloque; con el dispositivo cerrado se aplican en el acto.
+class AudioDevice {
+public:
+    AudioDevice();
+    ~AudioDevice();
+    AudioDevice(const AudioDevice&) = delete;
+    AudioDevice& operator=(const AudioDevice&) = delete;
+
+    // Abre el dispositivo y pone el reloj en el beat 0. Los trazos se conservan.
+    bool start(AudioBackend backend = AudioBackend::System);
+    // Funde a silencio, cierra el dispositivo y deja el transporte en Stop.
+    void stop();
+    bool is_running() const;
+    const AudioDeviceInfo& info() const;
+    const std::string& last_error() const;
+
+    // Eventos discretos. Fallan sin efecto si los datos no son válidos o la cola está llena.
+    bool set_playing(bool playing);
+    bool set_bpm(double bpm);
+    // Devuelve la capa asignada, con la modulación por defecto, o -1 si no hay sitio.
+    int add_stroke(const LayerConfig& config);
+    bool remove_stroke(int layer);
+
+    // Parámetros continuos y canal de vuelta: atomics, nunca la cola.
+    LayerModulation* modulation(int layer); // nullptr si la capa no existe
+    const EngineFeedback& feedback() const;
+
+    // Cuerpo del callback de audio. Público para probarlo sin dispositivo.
+    void render(float* interleaved_stereo, std::uint32_t frames) noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace chroma

@@ -1,0 +1,180 @@
+// Verificación de audio_device. Uso: audio_device_test [system]
+// Sin argumentos no necesita hardware (backend nulo). Con `system` abre además la
+// salida real, en silencio, y mide el reloj y el tamaño de bloque.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <thread>
+#include <vector>
+
+#include "chroma/audio_device.h"
+#include "chroma/demo_layers.h"
+#include "chroma/spsc_queue.h"
+
+namespace {
+std::atomic<bool> g_count_memory{false};
+std::atomic<int> g_memory_ops{0};
+void note_memory_op() noexcept {
+    if (g_count_memory.load(std::memory_order_relaxed)) ++g_memory_ops;
+}
+} // namespace
+
+void* operator new(std::size_t size) {
+    note_memory_op();
+    if (void* p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept {
+    note_memory_op();
+    std::free(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    note_memory_op();
+    std::free(p);
+}
+
+namespace {
+
+using namespace chroma;
+using namespace std::chrono_literals;
+
+int g_failures = 0;
+
+void check(bool ok, const char* name) {
+    std::printf("[%s] %s\n", ok ? " OK " : "FALLO", name);
+    if (!ok) ++g_failures;
+}
+
+double beat(const AudioDevice& audio) { return audio.feedback().beat_position.load(); }
+
+// Hace de hilo de audio y devuelve el pico.
+float pump(AudioDevice& audio, std::uint32_t frames) {
+    static std::vector<float> buffer(2 * 48000);
+    g_count_memory = true;
+    audio.render(buffer.data(), frames);
+    g_count_memory = false;
+    float peak = 0.0f;
+    for (std::uint32_t i = 0; i < 2 * frames; ++i) peak = std::max(peak, std::abs(buffer[i]));
+    return peak;
+}
+
+void test_queue() {
+    SpscQueue<int, 4> small;
+    int value = 0;
+    bool ok = !small.pop(value);
+    for (int i = 0; i < 4; ++i) ok &= small.push(i);
+    ok &= !small.push(99);
+    for (int i = 0; i < 4; ++i) ok &= small.pop(value) && value == i;
+    check(ok && !small.pop(value), "Cola: llena, vacia y en orden");
+
+    struct Item {
+        std::uint64_t id, check;
+    };
+    constexpr std::uint64_t kCount = 2'000'000;
+    const auto queue = std::make_unique<SpscQueue<Item, 64>>();
+    std::thread producer([&] {
+        for (std::uint64_t i = 0; i < kCount; ++i) {
+            while (!queue->push({i, ~i})) std::this_thread::yield();
+        }
+    });
+    bool intact = true;
+    for (std::uint64_t i = 0; i < kCount; ++i) {
+        Item item{};
+        while (!queue->pop(item)) std::this_thread::yield();
+        intact &= item.id == i && item.check == ~i;
+    }
+    producer.join();
+    check(intact, "Cola: 2 millones de elementos entre dos hilos, sin perdidas ni cortes");
+}
+
+void test_commands() {
+    AudioDevice audio;
+    check(!audio.set_bpm(0.0) && !audio.set_bpm(std::nan("")) && audio.add_stroke({}) == -1 &&
+              !audio.remove_stroke(0) && !audio.modulation(0) && !audio.modulation(-1),
+          "Comandos: rechaza tempo, trazo y capa no validos");
+
+    const int first = audio.add_stroke(viola_demo_layer());
+    check(first == 0 && pump(audio, 4800) == 0.0f && beat(audio) == 0.0, "Comandos: en Stop, silencio");
+    audio.set_playing(true);
+    check(pump(audio, 24000) > 0.05f && beat(audio) == 1.0, "Comandos: Play suena y avanza el reloj");
+    audio.set_bpm(60.0);
+    pump(audio, 24000);
+    check(std::abs(beat(audio) - 1.5) < 1e-9, "Comandos: SetBpm cambia el tempo en marcha");
+    audio.remove_stroke(first);
+    for (int i = 0; i < 6; ++i) pump(audio, 48000); // Se apagan las notas y la reverb
+    check(pump(audio, 48000) < 1.0e-3f && !audio.modulation(first), "Comandos: RemoveStroke calla la capa");
+    audio.set_playing(false);
+    const double stopped = beat(audio);
+    pump(audio, 4800);
+    check(beat(audio) == stopped, "Comandos: Stop detiene el reloj");
+
+    // Muchos más ciclos que slots y posiciones de la cola: nada se agota.
+    bool reuse = true;
+    for (int i = 0; i < 200; ++i) {
+        const int layer = audio.add_stroke(viola_demo_layer());
+        reuse &= layer == 0 && audio.remove_stroke(layer);
+        pump(audio, 64);
+    }
+    check(reuse, "Slots: se reutilizan tras 200 trazos creados y borrados");
+
+    bool full = true;
+    for (int i = 0; i < static_cast<int>(Engine::kMaxLayers); ++i) {
+        full &= audio.add_stroke(viola_demo_layer()) == i;
+    }
+    check(full && audio.add_stroke(viola_demo_layer()) == -1, "Slots: 12 capas como maximo");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones en render(), comandos incluidos");
+}
+
+void test_live(AudioBackend backend) {
+    AudioDevice audio;
+    if (!audio.start(backend)) {
+        std::printf("       %s\n", audio.last_error().c_str());
+        check(false, "Dispositivo: abre");
+        return;
+    }
+    const AudioDeviceInfo& info = audio.info();
+    std::printf("[INFO] %s (%s): motor a %u Hz, dispositivo a %u Hz, %u x %u muestras\n",
+                info.name.c_str(), info.backend.c_str(), info.sample_rate, info.device_sample_rate,
+                info.periods, info.period_frames);
+
+    const int layer = audio.add_stroke(viola_demo_layer());
+    audio.modulation(layer)->expression = 0.0f; // Todo el camino real, pero sin sonar
+    audio.set_playing(true);
+    std::this_thread::sleep_for(300ms);
+    const double from = beat(audio);
+    const auto begin = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(2s);
+    const double beats = beat(audio) - from;
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+    std::printf("[INFO] %.3f beats en %.3f s; %d voces\n", beats, elapsed.count(),
+                audio.feedback().active_voices.load());
+    check(std::abs(beats / elapsed.count() - 2.0) < 0.1, "Dispositivo: 120 BPM en tiempo real");
+    check(audio.feedback().active_voices > 0, "Dispositivo: el trazo enviado en marcha tiene voces");
+
+    audio.stop();
+    const double stopped = beat(audio);
+    std::this_thread::sleep_for(50ms);
+    check(!audio.is_running() && beat(audio) == stopped, "Dispositivo: se cierra");
+    check(audio.start(backend) && audio.modulation(layer), "Dispositivo: reabre y conserva el trazo");
+    std::this_thread::sleep_for(100ms);
+    check(beat(audio) == 0.0, "Dispositivo: al reabrir queda en Stop y en el beat 0");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    test_queue();
+    test_commands();
+    test_live(AudioBackend::Null);
+    if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
+    std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);
+    return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

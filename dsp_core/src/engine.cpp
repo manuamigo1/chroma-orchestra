@@ -115,6 +115,13 @@ void Engine::clear_layer(std::size_t index) noexcept {
     }
 }
 
+bool Engine::set_bpm(double bpm) noexcept {
+    if (!(bpm >= kMinBpm && bpm <= kMaxBpm)) return false; // También descarta NaN
+    clock_.set_bpm(sample_rate_, bpm);
+    for (auto& layer : layers_) schedule(layer);
+    return true;
+}
+
 void Engine::read_modulation(bool snap) noexcept {
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];

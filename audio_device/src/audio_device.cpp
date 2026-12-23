@@ -1,0 +1,265 @@
+#include "chroma/audio_device.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#include "chroma/spsc_queue.h"
+#include "miniaudio.h"
+
+namespace chroma {
+namespace {
+
+constexpr std::uint32_t kPreferredSampleRate = 48000;
+// Por encima, la convolución de la caja se dispara sin ganancia audible.
+constexpr std::uint32_t kMaxSampleRate = 96000;
+constexpr double kFadeOutSeconds = 0.005;
+constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
+
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, SetBpm };
+
+struct Command {
+    CommandType type = CommandType::Stop;
+    std::uint8_t layer = 0;
+    std::uint8_t slot = 0; // AddStroke: posición en stroke_slots
+    double bpm = 0.0;
+};
+
+// Los datos de un trazo no viajan por la cola: el hilo de control rellena un slot
+// libre y el de audio lo marca como libre tras copiarlo.
+struct StrokeSlot {
+    std::atomic<bool> busy{false};
+    LayerConfig config;
+};
+
+// 48 kHz si el dispositivo lo admite; si no, su frecuencia nativa.
+std::uint32_t choose_sample_rate(const ma_device_info& info) {
+    std::uint32_t native = 0;
+    for (ma_uint32 i = 0; i < info.nativeDataFormatCount; ++i) {
+        const std::uint32_t rate = info.nativeDataFormats[i].sampleRate;
+        if (rate == 0 || rate == kPreferredSampleRate) return kPreferredSampleRate;
+        if (native == 0) native = rate;
+    }
+    return native == 0 || native > kMaxSampleRate ? kPreferredSampleRate : native;
+}
+
+} // namespace
+
+struct AudioDevice::Impl {
+    Engine engine;
+    SpscQueue<Command, 64> commands;
+    std::array<StrokeSlot, 16> stroke_slots;
+
+    // Solo del hilo de control.
+    std::array<bool, Engine::kMaxLayers> layer_used{};
+    double bpm = 120.0;
+    ma_context context{};
+    ma_device device{};
+    bool open = false;
+    AudioDeviceInfo info;
+    std::string error;
+
+    // Fundido de cierre: el control pide silencio y el hilo de audio confirma.
+    std::atomic<bool> fade_requested{false};
+    std::atomic<bool> silent{false};
+    float fade_gain = 1.0f; // Solo del hilo de audio
+    float fade_step = 0.0f;
+
+    // Sin preparar, el motor no tiene líneas de retardo y no se puede procesar.
+    Impl() { engine.prepare(kPreferredSampleRate, bpm); }
+
+    // Hilo consumidor: el de audio, o el de control con el dispositivo cerrado.
+    void apply_commands() noexcept {
+        Command command;
+        while (commands.pop(command)) {
+            switch (command.type) {
+                case CommandType::Play: engine.set_playing(true); break;
+                case CommandType::Stop: engine.set_playing(false); break;
+                case CommandType::AddStroke: {
+                    StrokeSlot& slot = stroke_slots[command.slot];
+                    engine.set_layer(command.layer, slot.config);
+                    slot.busy.store(false, std::memory_order_release);
+                    break;
+                }
+                case CommandType::RemoveStroke: engine.clear_layer(command.layer); break;
+                case CommandType::SetBpm: engine.set_bpm(command.bpm); break;
+            }
+        }
+    }
+
+    bool send(const Command& command) noexcept {
+        if (!commands.push(command)) return false;
+        if (!open) apply_commands();
+        return true;
+    }
+
+    bool fail(const char* step, ma_result result) {
+        error = std::string(step) + ": " + ma_result_description(result);
+        return false;
+    }
+
+    void close() {
+        if (!open) return;
+        if (ma_device_is_started(&device)) {
+            fade_requested.store(true, std::memory_order_release);
+            const auto deadline = std::chrono::steady_clock::now() + kFadeOutTimeout;
+            while (!silent.load(std::memory_order_acquire) &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        ma_device_uninit(&device); // Espera a que termine el hilo de audio
+        ma_context_uninit(&context);
+        open = false;
+        apply_commands();
+        engine.set_playing(false);
+    }
+};
+
+AudioDevice::AudioDevice() : impl_(std::make_unique<Impl>()) {}
+AudioDevice::~AudioDevice() { impl_->close(); }
+
+bool AudioDevice::start(AudioBackend backend) {
+    Impl& s = *impl_;
+    if (is_running()) return true;
+    s.close(); // El dispositivo pudo pararse solo, p. ej. al desconectarlo
+    s.error.clear();
+
+    const ma_backend null_backend = ma_backend_null;
+    const bool use_null = backend == AudioBackend::Null;
+    ma_result result =
+        ma_context_init(use_null ? &null_backend : nullptr, use_null ? 1 : 0, nullptr, &s.context);
+    if (result != MA_SUCCESS) return s.fail("No se pudo iniciar el sistema de audio", result);
+
+    ma_device_info device_info{};
+    result = ma_context_get_device_info(&s.context, ma_device_type_playback, nullptr, &device_info);
+    if (result != MA_SUCCESS) {
+        ma_context_uninit(&s.context);
+        return s.fail("No hay dispositivo de salida", result);
+    }
+
+    ma_device_config config = ma_device_config_init(ma_device_type_playback);
+    config.playback.format = ma_format_f32;
+    config.playback.channels = 2;
+    config.sampleRate = choose_sample_rate(device_info);
+    config.performanceProfile = ma_performance_profile_low_latency;
+    config.wasapi.usage = ma_wasapi_usage_pro_audio;
+    // El motor escribe todas las muestras, nunca pasa de 0 dBFS y admite bloques
+    // de cualquier tamaño: sobran el silencio previo, el recorte y el buffer intermedio.
+    config.noPreSilencedOutputBuffer = MA_TRUE;
+    config.noClip = MA_TRUE;
+    config.noFixedSizedCallback = MA_TRUE;
+    config.pUserData = this;
+    config.dataCallback = [](ma_device* device, void* output, const void*, ma_uint32 frames) {
+        static_cast<AudioDevice*>(device->pUserData)->render(static_cast<float*>(output), frames);
+    };
+    result = ma_device_init(&s.context, &config, &s.device);
+    if (result != MA_SUCCESS) {
+        ma_context_uninit(&s.context);
+        return s.fail("No se pudo abrir el dispositivo", result);
+    }
+
+    s.engine.prepare(s.device.sampleRate, s.bpm);
+    s.fade_requested.store(false, std::memory_order_relaxed);
+    s.silent.store(false, std::memory_order_relaxed);
+    s.fade_gain = 1.0f;
+    s.fade_step = static_cast<float>(1.0 / (kFadeOutSeconds * s.device.sampleRate));
+    s.open = true;
+
+    result = ma_device_start(&s.device);
+    if (result != MA_SUCCESS) {
+        s.close();
+        return s.fail("No se pudo arrancar el dispositivo", result);
+    }
+    s.info = {device_info.name,
+              ma_get_backend_name(s.context.backend),
+              s.device.sampleRate,
+              s.device.playback.internalSampleRate,
+              s.device.playback.internalPeriodSizeInFrames,
+              s.device.playback.internalPeriods};
+    return true;
+}
+
+void AudioDevice::stop() { impl_->close(); }
+
+bool AudioDevice::is_running() const {
+    return impl_->open && ma_device_is_started(&impl_->device);
+}
+const AudioDeviceInfo& AudioDevice::info() const { return impl_->info; }
+const std::string& AudioDevice::last_error() const { return impl_->error; }
+
+bool AudioDevice::set_playing(bool playing) {
+    return impl_->send({.type = playing ? CommandType::Play : CommandType::Stop});
+}
+
+bool AudioDevice::set_bpm(double bpm) {
+    if (!(bpm >= Engine::kMinBpm && bpm <= Engine::kMaxBpm)) return false;
+    if (!impl_->send({.type = CommandType::SetBpm, .bpm = bpm})) return false;
+    impl_->bpm = bpm;
+    return true;
+}
+
+int AudioDevice::add_stroke(const LayerConfig& config) {
+    Impl& s = *impl_;
+    if (config.pattern.size() == 0 || config.max_polyphony < 1) return -1;
+    const auto layer = std::find(s.layer_used.begin(), s.layer_used.end(), false);
+    const auto slot = std::find_if(s.stroke_slots.begin(), s.stroke_slots.end(), [](const auto& c) {
+        return !c.busy.load(std::memory_order_acquire);
+    });
+    if (layer == s.layer_used.end() || slot == s.stroke_slots.end()) return -1;
+
+    const int index = static_cast<int>(layer - s.layer_used.begin());
+    slot->config = config;
+    slot->busy.store(true, std::memory_order_relaxed); // Lo publica el push de la cola
+    if (!s.send({.type = CommandType::AddStroke,
+                 .layer = static_cast<std::uint8_t>(index),
+                 .slot = static_cast<std::uint8_t>(slot - s.stroke_slots.begin())})) {
+        slot->busy.store(false, std::memory_order_relaxed);
+        return -1;
+    }
+    *layer = true;
+
+    const LayerModulation defaults;
+    LayerModulation& target = s.engine.modulation(static_cast<std::size_t>(index));
+    target.filter_cutoff = defaults.filter_cutoff.load();
+    target.reverb_send = defaults.reverb_send.load();
+    target.tremolo = defaults.tremolo.load();
+    target.pitch_wobble = defaults.pitch_wobble.load();
+    target.expression = defaults.expression.load();
+    return index;
+}
+
+bool AudioDevice::remove_stroke(int layer) {
+    if (!modulation(layer)) return false;
+    if (!impl_->send({.type = CommandType::RemoveStroke, .layer = static_cast<std::uint8_t>(layer)})) {
+        return false;
+    }
+    impl_->layer_used[static_cast<std::size_t>(layer)] = false;
+    return true;
+}
+
+LayerModulation* AudioDevice::modulation(int layer) {
+    if (layer < 0 || layer >= static_cast<int>(Engine::kMaxLayers)) return nullptr;
+    const auto index = static_cast<std::size_t>(layer);
+    return impl_->layer_used[index] ? &impl_->engine.modulation(index) : nullptr;
+}
+
+const EngineFeedback& AudioDevice::feedback() const { return impl_->engine.feedback(); }
+
+void AudioDevice::render(float* interleaved_stereo, std::uint32_t frames) noexcept {
+    Impl& s = *impl_;
+    s.apply_commands();
+    s.engine.process(interleaved_stereo, frames);
+
+    if (!s.fade_requested.load(std::memory_order_acquire)) return;
+    for (std::uint32_t n = 0; n < frames; ++n) {
+        s.fade_gain = std::max(0.0f, s.fade_gain - s.fade_step);
+        interleaved_stereo[2 * n] *= s.fade_gain;
+        interleaved_stereo[2 * n + 1] *= s.fade_gain;
+    }
+    if (s.fade_gain == 0.0f) s.silent.store(true, std::memory_order_release);
+}
+
+} // namespace chroma

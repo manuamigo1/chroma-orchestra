@@ -25,6 +25,7 @@
 #include <crtdbg.h>
 #endif
 
+#include "chroma/demo_layers.h"
 #include "chroma/engine.h"
 #include "viola_body_ir.h"
 
@@ -108,26 +109,6 @@ std::vector<float> render(Engine& engine, std::uint32_t frames,
     return out;
 }
 
-// Cuatro compases con una humanización mínima: en cada acorde la nota superior
-// entra entre 6 y 13 ms después del pedal.
-LayerConfig viola_layer() {
-    using enum NoteRef;
-    constexpr double kBeatsPerMs = 120.0 / 60000.0;
-    constexpr double kChordDelayMs[] = {10.0, 6.0, 13.0, 8.0};
-    LayerConfig layer;
-    layer.pattern = MidiPattern(Mode::AMinor, 16.0);
-    for (int bar = 0; bar < 4; ++bar) {
-        const double beat = 4.0 * bar, delay = kChordDelayMs[bar] * kBeatsPerMs;
-        layer.pattern.add({beat, 3.9, {ChordTone, 0, 0, 0}, 0.55f}); // Doble cuerda: pedal grave
-        layer.pattern.add({beat + delay, 1.5 - delay, {ChordTone, 1, 1, 0}, 0.85f});
-        layer.pattern.add({beat + 1.5, 0.5, {ScaleStep, 1, 1, 0}, 0.65f});
-        layer.pattern.add({beat + 2.0, 1.0, {ChordTone, 0, 1, 0}, 0.80f});
-        layer.pattern.add({beat + 3.0, 0.5, {ChordTone, 2, 0, 0}, 0.70f});
-        layer.pattern.add({beat + 3.5, 0.5, {ScaleStep, 5, 0, 0}, 0.65f});
-    }
-    return layer;
-}
-
 // Curva de arco: cada nota de la melodía crece y se relaja (0.68 -> 0.92 -> 0.68).
 float bow_curve(double beat) {
     constexpr double kNotes[] = {0.0, 1.5, 2.0, 3.0, 3.5, 4.0};
@@ -141,7 +122,7 @@ float bow_curve(double beat) {
 std::unique_ptr<Engine> make_viola_engine(double sample_rate = kSampleRate) {
     auto engine = std::make_unique<Engine>();
     engine->prepare(sample_rate, 120.0);
-    engine->set_layer(0, viola_layer());
+    engine->set_layer(0, viola_demo_layer());
     engine->set_playing(true);
     return engine;
 }
@@ -606,6 +587,29 @@ void test_timing() {
     check(beats == 2.0, "Reloj: canal de vuelta en beats", text("%.6f tras 1 s", beats));
 }
 
+// De 120 a 60 BPM en el beat 1: el beat 2 llega 48000 muestras después, no 24000.
+void test_tempo_change() {
+    LayerConfig layer;
+    layer.pattern.add({2.0, 1.0, {}, 0.8f});
+    const auto owner = std::make_unique<Engine>();
+    Engine& engine = *owner;
+    engine.prepare();
+    engine.set_layer(0, layer);
+    engine.set_playing(true);
+    render(engine, 24000, {500});
+    g_count_memory = true;
+    const bool changed = engine.set_bpm(60.0);
+    g_count_memory = false;
+    const bool rejected = !engine.set_bpm(0.0) && !engine.set_bpm(std::nan(""));
+    const auto out = channel(render(engine, 60000, {500}), 0);
+    const auto first = std::find_if(out.begin(), out.end(), [](float v) { return v != 0.0f; });
+    const auto onset = static_cast<int>(first - out.begin());
+    check(changed && rejected && onset >= 48000 && onset <= 48002,
+          "Reloj: cambio de tempo en marcha sin saltar de beat", text("nota en la muestra %d", onset));
+    const double beats = engine.feedback().beat_position.load();
+    check(std::abs(beats - 2.25) < 1e-9, "Reloj: beats continuos tras el cambio", text("%.6f", beats));
+}
+
 void test_block_invariance(const std::vector<float>& reference) {
     const auto differing = [&](const std::vector<std::uint32_t>& blocks) {
         auto engine = make_viola_engine();
@@ -778,7 +782,7 @@ void test_voice_limit() {
     check_no_clicks(extreme, "Clicks: limitador con ataque simultaneo de todas las capas");
 
     // Vientos: con max_polyphony = 1 solo queda una nota sostenida.
-    LayerConfig mono_layer = viola_layer();
+    LayerConfig mono_layer = viola_demo_layer();
     mono_layer.max_polyphony = 1;
     auto mono = std::make_unique<Engine>();
     mono->prepare();
@@ -872,6 +876,7 @@ int main(int argc, char** argv) {
         test_bow();
         test_body();
         test_timing();
+        test_tempo_change();
         test_bad_modulation();
     }
     if (runs("render")) {
