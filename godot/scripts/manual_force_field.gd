@@ -58,7 +58,3 @@ func update(delta: float, is_down: bool, pos: Vector2, pressure: float, speed: f
 		strength = _ease(strength, 0.0, delta, REGRAB_TIME if is_down else RELEASE_TIME)
 		if strength < 0.001:
 			strength = 0.0
-
-
-static func _ease(from: float, to: float, delta: float, time_constant: float) -> float:
-	return lerpf(from, to, 1.0 - exp(-delta / time_constant))

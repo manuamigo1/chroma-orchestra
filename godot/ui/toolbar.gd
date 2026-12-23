@@ -3,16 +3,22 @@ extends PanelContainer
 
 signal pattern_selected(id: int)
 signal mode_pressed
+signal vortex_pressed
 signal undo_pressed
 signal clear_pressed
 signal play_pressed
 signal touch_start_toggled(enabled: bool)
+
+enum Mode { PAINT, DEFORM, VORTEX }
+
+const MODE_NAMES: Array[String] = ["Pintar", "Deformar", "Remolino"]
 
 const IconButton := preload("res://ui/icon_button.gd")
 const BeatDot := preload("res://ui/beat_dot.gd")
 const Palette := preload("res://scripts/stroke_palette.gd")
 
 @onready var _mode_button: Button = %ModeButton
+@onready var _vortex_button: IconButton = %VortexButton
 @onready var _undo_button: IconButton = %UndoButton
 @onready var _clear_button: IconButton = %ClearButton
 @onready var _play_button: IconButton = %PlayButton
@@ -38,14 +44,16 @@ func _ready() -> void:
 		swatch.button_pressed = id == 0
 		swatch.pressed.connect(func() -> void: pattern_selected.emit(id))
 	_mode_button.pressed.connect(mode_pressed.emit)
+	_vortex_button.pressed.connect(vortex_pressed.emit)
 	_undo_button.pressed.connect(undo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
 	%TouchButton.toggled.connect(touch_start_toggled.emit)
 
 
-func show_mode(deforming: bool) -> void:
-	_mode_button.text = "Deformar" if deforming else "Pintar"
+func show_mode(mode: Mode) -> void:
+	_mode_button.text = MODE_NAMES[mode]
+	_vortex_button.set_pressed_no_signal(mode == Mode.VORTEX)
 
 
 func show_playing(playing: bool) -> void:
@@ -55,15 +63,18 @@ func show_playing(playing: bool) -> void:
 
 func show_count(count: int, maximum: int) -> void:
 	_count_label.text = "%d/%d" % [count, maximum]
-	_undo_button.disabled = count == 0
-	_clear_button.disabled = count == 0
+
+
+func show_can_undo(can_undo: bool) -> void:
+	_undo_button.disabled = not can_undo
+	_clear_button.disabled = not can_undo
 
 
 func show_pulse(pulse: float) -> void:
 	_beat_dot.pulse = pulse
 
 
-## Aviso de que no caben más trazos.
+## Aviso de que no caben más trazos o remolinos.
 func flash_count() -> void:
 	_count_label.modulate = Color(1.0, 0.45, 0.35)
 	create_tween().tween_property(_count_label, "modulate", Color.WHITE, 0.6)

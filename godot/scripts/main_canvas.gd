@@ -1,13 +1,16 @@
 extends Node2D
 ## Lienzo: hasta 12 trazos luminosos, cada uno ligado a una capa de audio viva, que se
-## deforman y modulan juntos con el lápiz.
+## deforman y modulan juntos con el lápiz o con remolinos anclados.
 
 const StylusInput := preload("res://scripts/stylus_input.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const ManualForceField := preload("res://scripts/manual_force_field.gd")
+const VortexField := preload("res://scripts/vortex_field.gd")
+const Vortices := preload("res://scripts/vortices.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
+const Mode := Toolbar.Mode
 
 const MAX_STROKES := 12
 const PULSE_DECAY := 4.0 # Por beat
@@ -16,33 +19,42 @@ const PULSE_DECAY := 4.0 # Por beat
 
 var _strokes: Array[MusicalStroke] = [] # Terminados, del más antiguo al más reciente
 var _drawing: MusicalStroke
+var _history := [] # Trazos y remolinos vivos, en orden de creación
 var _pattern_id := 0
 var _playing := true
 var _sound_on_touch := true
 
-# Se deforma si lo dice la barra o mientras se mantiene Espacio o el botón derecho.
-var _deform_mode := false
+# El modo de la barra; mantener Espacio o el botón derecho deforma sea cual sea.
+var _mode := Mode.PAINT
 var _space_held := false
 var _right_held := false
 var _right_tip := false # El lápiz dibuja con su botón lateral apretado
-var _was_deforming := false
+var _shown_mode := Mode.PAINT
+var _vortex_contact := false # El contacto en curso maneja un remolino
 var _was_down := false
 
 var _manual_field := ManualForceField.new()
-var _fields: Array[ForceField] = [_manual_field] # El índice 0 es el gesto manual
+var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
 var _modulation := LayerModulation.new()
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
 @onready var _audio: Node = $AudioBridge
 @onready var _stylus: StylusInput = $StylusInput
+@onready var _vortices: Vortices = $Vortices
 @onready var _halo: Sprite2D = $Halo
 @onready var _toolbar: Toolbar = %Toolbar
 
 
 func _ready() -> void:
 	_stylus.sampled.connect(_on_stylus_sampled)
-	_toolbar.pattern_selected.connect(func(id: int) -> void: _pattern_id = id)
-	_toolbar.mode_pressed.connect(_toggle_deform_mode)
+	_vortices.added.connect(_on_vortex_added)
+	_vortices.removed.connect(_on_vortex_removed)
+	_vortices.rejected.connect(func() -> void: _toolbar.flash_count())
+	_toolbar.pattern_selected.connect(_on_pattern_selected)
+	_toolbar.mode_pressed.connect(func() -> void:
+			_set_mode(Mode.DEFORM if _mode == Mode.PAINT else Mode.PAINT))
+	_toolbar.vortex_pressed.connect(func() -> void:
+			_set_mode(Mode.PAINT if _mode == Mode.VORTEX else Mode.VORTEX))
 	_toolbar.undo_pressed.connect(undo)
 	_toolbar.clear_pressed.connect(clear)
 	_toolbar.play_pressed.connect(toggle_playing)
@@ -57,6 +69,10 @@ func _process(delta: float) -> void:
 	var pen := _stylus.current
 	_manual_field.update(delta, pen.is_down and is_deforming(), pen.pos, pen.pressure,
 			pen.velocity.length())
+	_vortices.update(delta, _audio.get_clock_beat())
+	_fields.resize(1)
+	for vortex in _vortices.fields:
+		_fields.append(vortex)
 	for stroke in _strokes:
 		_update_sound(stroke, delta)
 	if _drawing != null:
@@ -65,7 +81,11 @@ func _process(delta: float) -> void:
 
 
 func is_deforming() -> bool:
-	return _deform_mode or _space_held or _right_held
+	return _active_mode() == Mode.DEFORM
+
+
+func _active_mode() -> Mode:
+	return Mode.DEFORM if _space_held or _right_held else _mode
 
 
 # --- Entrada -----------------------------------------------------------------
@@ -130,35 +150,53 @@ func _release_right() -> void:
 	_mode_changed()
 
 
-func _toggle_deform_mode() -> void:
-	_deform_mode = not _deform_mode
+func _set_mode(mode: Mode) -> void:
+	_mode = mode
 	_mode_changed()
+	_show_count()
 
 
-## Al pasar a Deformar con el lápiz apoyado, el trazo termina ahí y el mismo contacto
-## empieza a deformar. A la inversa hay que volver a apoyar para pintar.
+## Elegir un color con los remolinos activos es querer volver a pintar.
+func _on_pattern_selected(id: int) -> void:
+	_pattern_id = id
+	if _mode == Mode.VORTEX:
+		_set_mode(Mode.PAINT)
+
+
+## Al pasar a Deformar con el lápiz apoyado, el trazo (o el remolino) se queda como está
+## y el mismo contacto empieza a deformar. A la inversa hay que volver a apoyar.
 func _mode_changed() -> void:
-	if is_deforming() == _was_deforming:
+	if _active_mode() == _shown_mode:
 		return
-	_was_deforming = is_deforming()
-	if _was_deforming:
-		_finish_drawing()
-	_toolbar.show_mode(_was_deforming)
+	_shown_mode = _active_mode()
+	_finish_drawing()
+	_vortices.cancel()
+	_vortex_contact = false
+	_toolbar.show_mode(_shown_mode)
 
 
 func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	var began := sample.is_down and not _was_down
 	_was_down = sample.is_down
-	if _drawing == null:
-		if began and not is_deforming():
+	if _vortex_contact:
+		if sample.is_down:
+			_vortices.drag_to(sample.pos)
+		else:
+			_vortex_contact = false
+			_vortices.release()
+	elif _drawing == null:
+		if began and _active_mode() == Mode.PAINT:
 			_begin_drawing(sample)
+		elif began and _active_mode() == Mode.VORTEX:
+			_vortex_contact = true
+			_vortices.press(sample.pos)
 	elif sample.is_down:
 		_drawing.extend_to(sample.pos, sample.pressure)
 	else:
 		_finish_drawing()
 
 
-# --- Trazos --------------------------------------------------------------------
+# --- Trazos y remolinos --------------------------------------------------------------------
 
 
 func toggle_playing() -> void:
@@ -171,8 +209,13 @@ func undo() -> void:
 	if _drawing != null:
 		_discard(_drawing)
 		_drawing = null
-	elif not _strokes.is_empty():
-		_discard(_strokes.pop_back())
+	elif not _history.is_empty():
+		var last: Object = _history.back()
+		if last is VortexField:
+			_vortices.remove(last)
+		else:
+			_strokes.erase(last)
+			_discard(last)
 	_show_count()
 
 
@@ -184,6 +227,8 @@ func clear() -> void:
 	for stroke in _strokes:
 		stroke.fade_out()
 	_strokes.clear()
+	_history.clear()
+	_vortices.clear()
 	_show_count()
 
 
@@ -211,6 +256,7 @@ func _finish_drawing() -> void:
 		_discard(stroke)
 		return
 	_strokes.append(stroke)
+	_history.append(stroke)
 	if not stroke.is_sounding:
 		_start_sound(stroke)
 	_show_count()
@@ -222,6 +268,7 @@ func _start_sound(stroke: MusicalStroke) -> void:
 
 
 func _discard(stroke: MusicalStroke) -> void:
+	_history.erase(stroke)
 	if stroke.is_sounding:
 		_audio.remove_stroke(stroke.layer_id)
 	stroke.fade_out()
@@ -235,8 +282,23 @@ func _free_layer() -> int:
 	return -1
 
 
+## El contador es el de lo que se está creando: trazos o remolinos.
 func _show_count() -> void:
-	_toolbar.show_count(_strokes.size(), MAX_STROKES)
+	if _mode == Mode.VORTEX:
+		_toolbar.show_count(_vortices.count(), Vortices.MAX_VORTICES)
+	else:
+		_toolbar.show_count(_strokes.size(), MAX_STROKES)
+	_toolbar.show_can_undo(not _history.is_empty())
+
+
+func _on_vortex_added(vortex: VortexField) -> void:
+	_history.append(vortex)
+	_show_count()
+
+
+func _on_vortex_removed(vortex: VortexField) -> void:
+	_history.erase(vortex)
+	_show_count()
 
 
 # --- Sonido e imagen -------------------------------------------------------------
@@ -252,8 +314,9 @@ func _update_sound(stroke: MusicalStroke, delta: float) -> void:
 	_modulation.tremolo = 0.0
 	_modulation.wobble = 0.0
 	for field in _fields:
-		if field.strength > 0.0:
-			field.apply_to(_modulation, stroke.distance_to(field.position, field.radius))
+		var influence := 1.0 if field == _manual_field else stroke.vortex_influence
+		if field.strength * influence > 0.0:
+			field.apply_to(_modulation, stroke.distance_to(field.position, field.radius), influence)
 	# El motor acota a [0, 1].
 	_audio.update_layer_modulation(stroke.layer_id, _modulation.cutoff, _modulation.reverb,
 			_modulation.expression, _modulation.tremolo, _modulation.wobble)
@@ -275,11 +338,15 @@ func _update_visuals() -> void:
 func _upload_fields() -> void:
 	var shapes := PackedVector4Array()
 	var drags := PackedVector2Array()
+	var twists := PackedFloat32Array()
 	shapes.resize(ForceField.MAX_FIELDS)
 	drags.resize(ForceField.MAX_FIELDS)
+	twists.resize(ForceField.MAX_FIELDS)
 	for i in _fields.size():
 		var field := _fields[i]
 		shapes[i] = Vector4(field.position.x, field.position.y, field.radius, field.strength)
 		drags[i] = field.drag
+		twists[i] = field.twist
 	stroke_material.set_shader_parameter("field_shape", shapes)
 	stroke_material.set_shader_parameter("field_drag", drags)
+	stroke_material.set_shader_parameter("field_twist", twists)

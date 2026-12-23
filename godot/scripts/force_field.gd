@@ -10,6 +10,7 @@ var position := Vector2.ZERO
 var radius := 170.0
 var strength := 0.0 ## [0, 1]; 0 = inactivo
 var drag := Vector2.ZERO ## Desplazamiento en el centro del campo, en píxeles
+var twist := 0.0 ## Giro alrededor del centro, en radianes; positivo = sentido horario
 
 ## Movimiento del campo, en [0, 1]. Cada uno gobierna sus propios efectos.
 var push := 1.0 ## Cuánto estira el lienzo: filtro y reverb
@@ -28,11 +29,15 @@ static func falloff(distance: float, field_radius: float) -> float:
 	return 1.0 - smoothstep(0.0, field_radius, distance)
 
 
-## Suma su efecto sobre un trazo situado a `distance`.
-func apply_to(modulation: LayerModulation, distance: float) -> void:
-	var weight := falloff(distance, radius) * strength
+## Suma su efecto sobre un trazo situado a `distance`, atenuado por `influence`.
+func apply_to(modulation: LayerModulation, distance: float, influence := 1.0) -> void:
+	var weight := falloff(distance, radius) * strength * influence
 	modulation.cutoff += cutoff_depth * weight * push
 	modulation.reverb += reverb_depth * weight * push
 	modulation.expression += expression_depth * weight
 	modulation.tremolo += tremolo_depth * weight * agitation
 	modulation.wobble += wobble_depth * weight * agitation
+
+
+static func _ease(from: float, to: float, delta: float, time_constant: float) -> float:
+	return lerpf(from, to, 1.0 - exp(-delta / time_constant))

@@ -4,9 +4,14 @@
 [ext_resource type="Script" path="res://scripts/stylus_input.gd" id="2"]
 [ext_resource type="Shader" path="res://shaders/stroke_deform.gdshader" id="3"]
 [ext_resource type="PackedScene" path="res://ui/toolbar.tscn" id="4"]
+[ext_resource type="Script" path="res://scripts/vortices.gd" id="5"]
+[ext_resource type="Shader" path="res://shaders/vortex_marker.gdshader" id="6"]
 
 [sub_resource type="ShaderMaterial" id="StrokeMaterial"]
 shader = ExtResource("3")
+
+[sub_resource type="ShaderMaterial" id="VortexMaterial"]
+shader = ExtResource("6")
 
 [sub_resource type="Environment" id="Environment"]
 background_mode = 3
@@ -56,6 +61,10 @@ script = ExtResource("2")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment")
+
+[node name="Vortices" type="Node2D" parent="."]
+script = ExtResource("5")
+marker_material = SubResource("VortexMaterial")
 
 [node name="Strokes" type="Node2D" parent="."]
 

@@ -46,7 +46,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`. Los renders quedan en `out/test_viola.wav` y `out/test_capas.wav` (los cinco patrones).
   - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
   - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
-- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`.
+- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`. Con `-- --only=trazos` y `-- --only=remolinos` se pasa por mitades, que pueden ir en paralelo. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
 
 ## Armonía y patrones
 - **La progresión gobierna:** `HarmonyEngine` mantiene un único acorde global. Las progresiones importadas alimentan ese acorde global; no suenan como una capa más.
@@ -74,4 +74,10 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Gesto:** empuje → filtro y reverb; velocidad → trémolo y wobble; presión → intensidad del campo y expresión.
 - **No tocar sin pedirlo:** la curva de presión y el comportamiento de `stylus_input.gd` están validados con la Wacom.
 
-## Hito actual: Slice 3, por definir
+## Slice 3, completado ("Remolinos anclados"), probado a mano: mover, borrar y solapar varios
+- **Campo:** `vortex_field.gd` gira el lienzo alrededor de su centro (`twist`, en radianes) y se aprieta y afloja siguiendo `get_clock_beat()`; en pausa se queda quieto. Filtro, reverb, trémolo y wobble crecen con el giro. El tamaño marca el ciclo: 2, 4 u 8 beats.
+- **Gesto (`vortices.gd`, botón de la espiral):** tocar un hueco crea (arrastrar da el tamaño), arrastrar el núcleo mueve y tocarlo borra. Hasta 11: el índice 0 sigue siendo el gesto manual. Deshacer y Limpiar los incluyen.
+- **Shader:** los giros se encadenan (sumados, plegarían los trazos) y los arrastres se suman. El audio usa siempre la distancia al trazo en reposo.
+- **Al pintar:** los remolinos no actúan sobre el trazo en curso (`vortex_influence`), para que la tinta siga al lápiz; entran al soltar.
+
+## Hito actual: Slice 4, por definir

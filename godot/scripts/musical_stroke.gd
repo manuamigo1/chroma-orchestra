@@ -34,6 +34,7 @@ var is_sounding := false ## Tiene ya su capa en el motor
 var cutoff := REST_CUTOFF
 var expression := REST_EXPRESSION
 var pan := 0.0 ## [-1, 1]
+var vortex_influence := 0.0 ## 0 mientras se dibuja, para que la tinta siga al lápiz
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 
@@ -61,6 +62,7 @@ func begin(pos: Vector2, pressure: float) -> void:
 	pan = _pan_at(pos.x)
 	cutoff = lerpf(LIVE_CUTOFF.x, LIVE_CUTOFF.y, pressure)
 	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
+	set_instance_shader_parameter(&"vortex_influence", 0.0)
 
 
 ## Cambia el color de toda la cinta.
@@ -71,6 +73,7 @@ func set_pattern(id: int) -> void:
 
 
 ## Lleva sonido y paneo hacia su destino: el lápiz mientras se dibuja, el reposo después.
+## Al terminar, también deja entrar poco a poco a los remolinos.
 func update_sound(delta: float) -> void:
 	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
 	var follow := 1.0 - exp(-delta / PAN_TIME)
@@ -78,6 +81,9 @@ func update_sound(delta: float) -> void:
 		cutoff = lerpf(cutoff, REST_CUTOFF, settle)
 		expression = lerpf(expression, REST_EXPRESSION, settle)
 		pan = lerpf(pan, _rest_pan, follow)
+		if vortex_influence < 1.0:
+			vortex_influence = minf(lerpf(vortex_influence, 1.01, settle), 1.0)
+			set_instance_shader_parameter(&"vortex_influence", vortex_influence)
 	else:
 		cutoff = lerpf(cutoff, lerpf(LIVE_CUTOFF.x, LIVE_CUTOFF.y, _last_pressure), settle)
 		expression = lerpf(expression,

@@ -1,0 +1,129 @@
+extends Node2D
+## Los remolinos del lienzo y el gesto que los maneja:
+##   Tocar un hueco   -> crea uno; arrastrar sin soltar decide su tamaño
+##   Arrastrar un núcleo -> lo mueve
+##   Tocar un núcleo  -> lo borra
+
+const ForceField := preload("res://scripts/force_field.gd")
+const VortexField := preload("res://scripts/vortex_field.gd")
+
+const MAX_VORTICES := ForceField.MAX_FIELDS - 1 # El campo 0 es el gesto manual
+const GRAB_DISTANCE := 32.0 # px desde el núcleo
+const DRAG_THRESHOLD := 12.0 # Por debajo, el contacto cuenta como un toque
+
+signal added(vortex: VortexField)
+signal removed(vortex: VortexField)
+signal rejected ## No caben más
+
+@export var marker_material: ShaderMaterial
+
+var fields: Array[VortexField] = [] ## Incluye los que aún se están apagando
+
+var _markers := {} # VortexField -> ColorRect
+var _held: VortexField
+var _is_new := false # El contacto que lo creó sigue apoyado
+var _dragging := false
+var _press_pos := Vector2.ZERO
+var _grab_offset := Vector2.ZERO
+
+
+func update(delta: float, beat: float) -> void:
+	for vortex: VortexField in fields.duplicate():
+		vortex.update(delta, beat)
+		var marker: ColorRect = _markers[vortex]
+		if vortex.is_gone():
+			fields.erase(vortex)
+			_markers.erase(vortex)
+			marker.queue_free()
+			continue
+		marker.size = Vector2.ONE * 2.0 * vortex.radius
+		marker.position = vortex.position - marker.size * 0.5
+		marker.set_instance_shader_parameter(&"spin", vortex.spin)
+		marker.set_instance_shader_parameter(&"tightness", vortex.push)
+		marker.set_instance_shader_parameter(&"level", vortex.strength)
+		marker.set_instance_shader_parameter(&"radius", vortex.radius)
+
+
+func count() -> int:
+	return fields.reduce(func(sum: int, vortex: VortexField) -> int:
+			return sum + int(not vortex.vanishing), 0)
+
+
+# --- Gesto ---------------------------------------------------------------------
+
+
+func press(pos: Vector2) -> void:
+	_press_pos = pos
+	_dragging = false
+	_held = _core_at(pos)
+	_is_new = _held == null
+	if _is_new:
+		_held = _create(pos)
+	if _held != null:
+		_grab_offset = _held.position - pos
+
+
+func drag_to(pos: Vector2) -> void:
+	if _held == null:
+		return
+	var distance := _press_pos.distance_to(pos)
+	_dragging = _dragging or distance > DRAG_THRESHOLD
+	if not _dragging:
+		return
+	if _is_new:
+		_held.target_radius = distance
+	else:
+		_held.position = pos + _grab_offset
+
+
+func release() -> void:
+	if _held != null and not _is_new and not _dragging:
+		remove(_held)
+	_held = null
+
+
+## Suelta sin borrar: el contacto pasa a ser otra cosa.
+func cancel() -> void:
+	_held = null
+
+
+func remove(vortex: VortexField) -> void:
+	if vortex.vanishing:
+		return
+	if vortex == _held:
+		_held = null
+	vortex.vanishing = true
+	removed.emit(vortex)
+
+
+func clear() -> void:
+	for vortex in fields:
+		remove(vortex)
+
+
+func _create(pos: Vector2) -> VortexField:
+	if fields.size() >= MAX_VORTICES:
+		rejected.emit()
+		return null
+	var vortex := VortexField.new()
+	vortex.position = pos
+	fields.append(vortex)
+	var marker := ColorRect.new()
+	marker.material = marker_material
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	marker.set_instance_shader_parameter(&"level", 0.0)
+	_markers[vortex] = marker
+	add_child(marker)
+	added.emit(vortex)
+	return vortex
+
+
+func _core_at(pos: Vector2) -> VortexField:
+	var nearest: VortexField = null
+	var best := GRAB_DISTANCE
+	for vortex in fields:
+		var distance := vortex.position.distance_to(pos)
+		if not vortex.vanishing and distance <= best:
+			best = distance
+			nearest = vortex
+	return nearest

@@ -2,11 +2,13 @@ extends SceneTree
 ## Comprobación automática y silenciosa del lienzo: simula los gestos del usuario.
 ## godot --headless --path godot --script res://tests/main_canvas_check.gd
 ## Sin --headless compila además el shader y compara su deformación con la de la CPU.
-## Con `-- --shots=<carpeta>` guarda capturas.
+## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos` o `-- --only=remolinos`
+## pasa solo esa mitad, y las dos se pueden lanzar a la vez.
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+const VortexField := preload("res://scripts/vortex_field.gd")
 
 const SIZE := Vector2i(1152, 648)
 
@@ -14,12 +16,19 @@ var _failures := 0
 var _canvas: Node2D
 var _audio: FakeAudioBridge
 var _shots := ""
+var _only := ""
 
 
 func _initialize() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--shots="):
 			_shots = argument.trim_prefix("--shots=")
+		elif argument.begins_with("--only="):
+			_only = argument.trim_prefix("--only=")
+	if _only not in ["", "trazos", "remolinos"]:
+		push_error("Grupo desconocido: " + _only)
+		quit(1)
+		return
 	root.size = SIZE
 	if DisplayServer.get_name() == "headless": # Su ventana es siempre de 64 x 64
 		root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
@@ -35,16 +44,21 @@ func _initialize() -> void:
 	root.add_child(_canvas)
 	await _frames(3)
 
-	await _check_touch()
-	await _check_drawing()
-	await _check_sound_on_release()
-	await _check_twelve()
-	await _check_deformation()
-	await _check_temporary_deform()
-	await _check_toolbar()
+	if _only != "remolinos":
+		await _check_touch()
+		await _check_drawing()
+		await _check_sound_on_release()
+		await _check_twelve()
+		await _check_deformation()
+		await _check_temporary_deform()
+		await _check_toolbar()
+	if _only != "trazos":
+		await _check_vortices()
+		await _check_vortex_editing()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
+		await _check_gpu_twist()
 	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
 	quit(0 if _failures == 0 else 1)
 
@@ -235,6 +249,113 @@ func _check_temporary_deform() -> void:
 	await _seconds(0.5)
 
 
+func _check_vortices() -> void:
+	_canvas.clear()
+	await _click(_ui("Swatches").get_child(3))
+	_line(Vector2(200, 180), Vector2(950, 180), 0.6)
+	await _click(_ui("Swatches").get_child(1))
+	_line(Vector2(200, 480), Vector2(950, 480), 0.6)
+	await _seconds(2.5)
+	var near: FakeAudioBridge.Layer = _audio.layers[0]
+	var far: FakeAudioBridge.Layer = _audio.layers[1]
+
+	_audio.beat = 6.0 # Mitad del ciclo de 4 beats: el momento más apretado
+	await _click(_ui("VortexButton"))
+	_check(_ui("ModeButton").text == "Remolino" and _ui("CountLabel").text == "0/11", "Modo Remolino")
+	_tap(Vector2(560, 180))
+	await _frames(1)
+	_check(near.cutoff < MusicalStroke.REST_CUTOFF + 0.2, "Un remolino nace sin salto")
+	await _seconds(0.8)
+	_check(_audio.layers.size() == 2 and _canvas._vortices.count() == 1, "Tocar un hueco crea un remolino, no un trazo")
+	_check(near.cutoff > MusicalStroke.REST_CUTOFF + 0.4 and near.reverb > MusicalStroke.REST_REVERB + 0.25
+			and near.tremolo > 0.5 and near.wobble > 0.3,
+			"Solo, abre filtro (%.2f) y reverb (%.2f) y trae tremolo (%.2f) y wobble (%.2f)"
+			% [near.cutoff, near.reverb, near.tremolo, near.wobble])
+	_check(absf(far.cutoff - MusicalStroke.REST_CUTOFF) < 0.01 and far.tremolo == 0.0, "El trazo lejano no cambia")
+	await _shot("3_remolino_apretado")
+
+	var tight := near.cutoff
+	_audio.beat = 8.0
+	await _seconds(0.5)
+	_check(near.cutoff < tight - 0.3, "Al compas del reloj se afloja (%.2f a %.2f)" % [tight, near.cutoff])
+	var vortex: VortexField = _canvas._vortices.fields[0]
+	var still := vortex.twist
+	await _seconds(0.2)
+	_check(absf(vortex.twist - still) < 0.001, "Con el reloj parado, el remolino se queda quieto")
+	await _shot("4_remolino_flojo")
+
+	# Mover: ahora le toca al otro trazo.
+	_audio.beat = 6.0
+	_line(Vector2(565, 185), Vector2(565, 485), 0.6)
+	await _seconds(0.5)
+	_check(vortex.position.distance_to(Vector2(560, 480)) < 0.1 and _canvas._vortices.count() == 1, "Arrastrar el nucleo lo mueve")
+	_check(far.tremolo > 0.5 and near.tremolo == 0.0, "  y modula al trazo que tiene ahora cerca")
+
+	# Pintar encima: la tinta sigue al lápiz y el remolino entra al soltar.
+	await _click(_ui("Swatches").get_child(0))
+	_check(_ui("ModeButton").text == "Pintar", "Elegir un color vuelve a Pintar")
+	_button(Vector2(400, 440), true)
+	for x in range(400, 720, 10):
+		_motion(Vector2(x, 440), 0.6)
+	await _seconds(0.2)
+	_check(_canvas._drawing.vortex_influence == 0.0 and _audio.layers[2].tremolo == 0.0, "Mientras se pinta, el remolino no actua")
+	_button(Vector2(720, 440), false)
+	await _frames(2)
+	_check(_audio.layers[2].tremolo < 0.2, "  al soltar entra poco a poco")
+	await _seconds(2.0)
+	_check(_audio.layers[2].tremolo > 0.4, "  hasta su efecto completo (%.2f)" % _audio.layers[2].tremolo)
+	_canvas.clear()
+	await _seconds(1.5)
+	_check(_canvas._vortices.fields.is_empty() and _canvas._vortices.get_child_count() == 0, "Limpiar quita tambien los remolinos")
+
+
+func _check_vortex_editing() -> void:
+	_line(Vector2(200, 180), Vector2(950, 180), 0.6)
+	await _click(_ui("VortexButton"))
+	_line(Vector2(300, 180), Vector2(300, 280), 0.6)
+	_line(Vector2(700, 200), Vector2(700, 600), 0.6)
+	var small: VortexField = _canvas._vortices.fields[0]
+	var large: VortexField = _canvas._vortices.fields[1]
+	_check(is_equal_approx(small.target_radius, 100.0) and large.target_radius == VortexField.MAX_RADIUS,
+			"Arrastrar al crear decide el tamano, con tope")
+	_check(small.cycle_beats() == 2.0 and large.cycle_beats() == 8.0, "  y el tamano, el ritmo")
+
+	# Un gesto manual temporal no toca los remolinos ni cambia el modo.
+	_key(KEY_SPACE, true)
+	_line(Vector2(300, 180), Vector2(340, 180), 0.6)
+	_key(KEY_SPACE, false)
+	_check(_canvas._vortices.count() == 2 and small.position == Vector2(300, 180)
+			and _ui("ModeButton").text == "Remolino", "Espacio deforma y vuelve a Remolino")
+
+	await _seconds(0.5)
+	_tap(Vector2(305, 185))
+	_check(_canvas._vortices.count() == 1 and small.vanishing, "Tocar el nucleo lo borra")
+	await _frames(2)
+	_check(small.strength > 0.3, "  con fundido")
+	_key(KEY_Z, true, true)
+	_check(_canvas._vortices.count() == 0 and _canvas._strokes.size() == 1, "Deshacer quita lo ultimo: el remolino")
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes.is_empty() and _ui("UndoButton").disabled, "  y despues el trazo")
+	await _seconds(1.5)
+
+	for i in 12:
+		_tap(Vector2(120 + 180 * (i % 6), 150 + 250 * (i / 6)))
+	_check(_canvas._vortices.count() == 11 and _ui("CountLabel").text == "11/11", "Caben 11 remolinos y el 12 se rechaza")
+	await _click(_ui("ModeButton"))
+	_check(_ui("ModeButton").text == "Pintar", "El boton de modo sale de Remolino")
+	await _shot("5_remolinos")
+	for i in 12:
+		_line(Vector2(80, 60 + 40 * i), Vector2(1070, 80 + 40 * i), 0.5)
+	await _seconds(2.0)
+	var start := Time.get_ticks_usec()
+	for i in 20:
+		_canvas._process(0.0)
+	print("       12 trazos y 11 remolinos: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 20000.0))
+	await _shot("6_todo_lleno")
+	_canvas.clear()
+	await _seconds(1.5)
+
+
 func _check_toolbar() -> void:
 	var count: int = _canvas._strokes.size()
 	await _click(_ui("UndoButton"))
@@ -276,6 +397,43 @@ func _check_gpu_matches_cpu() -> void:
 	_check(worst < 3.0, "GPU y CPU deforman igual (error maximo %.1f px)" % worst)
 
 
+## Lo mismo con un remolino: busca el núcleo a ambos lados de donde lo sitúa la CPU.
+func _check_gpu_twist() -> void:
+	_canvas._manual_field.strength = 0.0
+	_canvas._strokes[0].update_sound(10.0) # Los remolinos ya actúan del todo
+	var vortex := VortexField.new()
+	vortex.position = Vector2(560, 380) # Un poco fuera del trazo, que pasa por y = 400
+	vortex.strength = 0.9
+	vortex.radius = 170.0
+	vortex.twist = 1.5
+	_canvas._fields.append(vortex)
+	_canvas._upload_fields()
+	await _frames(4)
+	var image := root.get_texture().get_image()
+	var worst := 0.0
+	for x in range(300, 820, 10):
+		var expected := _twisted(vortex, Vector2(x, 400))
+		var along := _twisted(vortex, Vector2(x + 1, 400)) - _twisted(vortex, Vector2(x - 1, 400))
+		var normal := along.normalized().orthogonal()
+		var brightest := 0.0
+		var found := 0.0
+		for i in range(-24, 25):
+			var point := expected + normal * i * 0.5
+			var level := image.get_pixelv(Vector2i(point.floor())).get_luminance()
+			if level > brightest:
+				brightest = level
+				found = i * 0.5
+		worst = maxf(worst, absf(found) if brightest > 0.05 else INF)
+	_check(worst < 3.0, "GPU y CPU giran igual (error maximo %.1f px)" % worst)
+	await _shot("7_giro_gpu")
+
+
+func _twisted(vortex: VortexField, point: Vector2) -> Vector2:
+	var arm := point - vortex.position
+	var weight := ForceField.falloff(arm.length(), vortex.radius) * vortex.strength
+	return vortex.position + arm.rotated(vortex.twist * weight)
+
+
 func _ui(unique_name: String) -> Control:
 	return _canvas.get_node("%Toolbar").get_node("%" + unique_name)
 
@@ -293,6 +451,11 @@ func _line(from: Vector2, to: Vector2, pressure: float, steps := 40) -> void:
 	for i in range(1, steps + 1):
 		_motion(from.lerp(to, float(i) / steps), pressure)
 	_button(to, false)
+
+
+func _tap(pos: Vector2) -> void:
+	_button(pos, true)
+	_button(pos, false)
 
 
 func _wave(t: float) -> Vector2:

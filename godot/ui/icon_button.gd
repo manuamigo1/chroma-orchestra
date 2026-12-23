@@ -2,7 +2,7 @@
 extends Button
 ## Botón de la barra con el icono dibujado a mano: sin texturas ni fuentes de iconos.
 
-enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY }
+enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX }
 
 @export var icon_kind := Icon.SWATCH:
 	set(value):
@@ -42,3 +42,10 @@ func _draw() -> void:
 		Icon.PLAY:
 			draw_colored_polygon(PackedVector2Array([center + Vector2(-5, -8),
 					center + Vector2(8, 0), center + Vector2(-5, 8)]), ink)
+		Icon.VORTEX:
+			if button_pressed:
+				ink = Color(1.0, 0.86, 0.66)
+			var spiral := PackedVector2Array()
+			for i in 41:
+				spiral.append(center + Vector2.from_angle(i * 0.3) * (1.0 + 0.2 * i))
+			draw_polyline(spiral, ink, 1.8, true)
