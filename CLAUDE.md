@@ -58,6 +58,6 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Regla estricta de contexto:** Claude Code NUNCA debe ejecutar `ls -R` ni abrir archivos `.mid` directamente; toda inspección o conversión de la librería se hace mediante scripts Python cortos.
 
 ## Hito actual: Slice 1 ("Un trazo, un sonido, una deformación")
-- [x] **Slice 1a — `dsp_core` offline:** CMake, `MasterClock` (120 BPM), `HarmonyEngine` (La menor), `MidiPattern`, `BowedStringVoice` (viola), SVF, envío a Reverb, `dsp_test` y `test_viola.wav`. Sin Godot ni `miniaudio`.
+- [x] **Slice 1a — `dsp_core` offline:** CMake, `MasterClock` (120 BPM), `HarmonyEngine` (La menor), `MidiPattern`, `BowedStringVoice` (sección de 3 violas), caja por convolución (`viola_body_ir.h`, IR extraída de muestras CC0 con `tools/extract_body_ir.py`), SVF, envío a Reverb, bus maestro con limitador, `dsp_test` y `test_viola.wav`. Sin Godot ni `miniaudio`.
 - [ ] **Slice 1b — Audio en vivo y puente:** fijar la versión de Godot, target de dispositivo con `miniaudio`, cola SPSC y GDExtension mínima (`audio_bridge`) exponiendo `add_stroke`, `set_playing` y `update_layer_modulation`.
 - [ ] **Slice 1c — Trazo y deformación:** escena Godot con fondo negro, Bloom 2D (`hdr_2d`) y 1 spline luminosa con presión de Wacom. En modo Play, arrastrar el lápiz sobre el trazo deforma sus vértices en el shader y modula el filtro SVF + envío de reverb de esa capa en tiempo real.

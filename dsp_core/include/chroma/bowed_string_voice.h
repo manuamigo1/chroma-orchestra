@@ -11,12 +11,6 @@
 
 namespace chroma {
 
-struct Formant {
-    float hz;
-    float q;
-    float gain;
-};
-
 // Un intérprete de la sección: desafinación fija y nivel de su sierra.
 struct Player {
     float cents;
@@ -26,9 +20,6 @@ struct Player {
 struct BowedStringPreset {
     std::array<Player, 3> section;
     float drift_cents; // Micro-deriva lenta e independiente de cada intérprete
-
-    std::array<Formant, 4> formants; // Resonancias del cuerpo
-    float body_dry;                  // Señal de cuerda que no pasa por el cuerpo
 
     // Corte del paso bajo del arco, en múltiplos de la fundamental: arco sin
     // apoyo y arco a fondo. Nunca supera bow_max_hz.
@@ -49,22 +40,19 @@ struct BowedStringPreset {
     int highest_midi;
 };
 
-// Viola: Do3 a Mi6. Formantes aproximados (aire, madera, nasal y puente),
-// pendientes de ajuste fino de oído; no proceden de un instrumento medido.
+// Viola: Do3 a Mi6. Aquí solo está el arco; la caja es kViolaBodyIR y la aplica
+// la capa, una vez para todas sus voces.
 //
 // Los laterales suman menos que el centro (0.9 < 1) a propósito: así el batido
 // nunca anula la fundamental y la afinación media es exactamente la del centro.
 inline constexpr BowedStringPreset kViola{
     .section = {{{0.0f, 1.0f}, {-5.5f, 0.45f}, {6.2f, 0.45f}}},
     .drift_cents = 1.5f,
-    .formants = {{{230.0f, 3.0f, 0.70f},
-                  {420.0f, 3.5f, 0.55f},
-                  {1000.0f, 2.2f, 0.35f},
-                  {2100.0f, 2.0f, 0.22f}}},
-    .body_dry = 0.45f,
-    .bow_track_soft = 3.0f,
-    .bow_track_hard = 7.0f,
-    .bow_max_hz = 4500.0f,
+    // La caída de agudos de la caja ya está en la IR. Con el arco a fondo el filtro
+    // casi no actúa; más cerrado la aplicaría dos veces.
+    .bow_track_soft = 4.0f,
+    .bow_track_hard = 25.0f,
+    .bow_max_hz = 16000.0f,
     .rosin_level = 0.05f,
     .rosin_bite = 14.0f,
     .rosin_hz = 2500.0f,
@@ -79,8 +67,7 @@ inline constexpr BowedStringPreset kViola{
 
 // Pequeña sección de cuerda frotada:
 //   3 sierras PolyBLEP desafinadas -> paso bajo del arco (2 polos, sigue la nota)
-//   + resina modulada por la cuerda -> 4 formantes -> envolvente.
-// La envolvente va al final para que apagar la voz nunca corte las resonancias.
+//   + resina modulada por la cuerda -> envolvente.
 class BowedStringVoice {
 public:
     void prepare(double sample_rate) noexcept {
@@ -123,13 +110,6 @@ public:
         bow_range_hz_ = (preset.bow_track_hard - preset.bow_track_soft) * hz;
         bow_max_hz_ = preset.bow_max_hz;
         control_count_ = 0;
-
-        for (std::size_t i = 0; i < formants_.size(); ++i) {
-            formants_[i].set(preset.formants[i].hz, preset.formants[i].q, sample_rate_);
-            formants_[i].reset();
-            formant_gains_[i] = preset.formants[i].gain;
-        }
-        body_dry_ = preset.body_dry;
 
         rosin_filter_.set(preset.rosin_hz, 1.5, sample_rate_); // Banda de ~1.8 a 3.5 kHz
         rosin_filter_.reset();
@@ -287,12 +267,7 @@ private:
         const float rosin = rosin_filter_.bandpass(noise()) * rosin_level_ * (1.0f + bite_) *
                             (0.15f + 1.4f * friction_);
 
-        const float excitation = bow_filter_.lowpass(string) + rosin;
-        float body = body_dry_ * excitation;
-        for (std::size_t i = 0; i < formants_.size(); ++i) {
-            body += formant_gains_[i] * formants_[i].bandpass(excitation);
-        }
-        return body * envelope_ * gain_;
+        return (bow_filter_.lowpass(string) + rosin) * envelope_ * gain_;
     }
 
     double sample_rate_ = 48000.0;
@@ -305,9 +280,6 @@ private:
     Svf bow_filter_;
     double bow_soft_hz_ = 0.0, bow_range_hz_ = 0.0, bow_max_hz_ = 0.0;
     std::uint32_t control_count_ = 0;
-    std::array<Svf, 4> formants_{};
-    std::array<float, 4> formant_gains_{};
-    float body_dry_ = 0.0f;
     Svf rosin_filter_;
     float rosin_level_ = 0.0f;
     float bite_ = 0.0f, bite_coef_ = 0.0f;

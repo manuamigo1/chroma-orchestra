@@ -6,3 +6,4 @@ godot/.godot/
 godot/bin/
 *.mid
 *.midi
+tools/tmp_samples/

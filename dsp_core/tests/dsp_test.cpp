@@ -1,4 +1,5 @@
-// Verificación offline de dsp_core. Uso: dsp_test [salida.wav]
+// Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
+// Grupos: basico, render, transiciones, voces. Sin grupo se ejecutan todos.
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
 // señal defectuosa a propósito: un detector que nunca falla no demuestra nada.
@@ -25,6 +26,7 @@
 #endif
 
 #include "chroma/engine.h"
+#include "viola_body_ir.h"
 
 // --- Contador de asignaciones ----------------------------------------------
 // En Release cuenta new/delete. En Debug con MSVC, un hook del CRT cuenta
@@ -106,17 +108,34 @@ std::vector<float> render(Engine& engine, std::uint32_t frames,
     return out;
 }
 
+// Cuatro compases con una humanización mínima: en cada acorde la nota superior
+// entra entre 6 y 13 ms después del pedal.
 LayerConfig viola_layer() {
     using enum NoteRef;
+    constexpr double kBeatsPerMs = 120.0 / 60000.0;
+    constexpr double kChordDelayMs[] = {10.0, 6.0, 13.0, 8.0};
     LayerConfig layer;
-    layer.pattern = MidiPattern(Mode::AMinor, 4.0);
-    layer.pattern.add({0.0, 3.9, {ChordTone, 0, 0, 0}, 0.55f}); // Doble cuerda: pedal grave
-    layer.pattern.add({0.0, 1.5, {ChordTone, 1, 1, 0}, 0.85f});
-    layer.pattern.add({1.5, 0.5, {ScaleStep, 1, 1, 0}, 0.65f});
-    layer.pattern.add({2.0, 1.0, {ChordTone, 0, 1, 0}, 0.80f});
-    layer.pattern.add({3.0, 0.5, {ChordTone, 2, 0, 0}, 0.70f});
-    layer.pattern.add({3.5, 0.5, {ScaleStep, 5, 0, 0}, 0.65f});
+    layer.pattern = MidiPattern(Mode::AMinor, 16.0);
+    for (int bar = 0; bar < 4; ++bar) {
+        const double beat = 4.0 * bar, delay = kChordDelayMs[bar] * kBeatsPerMs;
+        layer.pattern.add({beat, 3.9, {ChordTone, 0, 0, 0}, 0.55f}); // Doble cuerda: pedal grave
+        layer.pattern.add({beat + delay, 1.5 - delay, {ChordTone, 1, 1, 0}, 0.85f});
+        layer.pattern.add({beat + 1.5, 0.5, {ScaleStep, 1, 1, 0}, 0.65f});
+        layer.pattern.add({beat + 2.0, 1.0, {ChordTone, 0, 1, 0}, 0.80f});
+        layer.pattern.add({beat + 3.0, 0.5, {ChordTone, 2, 0, 0}, 0.70f});
+        layer.pattern.add({beat + 3.5, 0.5, {ScaleStep, 5, 0, 0}, 0.65f});
+    }
     return layer;
+}
+
+// Curva de arco: cada nota de la melodía crece y se relaja (0.68 -> 0.92 -> 0.68).
+float bow_curve(double beat) {
+    constexpr double kNotes[] = {0.0, 1.5, 2.0, 3.0, 3.5, 4.0};
+    const double in_bar = std::fmod(beat, 4.0);
+    int note = 0;
+    while (in_bar >= kNotes[note + 1]) ++note;
+    const double progress = (in_bar - kNotes[note]) / (kNotes[note + 1] - kNotes[note]);
+    return static_cast<float>(0.68 + 0.24 * std::sin(std::numbers::pi * std::pow(progress, 0.8)));
 }
 
 std::unique_ptr<Engine> make_viola_engine(double sample_rate = kSampleRate) {
@@ -135,6 +154,7 @@ void sweep(Engine& engine, std::uint32_t frame) {
     const float closing = 1.0f - std::abs(2.0f * progress - 1.0f);
     engine.modulation(0).filter_cutoff = 1.0f - 0.85f * closing;
     engine.modulation(0).reverb_send = 0.12f + 0.48f * progress;
+    engine.modulation(0).expression = bow_curve(2.0 * t);
     if (frame == kStopFrame) engine.set_playing(false);
 }
 
@@ -382,25 +402,23 @@ double brightness_db(const std::vector<float>& x, double from_s, double to_s) {
 void test_bow() {
     const BowedStringPreset dry = plain_viola();
 
-    // Espectro de la excitación, sin cuerpo: cada armónico debe ser más débil que
-    // el anterior. Una onda de pulso tendría ceros y mesetas.
-    BowedStringPreset bare = dry;
-    bare.body_dry = 1.0f;
-    for (auto& formant : bare.formants) formant.gain = 0.0f;
+    // Espectro del arco: cada armónico debe ser más débil que el anterior. Una
+    // onda de pulso tendría ceros y mesetas.
     const auto harmonic = [](const std::vector<float>& x, int n) {
         return std::abs(project(x.data() + 12000, 24000, n * midi_hz(57), kSampleRate, 0.0));
     };
-    const auto excitation = render_note(bare, 57);
+    const auto excitation = render_note(dry, 57);
     double smallest_drop = 1.0e9, largest_drop = 0.0;
     for (int n = 1; n < 20; ++n) {
         const double drop = db(harmonic(excitation, n) / harmonic(excitation, n + 1));
         smallest_drop = std::min(smallest_drop, drop);
         largest_drop = std::max(largest_drop, drop);
     }
-    const double slope = db(harmonic(excitation, 5) / harmonic(excitation, 10));
+    const auto light = render_note(dry, 57, 0.0f);
+    const double slope = db(harmonic(light, 5) / harmonic(light, 10));
     check(smallest_drop > 0.0 && largest_drop < 8.0, "Arco: armonicos siempre decrecientes, sin ceros de pulso",
           text("caida entre vecinos de %.1f a %.1f dB", smallest_drop, largest_drop));
-    check(slope > 9.0, "Arco: caida mas dulce que la sierra cruda (6 dB/oct)",
+    check(slope > 9.0, "Arco: sin presion, caida mas dulce que la sierra (6 dB/oct)",
           text("%.1f dB del armonico 5 al 10", slope));
 
     // Sección: tres afinaciones distintas (8 s dan resolución de sobra a 880 Hz).
@@ -521,6 +539,54 @@ void test_bow() {
     const double moving = phase_drift(vibrato, 2), fixed = phase_drift(dry, 2);
     check(moving > 0.2 && fixed < 0.01, "Arco: vibrato descorrelacionado entre voces",
           text("la fase relativa oscila %.2f rad (sin vibrato: %.4f)", moving, fixed));
+}
+
+void test_body() {
+    // Un impulso, entregado en trozos irregulares, debe devolver la IR exacta.
+    BodyFilter filter;
+    filter.prepare(kViolaBodyIR);
+    std::vector<float> response(3 * 4096, 0.0f);
+    constexpr std::size_t kImpulse = 5000; // Obliga a recolocar el historial por el camino
+    response[kImpulse] = 1.0f;
+    const std::uint32_t chunks[] = {16, 1, 7, 16, 3, 12};
+    for (std::size_t at = 0, i = 0; at < response.size(); ++i) {
+        const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(chunks[i % 6], response.size() - at));
+        filter.process(response.data() + at, n);
+        at += n;
+    }
+    bool exact = true;
+    for (std::size_t i = 0; i < response.size(); ++i) {
+        const bool inside = i >= kImpulse && i < kImpulse + kViolaBodyIRLength;
+        exact &= response[i] == (inside ? kViolaBodyIR[i - kImpulse] : 0.0f);
+    }
+    check(exact, "Caja: el FIR reproduce la IR muestra a muestra, sin latencia");
+
+    double energy = 0.0, early = 0.0;
+    for (int i = 0; i < kViolaBodyIRLength; ++i) {
+        const double v = kViolaBodyIR[i];
+        energy += v * v;
+        if (i < 48) early += v * v;
+    }
+    check(std::abs(energy - 1.0) < 1.0e-5 && early > 0.7, "Caja: RMS unidad y energia concentrada al inicio",
+          text("%.6f; %.0f %% en el primer ms", energy, 100.0 * early));
+
+    // A otras frecuencias de muestreo las resonancias deben quedarse en su sitio.
+    double worst = 0.0;
+    const auto gain_db = [](const std::vector<float>& ir, double hz, double sr) {
+        std::complex<double> sum{};
+        for (std::size_t i = 0; i < ir.size(); ++i) {
+            sum += static_cast<double>(ir[i]) * std::polar(1.0, -2.0 * std::numbers::pi * hz * static_cast<double>(i) / sr);
+        }
+        return db(std::abs(sum));
+    };
+    const auto original = resample_ir(kViolaBodyIR, kSampleRate, kSampleRate);
+    for (const double sr : {44100.0, 96000.0}) {
+        const auto adapted = resample_ir(kViolaBodyIR, kSampleRate, sr);
+        for (double hz = 200.0; hz < 8000.0; hz *= 1.05) {
+            worst = std::max(worst, std::abs(gain_db(adapted, hz, sr) - gain_db(original, hz, kSampleRate)));
+        }
+    }
+    check(worst < 1.0, "Caja: misma respuesta a 44.1 y 96 kHz", text("diferencia maxima %.2f dB", worst));
 }
 
 void test_timing() {
@@ -792,34 +858,43 @@ int main(int argc, char** argv) {
     g_count_memory = false;
     const int control_ops = g_memory_ops.exchange(0);
 
-    test_harmony();
-    test_svf();
-    test_tuning();
-    test_bow();
-    test_timing();
+    const std::string group = argc > 2 ? argv[2] : "";
+    const auto runs = [&](const char* name) { return group.empty() || group == name; };
+    if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces")) {
+        std::printf("Grupo desconocido: %s\n", group.c_str());
+        return EXIT_FAILURE;
+    }
 
-    auto engine = make_viola_engine();
-    const auto reference = render(*engine, kRenderFrames, {512}, sweep);
-    check(all_finite(reference), "Senal: cero NaN/Inf en el render principal");
-    const float p = peak(reference);
-    check(p < 1.0f && p > 0.1f, "Senal: sin clipping y con nivel util",
-          text("pico %.3f (%.1f dBFS)", p, 20.0 * std::log10(p)));
-    // El limitador solo puede actuar tras una entrada mayor que su umbral, que
-    // saldría sin atenuar. Un pico menor demuestra que no ha intervenido.
-    check(p < 0.5f, "Master: una sola capa no activa el limitador");
-
-    test_block_invariance(reference);
-    test_clicks(reference);
-    test_transitions();
-    test_bad_modulation();
-    test_voice_limit();
-    test_sweep_is_audible(reference);
+    if (runs("basico")) {
+        test_harmony();
+        test_svf();
+        test_tuning();
+        test_bow();
+        test_body();
+        test_timing();
+        test_bad_modulation();
+    }
+    if (runs("render")) {
+        auto engine = make_viola_engine();
+        const auto reference = render(*engine, kRenderFrames, {512}, sweep);
+        check(all_finite(reference), "Senal: cero NaN/Inf en el render principal");
+        const float p = peak(reference);
+        check(p < 1.0f && p > 0.1f, "Senal: sin clipping y con nivel util",
+              text("pico %.3f (%.1f dBFS)", p, 20.0 * std::log10(p)));
+        // El limitador solo puede actuar tras una entrada mayor que su umbral, que
+        // saldría sin atenuar. Un pico menor demuestra que no ha intervenido.
+        check(p < 0.5f, "Master: una sola capa no activa el limitador");
+        test_block_invariance(reference);
+        test_clicks(reference);
+        test_sweep_is_audible(reference);
+        check(write_wav(wav_path, reference), "WAV: 8 s, estereo, 48 kHz, PCM de 16 bits", wav_path);
+    }
+    if (runs("transiciones")) test_transitions();
+    if (runs("voces")) test_voice_limit();
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
           text("%d operaciones", g_memory_ops.load()));
     check(control_ops >= 2, "  control: el contador detecta new/delete", text("%d operaciones", control_ops));
-
-    check(write_wav(wav_path, reference), "WAV: 8 s, estereo, 48 kHz, PCM de 16 bits", wav_path);
 
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);
     return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

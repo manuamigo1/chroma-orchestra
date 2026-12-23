@@ -19,13 +19,15 @@
       "name": "release",
       "configurePreset": "msvc2022",
       "configuration": "Release",
-      "output": { "verbosity": "verbose" }
+      "output": { "verbosity": "verbose" },
+      "execution": { "jobs": 4 }
     },
     {
       "name": "debug",
       "configurePreset": "msvc2022",
       "configuration": "Debug",
-      "output": { "verbosity": "verbose" }
+      "output": { "verbosity": "verbose" },
+      "execution": { "jobs": 4 }
     }
   ]
 }

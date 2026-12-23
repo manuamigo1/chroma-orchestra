@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "chroma/denormals.h"
+#include "viola_body_ir.h"
 
 namespace chroma {
 namespace {
@@ -12,6 +13,9 @@ constexpr double kSmoothingSeconds = 0.020;
 constexpr double kMinCutoffHz = 350.0;
 constexpr double kMaxCutoffHz = 12000.0;
 constexpr double kFilterQ = 0.9;
+// La IR tiene RMS unidad, pero sus resonancias (+13 dB) caen justo donde la cuerda
+// tiene más energía. Se compensa aquí, ya incluido en los coeficientes.
+constexpr float kBodyGain = 0.262f;
 
 // Bus maestro. Por debajo de kLimiterThreshold es totalmente lineal. El margen
 // hasta kSaturationKnee deja pasar limpios los picos que el limitador aún no ha
@@ -53,7 +57,10 @@ void Engine::prepare(double sample_rate, double bpm) {
     clock_.prepare(sample_rate, bpm);
     reverb_.prepare(sample_rate);
     for (auto& voice : voices_) voice.synth.prepare(sample_rate);
+    body_ir_ = resample_ir(kViolaBodyIR, kViolaBodyIRSampleRate, sample_rate);
+    for (float& tap : body_ir_) tap *= kBodyGain;
     for (auto& layer : layers_) {
+        layer.body.prepare(body_ir_);
         layer.filter.reset();
         layer.cutoff.prepare(sample_rate, kSmoothingSeconds);
         layer.send.prepare(sample_rate, kSmoothingSeconds);
@@ -229,6 +236,7 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
         for (auto& voice : voices_) {
             if (voice.layer == i) voice.synth.render_add(buffer.data(), expression.data(), frames);
         }
+        layer.body.process(buffer.data(), frames);
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
             const float sample = layer.filter.lowpass(buffer[n]) * expression[n];

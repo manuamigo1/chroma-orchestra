@@ -4,7 +4,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
+#include "chroma/body_filter.h"
 #include "chroma/bowed_string_voice.h"
 #include "chroma/harmony_engine.h"
 #include "chroma/master_clock.h"
@@ -51,6 +53,7 @@ private:
     // Cada cuántas muestras se recalculan los coeficientes del SVF. Se cuenta
     // en muestras absolutas para no depender del tamaño de bloque.
     static constexpr std::uint32_t kControlInterval = 16;
+    static_assert(kControlInterval <= BodyFilter::kMaxFrames);
 
     struct Layer {
         bool active = false;
@@ -58,6 +61,7 @@ private:
         std::size_t next_event = 0;
         std::uint64_t loop = 0;
         std::uint64_t next_sample = 0;
+        BodyFilter body;
         Svf filter;
         OnePoleSmoother cutoff, send, expression;
     };
@@ -79,6 +83,7 @@ private:
     MasterClock clock_;
     HarmonyEngine harmony_;
     Reverb reverb_;
+    std::vector<float> body_ir_; // kViolaBodyIR adaptada al sample_rate
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::uint64_t note_counter_ = 0;
