@@ -2,6 +2,9 @@
 add_library(dsp_core STATIC
     src/engine.cpp
     src/reverb.cpp
+    src/own_scenes.cpp
+    src/scene_arranger.cpp
+    src/scene_file.cpp
 )
 target_include_directories(dsp_core PUBLIC include)
 target_compile_features(dsp_core PUBLIC cxx_std_20)
@@ -20,7 +23,8 @@ if(BUILD_TESTING)
     endif()
 
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
-    foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo)
+    foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo
+                  escenas cambio escena1 escena2 escena3 escena4 densa)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

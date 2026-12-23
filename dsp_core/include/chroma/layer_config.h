@@ -1,0 +1,18 @@
+#pragma once
+
+#include "chroma/bowed_string_voice.h"
+#include "chroma/instrument_voice.h"
+#include "chroma/midi_pattern.h"
+
+namespace chroma {
+
+struct LayerConfig {
+    MidiPattern pattern;
+    Instrument instrument = Instrument::Viola;
+    BowedStringPreset preset = kViola; // Solo para la viola
+    int register_base = 48;  // La fundamental cae en [register_base, register_base + 11]
+    int max_polyphony = 6;   // Vientos: 1, o 2 en divisi
+    int role = -1;           // Papel de la escena que toca (role_layers.h); -1 = patrón fijo
+};
+
+} // namespace chroma

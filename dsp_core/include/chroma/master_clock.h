@@ -21,6 +21,11 @@ public:
         anchor_sample_ = position_;
         samples_per_beat_ = sample_rate * 60.0 / bpm;
     }
+    // Igual, cuando se sabe que esta muestra es la de `beat`: evita arrastrar el redondeo.
+    void set_bpm_at(double sample_rate, double bpm, double beat) noexcept {
+        set_bpm(sample_rate, bpm);
+        anchor_beat_ = beat;
+    }
     void advance(std::uint32_t frames) noexcept { position_ += frames; }
 
     std::uint64_t position() const noexcept { return position_; }

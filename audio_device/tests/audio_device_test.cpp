@@ -17,6 +17,7 @@
 
 #include "chroma/audio_device.h"
 #include "chroma/demo_layers.h"
+#include "chroma/own_scenes.h"
 #include "chroma/spsc_queue.h"
 #include "chroma/role_layers.h"
 
@@ -159,6 +160,36 @@ void test_commands() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones en render(), comandos incluidos");
 }
 
+void test_scenes() {
+    AudioDevice audio;
+    const Scene tide = *own_scene(3), mist = *own_scene(2);
+    Scene broken = tide;
+    broken.bpm = 0.0;
+    check(!audio.set_scene(broken) && !audio.set_scene(Scene{}), "Escenas: rechaza un tempo o unas partes no validos");
+
+    for (int i = 0; i < 5; ++i) audio.add_stroke(i, role_layer(i), 0.0f);
+    audio.set_scene(tide); // 108 BPM: en Stop entra en el acto
+    audio.set_playing(true);
+    pump(audio, 48000);
+    check(std::abs(beat(audio) - 1.8) < 1e-9, "Escenas: en Stop, la escena y su tempo entran en el acto");
+    audio.set_scene(mist); // 60 BPM desde el beat 4, que llega en la muestra 106667
+    pump(audio, 48000);
+    check(std::abs(beat(audio) - 3.6) < 1e-9, "Escenas: en marcha, el tempo no cambia a mitad de compas");
+    pump(audio, 10667);
+    pump(audio, 48000);
+    check(std::abs(beat(audio) - 5.0) < 1e-9, "Escenas: cambia justo en la frontera del compas");
+    check(audio.modulation(0) && audio.modulation(4) && audio.feedback().active_voices.load() > 0,
+          "Escenas: los trazos siguen vivos");
+
+    bool reuse = true;
+    for (int i = 0; i < 100; ++i) {
+        reuse &= audio.set_scene(i % 2 ? mist : tide);
+        pump(audio, 64);
+    }
+    check(reuse, "Escenas: 100 cambios seguidos sin agotar los slots");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al cambiar de escena en render()");
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     if (!audio.start(backend)) {
@@ -199,6 +230,7 @@ void test_live(AudioBackend backend) {
 int main(int argc, char** argv) {
     test_queue();
     test_commands();
+    test_scenes();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

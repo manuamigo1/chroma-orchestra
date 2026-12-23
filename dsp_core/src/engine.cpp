@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <span>
+#include <type_traits>
 
 #include "chroma/denormals.h"
 #include "instrument_profiles.h"
@@ -112,6 +113,11 @@ IInstrumentVoice& Engine::Voice::of(Instrument instrument) noexcept {
 void Engine::prepare(double sample_rate, double bpm) {
     sample_rate_ = sample_rate;
     clock_.prepare(sample_rate, bpm);
+    origin_ = 0.0;
+    if (has_next_scene_) {
+        next_scene_.bpm = bpm;
+        enter_scene(0.0);
+    }
     reverb_.prepare(sample_rate);
     for (auto& voice : voices_) {
         for (int i = 0; i < kInstrumentCount; ++i) voice.of(static_cast<Instrument>(i)).prepare(sample_rate);
@@ -136,7 +142,10 @@ void Engine::prepare(double sample_rate, double bpm) {
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
         // Con el audio detenido no hay nada que fundir.
-        if (layer.has_pending) layer.config = layer.pending;
+        if (layer.has_pending) {
+            layer.config = layer.pending;
+            adopt_part(layer.config);
+        }
         if (layer.state == LayerState::FadingOut) {
             layer.state = layer.has_pending ? LayerState::On : LayerState::Off;
         }
@@ -208,6 +217,7 @@ void Engine::configure_body(Layer& layer) const noexcept {
 void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept {
     Layer& layer = layers_[index];
     layer.config = config;
+    adopt_part(layer.config);
     layer.state = LayerState::On;
     layer.join = true;
     layer.fade_length = fade_in_samples_;
@@ -216,16 +226,71 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     update_filter(layer);
     configure_body(layer);
 
-    // Se incorpora en el primer evento que aún no haya pasado.
-    layer.loop = static_cast<std::uint64_t>(clock_.beats() / config.pattern.length_beats());
+    locate(layer);
+}
+
+// La capa toca lo que la escena ha escrito para su papel, con el instrumento que ya tenía.
+void Engine::adopt_part(LayerConfig& config) const noexcept {
+    if (!has_scene_ || config.role < 0 || config.role >= kRoleCount) return;
+    const LayerConfig& part = scene_.parts[static_cast<std::size_t>(config.role)];
+    config.pattern = part.pattern;
+    config.register_base = part.register_base;
+    config.max_polyphony = part.max_polyphony;
+}
+
+// Se incorpora en el primer evento que aún no haya pasado.
+void Engine::locate(Layer& layer) const noexcept {
+    const MidiPattern& pattern = layer.config.pattern;
+    layer.loop = static_cast<std::uint64_t>(std::max(0.0, clock_.beats() - origin_) / pattern.length_beats());
     layer.next_event = 0;
     schedule(layer);
     while (layer.next_sample < clock_.position()) {
-        if (++layer.next_event == config.pattern.size()) {
+        if (++layer.next_event == pattern.size()) {
             layer.next_event = 0;
             ++layer.loop;
         }
         schedule(layer);
+    }
+}
+
+// Primera frontera de compás que aún no ha pasado.
+double Engine::bar_from_now() const noexcept {
+    double bar = kBeatsPerBar * std::floor(clock_.beats() / kBeatsPerBar);
+    while (clock_.sample_at(bar) < clock_.position()) bar += kBeatsPerBar;
+    return bar;
+}
+
+bool Engine::set_scene(const Scene& scene) noexcept {
+    static_assert(std::is_trivially_copyable_v<Scene>); // Copiarla no reserva memoria
+    if (!(scene.bpm >= kMinBpm && scene.bpm <= kMaxBpm)) return false;
+    for (const LayerConfig& part : scene.parts) {
+        if (part.pattern.size() == 0 || part.max_polyphony < 1) return false;
+    }
+    next_scene_ = scene;
+    has_next_scene_ = true;
+    // Parado no hay nada que esperar: entra desde el principio del compás actual.
+    if (!was_playing_) enter_scene(kBeatsPerBar * std::floor(clock_.beats() / kBeatsPerBar));
+    return true;
+}
+
+// Las notas de la escena anterior se sueltan con su caída natural mientras atacan las
+// nuevas: ni corte ni acorde ajeno sostenido.
+void Engine::enter_scene(double bar) noexcept {
+    scene_ = next_scene_;
+    has_scene_ = true;
+    has_next_scene_ = false;
+    harmony_ = scene_.harmony;
+    origin_ = bar;
+    if (was_playing_) {
+        clock_.set_bpm_at(sample_rate_, scene_.bpm, bar);
+    } else {
+        clock_.set_bpm(sample_rate_, scene_.bpm);
+    }
+    for (auto& voice : voices_) voice.synth->release();
+    for (auto& layer : layers_) {
+        if (layer.state != LayerState::On) continue;
+        adopt_part(layer.config);
+        locate(layer);
     }
 }
 
@@ -264,6 +329,7 @@ void Engine::finish_fade(std::size_t index) noexcept {
 bool Engine::set_bpm(double bpm) noexcept {
     if (!(bpm >= kMinBpm && bpm <= kMaxBpm)) return false; // También descarta NaN
     clock_.set_bpm(sample_rate_, bpm);
+    if (has_next_scene_) next_scene_.bpm = bpm; // Manda el último tempo que se pide
     for (auto& layer : layers_) schedule(layer);
     return true;
 }
@@ -288,7 +354,7 @@ void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
 void Engine::schedule(Layer& layer) const noexcept {
     const MidiPattern& pattern = layer.config.pattern;
     if (pattern.size() == 0) return;
-    const double loop_start = static_cast<double>(layer.loop) * pattern.length_beats();
+    const double loop_start = origin_ + static_cast<double>(layer.loop) * pattern.length_beats();
     layer.next_sample = clock_.sample_at(loop_start + pattern[layer.next_event].start_beat);
 }
 
@@ -298,11 +364,11 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
     while (layer.next_sample <= clock_.position()) {
         const PatternEvent& event = pattern[layer.next_event];
         const double start =
-            static_cast<double>(layer.loop) * pattern.length_beats() + event.start_beat;
+            origin_ + static_cast<double>(layer.loop) * pattern.length_beats() + event.start_beat;
         const std::uint64_t gate =
             clock_.sample_at(start + event.duration_beat) - layer.next_sample;
         const int midi =
-            resolve_note(event.note, harmony_.chord_at(start), layer.config.register_base);
+            resolve_note(event.note, harmony_.chord_at(start - origin_), layer.config.register_base);
         start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
 
         if (++layer.next_event == pattern.size()) {
@@ -324,19 +390,19 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
     const auto shortest = static_cast<std::uint64_t>(kMinJoinSeconds * sample_rate_);
     const auto play = [&](const PatternEvent& event, double start, std::uint64_t gate) {
         const int midi =
-            resolve_note(event.note, harmony_.chord_at(start), layer.config.register_base);
+            resolve_note(event.note, harmony_.chord_at(start - origin_), layer.config.register_base);
         start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
     };
 
     bool sounding = false;
     const PatternEvent* latest = nullptr;
     double latest_start = 0.0;
-    const double loop = std::floor(clock_.beats() / pattern.length_beats());
+    const double loop = std::floor((clock_.beats() - origin_) / pattern.length_beats());
     for (std::size_t i = 0; i < pattern.size(); ++i) {
         const PatternEvent& event = pattern[i];
-        double start = loop * pattern.length_beats() + event.start_beat;
+        double start = origin_ + loop * pattern.length_beats() + event.start_beat;
         if (clock_.sample_at(start) >= now) start -= pattern.length_beats();
-        if (start < 0.0) continue;
+        if (start < origin_) continue;
         if (!latest || start >= latest_start) {
             latest = &event;
             latest_start = start;
@@ -348,7 +414,8 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
     }
     if (!latest) {
         latest = &pattern[layer.next_event];
-        latest_start = static_cast<double>(layer.loop) * pattern.length_beats() + latest->start_beat;
+        latest_start =
+            origin_ + static_cast<double>(layer.loop) * pattern.length_beats() + latest->start_beat;
     }
     if (!sounding && layer.next_sample >= now + shortest) {
         play(*latest, latest_start, layer.next_sample - now);
@@ -483,9 +550,19 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
         for (auto& layer : layers_) layer.join = true;
     }
     was_playing_ = playing;
+    if (!playing && has_next_scene_) enter_scene(kBeatsPerBar * std::floor(clock_.beats() / kBeatsPerBar));
 
     while (frames > 0) {
         std::uint32_t segment = std::min(frames, kControlInterval - control_phase_);
+        if (has_next_scene_) {
+            const double bar = bar_from_now();
+            const std::uint64_t until_bar = clock_.sample_at(bar) - clock_.position();
+            if (until_bar == 0) {
+                enter_scene(bar);
+            } else {
+                segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, until_bar));
+            }
+        }
         for (std::size_t i = 0; i < kMaxLayers; ++i) {
             Layer& layer = layers_[i];
             if (layer.state == LayerState::Off) continue;

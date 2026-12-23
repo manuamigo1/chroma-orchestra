@@ -45,6 +45,9 @@ public:
     // Eventos discretos. Fallan sin efecto si los datos no son válidos o la cola está llena.
     bool set_playing(bool playing);
     bool set_bpm(double bpm);
+    // Armonía, tempo y patrones nuevos en la siguiente frontera de compás; en pausa, en
+    // el acto. Los trazos siguen vivos.
+    bool set_scene(const Scene& scene);
     // La capa empieza con la modulación por defecto y el paneo indicado. Falla si está
     // ocupada; una recién borrada ya se puede reutilizar aunque aún se esté apagando.
     bool add_stroke(int layer, const LayerConfig& config, float pan = 0.0f);

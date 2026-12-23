@@ -13,30 +13,24 @@
 #include "chroma/harmony_engine.h"
 #include "chroma/harp_voice.h"
 #include "chroma/instrument_voice.h"
+#include "chroma/layer_config.h"
 #include "chroma/lfo.h"
 #include "chroma/master_clock.h"
 #include "chroma/midi_pattern.h"
 #include "chroma/mod_delay.h"
 #include "chroma/modulation.h"
 #include "chroma/reverb.h"
+#include "chroma/scene.h"
 #include "chroma/smoother.h"
 #include "chroma/svf.h"
 
 namespace chroma {
 
-struct LayerConfig {
-    MidiPattern pattern;
-    Instrument instrument = Instrument::Viola;
-    BowedStringPreset preset = kViola; // Solo para la viola
-    int register_base = 48;  // La fundamental cae en [register_base, register_base + 11]
-    int max_polyphony = 6;   // Vientos: 1, o 2 en divisi
-};
-
 // Motor completo e independiente del dispositivo de audio.
 //
 // Con el audio detenido: prepare(), harmony().
-// Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer() y
-//                        set_bpm(). También valen con el audio detenido.
+// Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer(),
+//                        set_bpm() y set_scene(). También valen con el audio detenido.
 // Desde cualquier hilo:  set_playing(), modulation(), feedback().
 class Engine {
 public:
@@ -53,6 +47,9 @@ public:
     void clear_layer(std::size_t index) noexcept; // Con un fundido de salida
     // Cambia el tempo sin saltar de beat; las notas ya iniciadas conservan su duración.
     bool set_bpm(double bpm) noexcept;
+    // Cambia armonía, tempo y patrones a la vez, en la siguiente frontera de compás; en
+    // pausa, en el acto. Si ya había una escena en espera, la sustituye.
+    bool set_scene(const Scene& scene) noexcept;
     HarmonyEngine& harmony() noexcept { return harmony_; }
 
     void set_playing(bool playing) noexcept { playing_.store(playing, std::memory_order_relaxed); }
@@ -114,7 +111,11 @@ private:
     void start_layer(std::size_t index, const LayerConfig& config) noexcept;
     void finish_fade(std::size_t index) noexcept;
     void join_pattern(std::size_t layer_index) noexcept;
+    void adopt_part(LayerConfig& config) const noexcept;
+    void locate(Layer& layer) const noexcept;
     void schedule(Layer& layer) const noexcept;
+    double bar_from_now() const noexcept;
+    void enter_scene(double bar) noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
     void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate) noexcept;
     void update_filter(Layer& layer) const noexcept;
@@ -123,6 +124,10 @@ private:
     double sample_rate_ = 48000.0;
     MasterClock clock_;
     HarmonyEngine harmony_;
+    Scene scene_, next_scene_;
+    bool has_scene_ = false;      // Sin escena, cada capa toca el patrón con el que llegó
+    bool has_next_scene_ = false;
+    double origin_ = 0.0;         // Beat en el que empezó la escena: progresión y patrones cuentan desde él
     Reverb reverb_;
     // Respuestas de caja adaptadas al sample_rate, por instrumento; vacía si no tiene.
     std::array<std::vector<float>, kInstrumentCount> body_irs_;

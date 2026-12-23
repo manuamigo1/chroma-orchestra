@@ -9,3 +9,6 @@ godot/bin/*
 *.mid
 *.midi
 tools/tmp_samples/
+# Progresiones derivadas de packs con licencia (tools/import_progressions.py)
+*.chroma-scene
+__pycache__/

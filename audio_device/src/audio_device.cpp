@@ -18,21 +18,31 @@ constexpr std::uint32_t kMaxSampleRate = 96000;
 constexpr double kFadeOutSeconds = 0.005;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, ClearStrokes, SetBpm };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, ClearStrokes, SetBpm, SetScene };
 
 struct Command {
     CommandType type = CommandType::Stop;
     std::uint8_t layer = 0;
-    std::uint8_t slot = 0; // AddStroke: posición en stroke_slots
+    std::uint8_t slot = 0; // Posición en stroke_slots o, en SetScene, en scene_slots
     double bpm = 0.0;
 };
 
-// Los datos de un trazo no viajan por la cola: el hilo de control rellena un slot
-// libre y el de audio lo marca como libre tras copiarlo.
+// Los datos de un trazo o de una escena no viajan por la cola: el hilo de control rellena
+// un slot libre y el de audio lo marca como libre tras copiarlo.
 struct StrokeSlot {
     std::atomic<bool> busy{false};
     LayerConfig config;
 };
+struct SceneSlot {
+    std::atomic<bool> busy{false};
+    Scene scene;
+};
+
+template <typename Slots>
+auto find_free(Slots& slots) {
+    return std::find_if(slots.begin(), slots.end(),
+                        [](const auto& slot) { return !slot.busy.load(std::memory_order_acquire); });
+}
 
 // 48 kHz si el dispositivo lo admite; si no, su frecuencia nativa.
 std::uint32_t choose_sample_rate(const ma_device_info& info) {
@@ -51,6 +61,7 @@ struct AudioDevice::Impl {
     Engine engine;
     SpscQueue<Command, 64> commands;
     std::array<StrokeSlot, 16> stroke_slots;
+    std::array<SceneSlot, 4> scene_slots;
 
     // Solo del hilo de control.
     std::array<bool, Engine::kMaxLayers> layer_used{};
@@ -88,6 +99,12 @@ struct AudioDevice::Impl {
                     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
                     break;
                 case CommandType::SetBpm: engine.set_bpm(command.bpm); break;
+                case CommandType::SetScene: {
+                    SceneSlot& slot = scene_slots[command.slot];
+                    engine.set_scene(slot.scene);
+                    slot.busy.store(false, std::memory_order_release);
+                    break;
+                }
             }
         }
     }
@@ -204,6 +221,25 @@ bool AudioDevice::set_bpm(double bpm) {
     return true;
 }
 
+bool AudioDevice::set_scene(const Scene& scene) {
+    Impl& s = *impl_;
+    if (!(scene.bpm >= Engine::kMinBpm && scene.bpm <= Engine::kMaxBpm)) return false;
+    for (const LayerConfig& part : scene.parts) {
+        if (part.pattern.size() == 0 || part.max_polyphony < 1) return false;
+    }
+    const auto slot = find_free(s.scene_slots);
+    if (slot == s.scene_slots.end()) return false;
+    slot->scene = scene;
+    slot->busy.store(true, std::memory_order_relaxed); // Lo publica el push de la cola
+    if (!s.send({.type = CommandType::SetScene,
+                 .slot = static_cast<std::uint8_t>(slot - s.scene_slots.begin())})) {
+        slot->busy.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    s.bpm = scene.bpm;
+    return true;
+}
+
 int AudioDevice::add_stroke(const LayerConfig& config) {
     const auto& used = impl_->layer_used;
     const auto free = std::find(used.begin(), used.end(), false);
@@ -218,9 +254,7 @@ bool AudioDevice::add_stroke(int layer, const LayerConfig& config, float pan) {
     if (layer < 0 || layer >= static_cast<int>(Engine::kMaxLayers)) return false;
     const auto index = static_cast<std::size_t>(layer);
     if (s.layer_used[index]) return false;
-    const auto slot = std::find_if(s.stroke_slots.begin(), s.stroke_slots.end(), [](const auto& c) {
-        return !c.busy.load(std::memory_order_acquire);
-    });
+    const auto slot = find_free(s.stroke_slots);
     if (slot == s.stroke_slots.end()) return false;
 
     // Antes de enviar la orden: la capa parte de estos valores en cuanto empieza.

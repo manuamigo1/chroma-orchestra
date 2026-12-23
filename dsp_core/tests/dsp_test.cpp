@@ -1,12 +1,14 @@
 // Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
-// Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto.
-// Sin grupo se ejecutan todos.
+// Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
+// lienzo, escenas, escena1 a escena4, densa y cambio. Sin grupo se ejecutan todos.
+// Para escuchar una escena importada: dsp_test salida.wav escena archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
 // señal defectuosa a propósito: un detector que nunca falla no demuestra nada.
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -15,10 +17,12 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
 #include <numbers>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -28,6 +32,7 @@
 
 #include "chroma/demo_layers.h"
 #include "chroma/engine.h"
+#include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
 #include "chroma/stroke_patterns.h"
 #include "instrument_profiles.h"
@@ -861,6 +866,24 @@ bool write_wav(const std::string& path, const std::vector<float>& stereo) {
     return !file.fail();
 }
 
+// Huella FNV-1a de las muestras en float: cambia con un solo bit distinto.
+std::uint64_t fingerprint(const std::vector<float>& stereo) {
+    std::uint64_t hash = 0xcbf29ce484222325u;
+    for (const float v : stereo) {
+        const auto bits = std::bit_cast<std::uint32_t>(v);
+        for (int i = 0; i < 4; ++i) hash = (hash ^ ((bits >> (8 * i)) & 0xFFu)) * 0x100000001b3u;
+    }
+    return hash;
+}
+
+// Brasas, la escena por defecto, está aprobada de oído: sus renders no pueden cambiar.
+// Huellas tomadas del Slice 5, iguales en Release y Debug con MSVC 2022.
+void check_unchanged(const char* name, const std::vector<float>& stereo, std::uint64_t expected) {
+    const std::uint64_t actual = fingerprint(stereo);
+    check(actual == expected, "Brasas: identico bit a bit al Slice 5",
+          text("%s, huella %016llx", name, static_cast<unsigned long long>(actual)));
+}
+
 // --- Capas: paneo, FX, altas y bajas en marcha, patrones -------------------------
 
 // Nota sostenida de timbre estable: aísla los efectos de capa.
@@ -1181,6 +1204,7 @@ void test_full_canvas(const std::string& wav_path) {
         }
         if (t >= 27.0) e.set_playing(false);
     });
+    check_unchanged("test_capas", out, 0x24aa885a461f952eu);
     check(write_wav(wav_path, out), "WAV: los cinco patrones, 28 s", wav_path);
 }
 
@@ -1508,12 +1532,13 @@ void ensemble_session(Engine& engine, std::uint32_t frame) {
 }
 
 // Una ventana con un ataque de arpa o celesta tiene un pico legítimo: se excluye.
-ClickReport worst_click_between_onsets(const std::vector<float>& x, const LayerConfig& layer, double playing_s) {
+ClickReport worst_click_between_onsets(const std::vector<float>& x, const LayerConfig& layer, double playing_s,
+                                       double beat_s = 0.5) {
     std::vector<float> quiet = x;
     double worst_ratio = 0.0, at = 0.0;
     std::vector<double> onsets;
-    for (double loop = 0.0; 0.5 * loop < playing_s; loop += layer.pattern.length_beats()) {
-        for (std::size_t i = 0; i < layer.pattern.size(); ++i) onsets.push_back(0.5 * (loop + layer.pattern[i].start_beat));
+    for (double loop = 0.0; beat_s * loop < playing_s; loop += layer.pattern.length_beats()) {
+        for (std::size_t i = 0; i < layer.pattern.size(); ++i) onsets.push_back(beat_s * (loop + layer.pattern[i].start_beat));
     }
     std::sort(onsets.begin(), onsets.end());
     onsets.push_back(static_cast<double>(x.size()) / kSampleRate);
@@ -1588,6 +1613,7 @@ void test_ensemble(const std::string& folder) {
     check(all_finite(reference) && peak(reference) < 0.98f && hot == 0, "Conjunto: sin NaN, clipping ni saturacion",
           text("pico %.1f dBFS, %d voces, %.1f %% de un nucleo", db(peak(reference)), most, 100.0 * elapsed.count() / 19.0));
     check(most <= static_cast<int>(Engine::kMaxVoices), "Conjunto: dentro de las 24 voces");
+    check_unchanged("test_ensemble_5", reference, 0xc36459d120f48111u);
     check(write_wav(folder + "test_ensemble_5.wav", reference), "WAV: los cinco instrumentos, 19 s", folder + "test_ensemble_5.wav");
 
     // Equilibrio de la mezcla: nivel A que cada papel supera el 10 % del tiempo.
@@ -1644,11 +1670,18 @@ void test_mixed_layers() {
     check(residue == 0.0f, "Mezcla: una capa borrada no deja restos, sea cual sea su instrumento", text("%.6f", residue));
 }
 
-// El lienzo lleno: 12 trazos repartidos entre los cinco instrumentos, todos a fondo.
-void test_full_ensemble() {
-    const auto fill = [](Engine& engine) {
+// El lienzo lleno: 12 trazos repartidos entre los cinco instrumentos, todos a fondo. Con
+// una escena, el reparto es el que más voces pide de los que admite layer_pool.gd.
+void test_full_ensemble(const Scene* scene = nullptr) {
+    constexpr int kHeaviest[] = {1, 1, 2, 2, 4, 0, 3, 1, 2, 4, 0, 3};
+    const auto role_of = [&](std::size_t l) { return scene ? kHeaviest[l] : static_cast<int>(l) % kStrokePatternCount; };
+    const double beat_s = scene ? 60.0 / scene->bpm : 0.5;
+    // Una vuelta entera, si no pasa de 16 s.
+    const auto listen_frames = scene ? static_cast<std::uint32_t>(std::min(16.0, beat_s * scene->harmony.length_beats()) * kSampleRate) : kRenderFrames;
+    const auto fill = [&](Engine& engine) {
+        if (scene) engine.set_scene(*scene);
         for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
-            engine.set_layer(l, role_layer(static_cast<int>(l) % kStrokePatternCount));
+            engine.set_layer(l, role_layer(role_of(l)));
             LayerModulation& m = engine.modulation(l);
             m.filter_cutoff = 1.0f;
             m.reverb_send = 0.75f;
@@ -1672,25 +1705,31 @@ void test_full_ensemble() {
           "Lienzo lleno: 12 trazos con los cinco instrumentos a fondo, techo limpio",
           text("pico %.2f dBFS, saturado el %.3f %%, %.1f %% de un nucleo", db(peak(out)), saturated,
                100.0 * elapsed.count() / 16.0));
-    check(most == static_cast<int>(Engine::kMaxVoices), "  llega al tope de 24 voces sin pasarlo", text("%d", most));
+    if (scene) {
+        check(most <= static_cast<int>(Engine::kMaxVoices), "  dentro de las 24 voces", text("%d", most));
+    } else {
+        check(most == static_cast<int>(Engine::kMaxVoices), "  llega al tope de 24 voces sin pasarlo", text("%d", most));
+    }
 
     // Robo de voces: cada capa, oída a través de la mezcla llena, debe conservar el nivel
     // que tiene sola y no dar chasquidos. Una nota perdida o cortada deja un hueco. Las
     // capas 7-11 son las últimas en pedir voz y cubren los cinco instrumentos.
     constexpr std::size_t kWindow = 2400; // 50 ms
     for (std::size_t target = 7; target < Engine::kMaxLayers; ++target) {
-        const LayerConfig layer = role_layer(static_cast<int>(target) % kStrokePatternCount);
+        const int role = role_of(target);
+        const LayerConfig layer = scene ? scene->parts[static_cast<std::size_t>(role)] : role_layer(role);
         // Las `companions` primeras capas ocupan voz, pero en silencio.
         const auto listen = [&](std::size_t companions) {
             auto e = make_empty_engine();
+            if (scene) e->set_scene(*scene);
             for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
-                if (l < companions || l == target) e->set_layer(l, role_layer(static_cast<int>(l) % kStrokePatternCount));
+                if (l < companions || l == target) e->set_layer(l, role_layer(role_of(l)));
                 LayerModulation& m = e->modulation(l);
                 m.filter_cutoff = 1.0f;
                 m.reverb_send = 0.0f;
                 m.expression = l == target ? 0.7f : 0.0f;
             }
-            return channel(render(*e, kRenderFrames, {512}), 0);
+            return channel(render(*e, listen_frames, {512}), 0);
         };
         const auto levels = [](const std::vector<float>& x) {
             std::vector<double> result;
@@ -1711,9 +1750,21 @@ void test_full_ensemble() {
         const auto crowded = listen(Engine::kMaxLayers);
         const auto mixed = levels(crowded);
         const double loudest = *std::max_element(alone.begin(), alone.end());
+        // En las escenas el canto respira en cada compás, justo cuando atacan las demás capas:
+        // la cola de una nota que ya se ha soltado también puede cederse.
+        const auto held = [&](std::size_t window) {
+            if (!scene || layer.instrument != Instrument::Clarinet) return true;
+            const double beat = std::fmod(0.05 * static_cast<double>(window) / beat_s, layer.pattern.length_beats());
+            for (std::size_t i = 0; i < layer.pattern.size(); ++i) {
+                const PatternEvent& event = layer.pattern[i];
+                if (event.start_beat < beat + 0.05 / beat_s && beat < event.start_beat + event.duration_beat) return true;
+            }
+            return false;
+        };
         double worst = 0.0, at = 0.0;
         for (std::size_t i = 0; i < alone.size(); ++i) {
             if (alone[i] < loudest - 20.0) continue; // Una cola ya débil sí puede cederse
+            if (!held(i)) continue;
             if (alone[i] - mixed[i] > worst) {
                 worst = alone[i] - mixed[i];
                 at = 0.05 * static_cast<double>(i);
@@ -1725,9 +1776,369 @@ void test_full_ensemble() {
         // En arpa y celesta el propio ataque es un pico legítimo; se miran los robos que
         // provocan las demás capas entre sus notas.
         const bool plucked = layer.instrument == Instrument::Harp || layer.instrument == Instrument::Celesta;
-        const ClickReport click = plucked ? worst_click_between_onsets(crowded, layer, 8.0) : worst_click(crowded, kSampleRate);
+        const ClickReport click = plucked ? worst_click_between_onsets(crowded, layer, listen_frames / kSampleRate, beat_s) : worst_click(crowded, kSampleRate);
         check(click.ratio < kClickThreshold, "  y sin clicks", text("%s: peor ratio %.2f en %.2f s", name, click.ratio, click.seconds));
     }
+}
+
+// --- Escenas ----------------------------------------------------------------------------------
+
+constexpr int kNaturals[] = {0, 2, 4, 5, 7, 9, 11};
+
+int pitch_of(const LayerConfig& part, const HarmonyEngine& harmony, const PatternEvent& event) {
+    return resolve_note(event.note, harmony.chord_at(event.start_beat), part.register_base);
+}
+
+bool chord_has(const Chord& chord, int midi) {
+    for (int i = 0; i < chord.tone_count; ++i) {
+        const int step = chord.tones[static_cast<std::size_t>(i)];
+        if ((midi - chord.root_pc - chord.scale[static_cast<std::size_t>(step)]) % 12 == 0) return true;
+    }
+    return false;
+}
+
+void test_make_chord() {
+    // Con la tonalidad de La menor salen, sin escribirlas, las escalas de Brasas.
+    bool same = true;
+    const std::vector<int> spelled[] = {{9, 0, 4}, {5, 9, 0}, {2, 5, 9}, {4, 8, 11}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const Chord& expected = HarmonyEngine::kAMinorProgression[i].chord;
+        const auto chord = make_chord(expected.root_pc, expected.root_pc, spelled[i], kNaturals);
+        same &= chord && chord->scale == expected.scale && chord->tone_count == 3 && chord->bass == 0;
+    }
+    check(same, "Acordes: Am, F, Dm y E reciben las mismas escalas que Brasas");
+
+    // Cada nota pedida está, el bajo es el escrito y no se añade ninguna.
+    const std::vector<std::vector<int>> shapes = {{0, 5, 7}, {0, 2, 7}, {0, 4, 7, 2}, {0, 3, 7, 10, 2}, {0, 4, 7, 10, 1},
+                                                  {0, 4, 7, 11, 2, 6}, {0, 3, 6, 9}, {0, 4, 8, 10, 3}, {0, 5, 10, 2, 9}, {0, 1, 2}, {0, 7}};
+    bool exact = true;
+    for (int root = 0; root < 12; ++root) {
+        for (const auto& shape : shapes) {
+            for (const int bass : shape) {
+                std::vector<int> tones;
+                for (const int interval : shape) tones.push_back((root + interval) % 12);
+                const auto chord = make_chord(root, (root + bass) % 12, tones, kNaturals);
+                exact &= chord && chord->tone_count == static_cast<int>(shape.size()) && chord->scale[static_cast<std::size_t>(chord->bass)] == bass &&
+                         std::adjacent_find(chord->scale.begin(), chord->scale.end(), std::greater_equal<>()) == chord->scale.end();
+                for (const int tone : tones) exact &= chord && chord_has(*chord, tone + 60);
+            }
+        }
+    }
+    check(exact, "Acordes: sus, novenas, alterados y bajos invertidos, en las 12 fundamentales");
+    const std::vector<int> eight = {0, 1, 2, 3, 4, 5, 6, 7}, outside = {0, 12};
+    check(!make_chord(0, 0, eight, kNaturals) && !make_chord(0, 0, {}, kNaturals) && !make_chord(0, 0, outside, kNaturals),
+          "Acordes: rechaza mas de 7 notas, ninguna o una fuera de rango");
+}
+
+// Reglas del reparto, comprobadas nota a nota sobre lo que ha escrito el arreglador.
+void check_parts(const char* name, const Scene& scene) {
+    const HarmonyEngine& harmony = scene.harmony;
+    const double length = harmony.length_beats();
+    constexpr double kTick = 1.0 / 64.0;
+    int foreign = 0, wrong_bass = 0, doubled = 0, out_of_range = 0, incomplete = 0, most_pad = 0, leaps = 0;
+    double motion = 0.0;
+    int moves = 0;
+    for (std::size_t role = 0; role < scene.parts.size(); ++role) {
+        const LayerConfig& part = scene.parts[role];
+        const NoteRange range = note_range(part.instrument);
+        for (std::size_t i = 0; i < part.pattern.size(); ++i) {
+            const PatternEvent& event = part.pattern[i];
+            const int midi = pitch_of(part, harmony, event);
+            out_of_range += midi < range.low || midi > range.high || event.start_beat + event.duration_beat > length;
+            const Chord& first = harmony.chord_at(event.start_beat);
+            const bool passing = role == 3 && event.duration_beat <= 0.5; // Corchea de paso, dentro de la escala
+            for (double beat = event.start_beat; beat < event.start_beat + event.duration_beat; beat += kTick) {
+                const Chord& now = harmony.chord_at(beat);
+                if (!chord_has(now, midi) && !(passing && &now == &first)) {
+                    ++foreign;
+                    break;
+                }
+            }
+            if (role == 0) wrong_bass += (midi - first.root_pc - first.scale[static_cast<std::size_t>(first.bass)]) % 12 != 0;
+        }
+    }
+    // Viola: lo que suena en cada momento, y cuánto se mueve de un acorde al siguiente.
+    const auto sounding = [&](std::size_t role, double beat) {
+        std::multiset<int> notes;
+        const LayerConfig& part = scene.parts[role];
+        for (std::size_t i = 0; i < part.pattern.size(); ++i) {
+            const PatternEvent& event = part.pattern[i];
+            if (event.start_beat <= beat && beat < event.start_beat + event.duration_beat) notes.insert(pitch_of(part, harmony, event));
+        }
+        return notes;
+    };
+    std::vector<int> before;
+    const Chord* previous = nullptr;
+    std::string voicings;
+    for (double beat = 0.0; beat < length; beat += 0.5) {
+        const Chord& chord = harmony.chord_at(beat);
+        const auto pad = sounding(1, beat + 0.1);
+        most_pad = std::max(most_pad, static_cast<int>(pad.size()));
+        if (&chord == previous) continue;
+        previous = &chord;
+        const std::vector<int> now(pad.begin(), pad.end());
+        voicings += "  ";
+        for (const int n : now) voicings += text("%d ", n);
+        if (now.size() == before.size()) {
+            for (std::size_t i = 0; i < now.size(); ++i) {
+                motion += std::abs(now[i] - before[i]);
+                leaps += std::abs(now[i] - before[i]) > 5;
+                ++moves;
+            }
+        }
+        before = now;
+        // Arpa y celesta, juntas, dicen el acorde completo; en uno corto, el arpa toca cuatro notas.
+        double beats = 0.0;
+        while (beat + beats < length && &harmony.chord_at(beat + beats) == &chord) beats += 0.5;
+        std::set<int> heard;
+        for (std::size_t i = 0; i < scene.parts[2].pattern.size(); ++i) {
+            const PatternEvent& event = scene.parts[2].pattern[i];
+            if (event.start_beat >= beat && event.start_beat < beat + beats) heard.insert(pitch_of(scene.parts[2], harmony, event) % 12);
+        }
+        const int room = beats >= 4.0 ? 7 : static_cast<int>(std::min(4.0, 2.0 * beats));
+        const bool split = std::floor(beat / 4.0) != std::floor((beat + beats - 0.5) / 4.0); // Lo parte la barra
+        if (!split || beats >= 4.0) incomplete += static_cast<int>(heard.size()) < std::min(chord.tone_count, room);
+        const int bass = (chord.root_pc + chord.scale[static_cast<std::size_t>(chord.bass)]) % 12;
+        for (const int n : now) doubled += chord.tone_count > 1 && n % 12 == bass;
+    }
+    check(foreign == 0, "Arreglo: ninguna nota se mantiene sobre un acorde ajeno", text("%s: %d", name, foreign));
+    check(wrong_bass == 0 && out_of_range == 0 && incomplete == 0, "  bajo real, registros y acorde completo en el arpa",
+          text("%d, %d y %d fallos", wrong_bass, out_of_range, incomplete));
+    check(most_pad >= 1 && most_pad <= 3 && scene.parts[1].max_polyphony == most_pad && doubled == 0 && leaps == 0 && (moves == 0 || motion / moves <= 3.0),
+          "  viola: 3 voces como mucho, sin doblar el bajo y con poco movimiento",
+          text("%d voces, %.2f semitonos por cambio, %d saltos de mas de 5:%s", most_pad, moves ? motion / moves : 0.0, leaps, voicings.c_str()));
+    const auto line = [&](std::size_t role) {
+        std::string notes;
+        for (std::size_t i = 0; i < scene.parts[role].pattern.size() && notes.size() < 200; ++i) {
+            const int midi = pitch_of(scene.parts[role], harmony, scene.parts[role].pattern[i]);
+            notes += text("%d%s", midi, chord_has(harmony.chord_at(scene.parts[role].pattern[i].start_beat), midi) ? " " : "' ");
+        }
+        return notes;
+    };
+    std::printf("[INFO] %s: bajo %s\n[INFO] %s: canto %s\n", name, line(0).c_str(), name, line(3).c_str());
+}
+
+// Progresión inventada: el mismo acorde cada `jump` semitonos, con el bajo en cada inversión.
+SceneSpec invented_scene(std::size_t count, double beats, const std::vector<int>& shape, int jump) {
+    SceneSpec spec{"prueba", Mode::CMajor, 120.0, {}};
+    for (std::size_t i = 0; i < count; ++i) {
+        const int root = static_cast<int>(i) * jump % 12;
+        std::vector<int> tones;
+        for (const int interval : shape) tones.push_back((root + interval) % 12);
+        spec.steps.push_back({*make_chord(root, tones[i % tones.size()], tones, kNaturals), beats});
+    }
+    return spec;
+}
+// Lo más denso que se espera importar: 16 acordes de 6 notas, uno cada 2 beats.
+SceneSpec dense_scene() { return invented_scene(16, 2.0, {0, 4, 7, 10, 2, 9}, 5); }
+
+void test_arranger() {
+    std::set<double> tempos;
+    std::set<int> roots;
+    for (int id = 0; id < kOwnSceneCount; ++id) {
+        const auto spec = own_scene_spec(id);
+        const auto scene = own_scene(id);
+        check(spec && scene && scene->harmony.length_beats() == (id == 1 ? 32.0 : 16.0), "Escenas propias: se construyen", kOwnSceneNames[id]);
+        if (!spec || !scene) continue;
+        tempos.insert(scene->bpm);
+        roots.insert(spec->steps.front().chord.root_pc);
+        if (id > 0) check_parts(kOwnSceneNames[id], *scene);
+    }
+    check(tempos.size() == 5 && roots.size() == 5, "Escenas propias: cinco tempos y cinco tonicas distintas");
+
+    // Progresiones hostiles, inventadas: acordes de 2 beats y 6 notas, díadas, saltos de tritono
+    // y el máximo que cabe.
+    const auto build = invented_scene;
+    std::string error;
+    const auto dense = arrange_scene(dense_scene(), error);
+    const auto thin = arrange_scene(build(4, 4.0, {0, 7}, 6), error);
+    const auto longest = arrange_scene(build(16, 4.0, {0, 3, 7, 10, 2, 5, 9}, 7), error);
+    const auto slow = arrange_scene(build(2, 8.0, {0, 4, 7}, 7), error);
+    const auto uneven = arrange_scene(build(8, 1.5, {0, 3, 7}, 5), error);
+    check(dense && thin && longest && slow && uneven, "Arreglo: acepta progresiones extremas", error);
+    if (dense) check_parts("16 acordes de 6 notas", *dense);
+    if (thin) check_parts("diadas a tritono", *thin);
+    if (longest) check_parts("16 compases de 7 notas", *longest);
+    if (slow) check_parts("acordes de 8 beats", *slow);
+    if (uneven) check_parts("acordes de beat y medio", *uneven);
+    // Un acorde de dos notas en medio no deja a la viola con una voz en toda la escena.
+    SceneSpec mixed = build(4, 4.0, {0, 4, 7}, 5);
+    const std::vector<int> pair = {5, 9};
+    mixed.steps[2].chord = *make_chord(5, 9, pair, kNaturals);
+    const auto poor = arrange_scene(mixed, error);
+    if (poor) check_parts("triadas con una diada", *poor);
+    check(poor && poor->parts[1].max_polyphony == 2, "Arreglo: un acorde pobre no empobrece a los demas");
+    const auto rejects = [&](SceneSpec spec) {
+        error.clear();
+        return !arrange_scene(spec, error) && !error.empty();
+    };
+    SceneSpec bad_tempo = build(4, 4.0, {0, 4, 7}, 5);
+    bad_tempo.bpm = std::nan("");
+    check(rejects(build(17, 2.0, {0, 4, 7}, 5)) && rejects(build(3, 1.0, {0, 4, 7}, 5)) && rejects(build(4, 0.3, {0, 4, 7}, 5)) &&
+              rejects(build(16, 8.0, {0, 4, 7}, 5)) && rejects(build(0, 4.0, {0}, 1)) && rejects(bad_tempo),
+          "Arreglo: rechaza con un motivo lo que no cabe");
+}
+
+void test_scene_file() {
+    std::string error;
+    const auto spec = parse_scene("chroma-scene 1\r\n# prueba\r\nname Uno dos\r\nmode CMajor\r\nbpm 72.5\r\n"
+                                  "chord 2 0 4 0 4 7 11\r\nchord 2 7 7 7 0 2\r\n", error);
+    check(spec && spec->name == "Uno dos" && spec->mode == Mode::CMajor && spec->bpm == 72.5 && spec->steps.size() == 2 &&
+              spec->steps[0].beats == 2.0 && spec->steps[0].chord.tone_count == 4 && spec->steps[0].chord.bass == 2 && arrange_scene(*spec, error),
+          "Archivo de escena: se lee y se puede tocar", error);
+    bool rejected = true;
+    for (const char* text : {"", "otra cosa", "chroma-scene 2\nchord 4 0 0 0", "chroma-scene 1\nbpm 90", "chroma-scene 1\nchord 4 0 0",
+                             "chroma-scene 1\nchord 4 0 0 0 cuatro", "chroma-scene 1\nchord 4 99 0 0", "chroma-scene 1\nbpm mucho\nchord 4 0 0 0",
+                             "chroma-scene 1\nchord 4 0 0 0 1 2 3 4 5 6 7", "chroma-scene 1\nsorpresa 3\nchord 4 0 0 0"}) {
+        rejected &= !parse_scene(text, error);
+    }
+    check(rejected, "Archivo de escena: rechaza lo que no entiende");
+}
+
+// Los cinco instrumentos con el gesto de test_ensemble_5: contenidos y, luego, con más expresión.
+void scene_session(Engine& engine, std::uint32_t frame, double playing_s) {
+    const double t = frame / kSampleRate;
+    const auto swell = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi * std::clamp((t - 0.4 * playing_s) / 5.0, 0.0, 1.0)));
+    for (int role = 0; role < kRoleCount; ++role) {
+        LayerModulation& m = engine.modulation(static_cast<std::size_t>(role));
+        m.pan = kEnsemblePans[role];
+        m.expression = 0.60f + 0.30f * swell;
+        m.filter_cutoff = 0.80f + 0.20f * swell;
+        m.reverb_send = 0.22f;
+        if (frame == 0) engine.set_layer(static_cast<std::size_t>(role), role_layer(role));
+    }
+    if (t >= playing_s) engine.set_playing(false);
+}
+
+void render_scene(const char* name, const Scene& scene, const std::string& wav_path) {
+    const double loop_s = scene.harmony.length_beats() * 60.0 / scene.bpm;
+    const double playing_s = loop_s * std::ceil(15.0 / loop_s);
+    const auto frames = static_cast<std::uint32_t>((playing_s + 3.0) * kSampleRate);
+    int most = 0;
+    const auto run = [&](const std::vector<std::uint32_t>& blocks) {
+        auto engine = make_empty_engine();
+        engine->set_scene(scene);
+        return render(*engine, frames, blocks, [&](Engine& e, std::uint32_t frame) {
+            scene_session(e, frame, playing_s);
+            most = std::max(most, e.feedback().active_voices.load());
+        });
+    };
+    const auto out = run({512});
+    const auto hot = std::count_if(out.begin(), out.end(), [](float v) { return std::abs(v) > 0.7f; });
+    check(all_finite(out) && peak(out) < 0.98f && peak(out) > 0.05f && hot * 100'000 < static_cast<std::ptrdiff_t>(out.size()) && most <= static_cast<int>(Engine::kMaxVoices),
+          "Escena: sin NaN ni clipping, menos del 0.001 % saturado y dentro de las 24 voces",
+          text("%s: pico %.1f dBFS, RMS %.1f dBFS, %d muestras saturadas, %d voces", name, db(peak(out)), db(rms(channel(out, 0), 0.0, playing_s)), static_cast<int>(hot), most));
+    check(run({1, 37, 211, 480, 7, 128}) == out, "  identica bit a bit con bloques irregulares");
+    check(write_wav(wav_path, out), "  WAV", wav_path);
+}
+
+void test_scene_changes(const std::string& folder) {
+    const Scene embers = *own_scene(0), tide = *own_scene(3), mist = *own_scene(2);
+
+    // Elegir Brasas a mano equivale a no elegir nada.
+    auto engine = make_empty_engine();
+    engine->set_scene(embers);
+    check_unchanged("Brasas elegida como escena", render(*engine, 19 * 48000, {512}, ensemble_session), 0xc36459d120f48111u);
+
+    // De Marea (108) a Bruma (60): se pide a mitad del sexto compás y entra en el séptimo.
+    constexpr double kAsk = 23.0 * 60.0 / 108.0, kChange = 24.0 * 60.0 / 108.0, kPlaying = kChange + 16.0;
+    constexpr std::uint32_t kFrames = static_cast<std::uint32_t>((kPlaying + 4.0) * 48000.0);
+    double worst_beat = 0.0;
+    const auto session = [&](Engine& e, std::uint32_t frame, bool ask) {
+        scene_session(e, frame, kPlaying);
+        if (ask && frame == static_cast<std::uint32_t>(kAsk * kSampleRate / kGrid) * kGrid) {
+            g_count_memory = true;
+            e.set_scene(mist);
+            g_count_memory = false;
+        }
+    };
+    const auto start = [&] {
+        auto e = make_empty_engine();
+        e->set_scene(tide);
+        return e;
+    };
+    const auto out = render(*start(), kFrames, {512}, [&](Engine& e, std::uint32_t frame) {
+        const double t = frame / kSampleRate;
+        if (t < kPlaying) {
+            const double expected = t < kChange ? t * 1.8 : 24.0 + (t - kChange);
+            worst_beat = std::max(worst_beat, std::abs(e.feedback().beat_position.load() - expected));
+        }
+        session(e, frame, true);
+    });
+    check(worst_beat < 1e-4, "Cambio de escena: el tempo cambia en la frontera del compas, sin saltos del reloj",
+          text("desvio maximo %.6f beats", worst_beat));
+    check(render(*start(), kFrames, {1, 37, 211, 480, 7, 128}, [&](Engine& e, std::uint32_t f) { session(e, f, true); }) == out,
+          "  identico bit a bit con bloques irregulares");
+    check(all_finite(out) && peak(out) < 0.98f, "  sin NaN ni clipping", text("pico %.1f dBFS", db(peak(out))));
+    check(write_wav(folder + "test_scene_transition.wav", out), "WAV: de Marea a Bruma", folder + "test_scene_transition.wav");
+    const auto kept = render(*start(), static_cast<std::uint32_t>(kChange * kSampleRate) - 64, {512}, [&](Engine& e, std::uint32_t f) { session(e, f, false); });
+    check(std::equal(kept.begin(), kept.end(), out.begin()), "  hasta la frontera, nada cambia");
+
+    // Instrumento a instrumento: ni clicks al soltar, ni notas del acorde anterior pasados 0.3 s.
+    // Para oír solo los restos, otra toma cambia a una escena que tarda tres compases en empezar.
+    Scene hush = mist;
+    for (LayerConfig& part : hush.parts) {
+        part.pattern = MidiPattern(Mode::AMinor, 16.0);
+        part.pattern.add({12.0, 1.0, {}, 0.5f});
+    }
+    const auto change_frame = static_cast<std::size_t>(kChange * kSampleRate + 0.5);
+    for (std::size_t role = 0; role < kRoleCount; ++role) {
+        const auto play = [&](const Scene& target) {
+            auto e = start();
+            e->modulation(0).reverb_send = 0.0f;
+            e->modulation(0).filter_cutoff = 1.0f;
+            e->set_layer(0, role_layer(static_cast<int>(role)));
+            return channel(render(*e, static_cast<std::uint32_t>((kChange + 2.0) * kSampleRate), {512}, [&](Engine& at, std::uint32_t frame) {
+                if (frame == static_cast<std::uint32_t>(kAsk * kSampleRate / kGrid) * kGrid) at.set_scene(target);
+            }), 0);
+        };
+        const auto x = play(mist), tail = play(hush);
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(role_layer(static_cast<int>(role)).instrument)];
+        // El ataque de arpa y celesta es un pico legítimo: en ellas se mira después de él.
+        const bool plucked = role == 2 || role == 4;
+        const std::vector<float> around(x.begin() + static_cast<std::ptrdiff_t>(change_frame + (plucked ? 1440 : 0) - (plucked ? 0 : 24000)),
+                                        x.begin() + static_cast<std::ptrdiff_t>(change_frame + (plucked ? 24000 : 48000)));
+        const ClickReport click = worst_click(around, kSampleRate);
+        const double residue = db(rms(tail, kChange + 0.30, kChange + 0.40)) - db(rms(tail, kChange - 1.1, kChange - 0.1));
+        check(click.ratio < kClickThreshold && residue < -30.0, "  sin clicks ni restos del acorde anterior",
+              text("%s: ratio %.2f; a los 0.3 s quedan %.0f dB", name, click.ratio, residue));
+    }
+
+    // En pausa entra en el acto; una segunda petición sustituye a la que esperaba.
+    engine = start();
+    engine->set_layer(0, role_layer(1));
+    render(*engine, 24000, {512});
+    engine->set_playing(false);
+    render(*engine, 480, {480});
+    const double paused = engine->feedback().beat_position.load();
+    engine->set_scene(mist);
+    engine->set_playing(true);
+    render(*engine, 48000, {512});
+    check(std::abs(engine->feedback().beat_position.load() - paused - 1.0) < 1e-6 && engine->feedback().active_voices.load() > 0,
+          "Cambio de escena: en pausa entra en el acto y al reanudar suena");
+    engine = start();
+    render(*engine, 24000, {512});
+    engine->set_scene(mist);
+    engine->set_scene(embers);
+    engine->set_bpm(90.0);
+    render(*engine, 480000, {512});
+    const double before = engine->feedback().beat_position.load();
+    render(*engine, 48000, {512});
+    check(std::abs(engine->feedback().beat_position.load() - before - 1.5) < 1e-6 && engine->harmony().chord_at(0.0).root_pc == 9,
+          "Cambio de escena: manda la ultima peticion, tambien de tempo");
+
+    // Un trazo pintado después suena igual que si ya estuviera, y una capa sin papel no cambia de patrón.
+    const auto order = [&](bool scene_first) {
+        auto e = make_empty_engine();
+        if (scene_first) e->set_scene(mist);
+        for (std::size_t l = 0; l < 5; ++l) e->set_layer(l, role_layer(static_cast<int>(l)));
+        if (!scene_first) e->set_scene(mist);
+        return render(*e, 96000, {512});
+    };
+    check(order(true) == order(false), "Cambio de escena: las capas nuevas adoptan la escena activa");
+    Scene invalid = mist;
+    invalid.parts[2].pattern = MidiPattern();
+    check(!engine->set_scene(invalid), "Cambio de escena: rechaza una escena incompleta");
 }
 
 } // namespace
@@ -1745,10 +2156,25 @@ int main(int argc, char** argv) {
     const int control_ops = g_memory_ops.exchange(0);
 
     const std::string group = argc > 2 ? argv[2] : "";
+    if (group == "escena") { // Render de un archivo, sin más tests
+        std::ifstream file(argc > 3 ? argv[3] : "", std::ios::binary);
+        const std::string content{std::istreambuf_iterator<char>(file), {}};
+        std::string error;
+        const auto spec = parse_scene(content, error);
+        const auto scene = spec ? arrange_scene(*spec, error) : std::nullopt;
+        if (!scene) {
+            std::printf("No se puede tocar: %s\n", error.c_str());
+            return EXIT_FAILURE;
+        }
+        check_parts(spec->name.c_str(), *scene);
+        render_scene(spec->name.c_str(), *scene, wav_path);
+        return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     const auto runs = [&](const char* name) { return group.empty() || group == name; };
     if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces") &&
         !runs("capas") && !runs("instrumentos") && !runs("volumen") && !runs("conjunto") &&
-        !runs("lienzo")) {
+        !runs("lienzo") && !runs("escenas") && !runs("cambio") && !runs("escena1") && !runs("escena2") &&
+        !runs("escena3") && !runs("escena4") && !runs("densa")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -1776,6 +2202,7 @@ int main(int argc, char** argv) {
         test_block_invariance(reference);
         test_clicks(reference);
         test_sweep_is_audible(reference);
+        check_unchanged("test_viola", reference, 0xc04bcf7d921e1da5u);
         check(write_wav(wav_path, reference), "WAV: 8 s, estereo, 48 kHz, PCM de 16 bits", wav_path);
     }
     if (runs("transiciones")) test_transitions();
@@ -1805,6 +2232,25 @@ int main(int argc, char** argv) {
         test_mixed_layers();
     }
     if (runs("lienzo")) test_full_ensemble();
+    if (runs("escenas")) {
+        test_make_chord();
+        test_arranger();
+        test_scene_file();
+    }
+    const std::string folder = wav_path.substr(0, wav_path.find_last_of("/\\") + 1);
+    if (runs("cambio")) test_scene_changes(folder);
+    constexpr const char* kFiles[] = {"", "test_scene_alba.wav", "test_scene_bruma.wav", "test_scene_marea.wav", "test_scene_constelacion.wav"};
+    for (int id = 1; id < kOwnSceneCount; ++id) {
+        if (!runs(("escena" + std::to_string(id)).c_str())) continue;
+        const Scene scene = *own_scene(id);
+        render_scene(kOwnSceneNames[id], scene, folder + kFiles[id]);
+        test_full_ensemble(&scene);
+    }
+    if (runs("densa")) {
+        std::string error;
+        const Scene scene = *arrange_scene(dense_scene(), error);
+        test_full_ensemble(&scene);
+    }
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
           text("%d operaciones", g_memory_ops.load()));

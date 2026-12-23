@@ -13,6 +13,7 @@ inline LayerConfig role_layer(int role) noexcept {
     if (role < 0 || role >= kStrokePatternCount) return layer; // Vacía: el motor la rechaza
     constexpr Instrument kByRole[kStrokePatternCount] = {Cello, Viola, Harp, Clarinet, Celesta};
     layer.instrument = kByRole[role];
+    layer.role = role;
     if (layer.instrument == Cello) layer.register_base -= 12;
     return layer;
 }

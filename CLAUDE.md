@@ -43,7 +43,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 9 instrumentos a la vez si el hito activo no lo pide.
 - Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
 - Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
-- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) y un solo de `cello`, `harp`, `clarinet` y `celesta`.
+- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) un solo de `cello`, `harp`, `clarinet` y `celesta`, `test_scene_<escena>.wav` y `test_scene_transition.wav`. En Debug, `ctest` tarda unos dos minutos.
   - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
   - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
 - **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`. Con `-- --only=trazos`, `-- --only=capas` y `-- --only=remolinos` se pasa por grupos, que pueden ir en paralelo. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
@@ -59,7 +59,9 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 
 ## Ingesta MIDI (Unison MIDI Blueprint)
 - **Licencia:** Unison MIDI Blueprint se usa SOLO para prototipado local. Ni los `.mid` ni los patrones derivados se suben al repositorio ni se redistribuyen en una versión pública, que deberá llevar patrones propios o con licencia compatible.
-- **Pipeline offline (`tools/`):** los patrones se importan offline mediante scripts en Python (`mido`), leyendo ÚNICAMENTE las carpetas `01 - C Major - A Minor` (transposición en tiempo real en C++). El script convierte cada nota a su forma relativa según el acorde de origen.
+- **Pipeline offline (`tools/`):** `import_progressions.py` (`mido`, en el Python del sistema) lee ÚNICAMENTE las carpetas `01 - C Major - A Minor` y guarda cada acorde como fundamental, bajo, notas y duración.
+- **Dónde se guarda:** fuera del repositorio, en la carpeta de documentos que da Windows (`SHGetKnownFolderPath`, la misma que usa Godot); nunca escribir `Documents` a mano. El script se niega a escribir dentro de cualquier repositorio Git; `*.chroma-scene` en `.gitignore` es la segunda barrera.
+- **Leer las notas, no los nombres:** los nombres de archivo omiten extensiones y repeticiones. Solo sirven de pista para la fundamental.
 - **Regla estricta de contexto:** Claude Code NUNCA debe ejecutar `ls -R` ni abrir archivos `.mid` directamente; toda inspección o conversión de la librería se hace mediante scripts Python cortos.
 
 ## Slice 1, completado ("Un trazo, un sonido, una deformación")
@@ -107,12 +109,29 @@ Solo lienzo: ni `dsp_core` ni el puente cambian.
 - **Coste:** cada trazo guarda su distancia a los campos quietos. Con 128 trazos y 11 remolinos, unos 2 ms de CPU por fotograma en el PC.
 - **No tocar sin pedirlo:** el reparto, la distancia de unión (`JOIN_DISTANCE`), el acento y la presencia están validados con la Wacom.
 
-## Hito actual: Slice 6, patrones importados de Unison MIDI (alcance por confirmar)
-**Punto de partida:** los cinco patrones son propios y fijos (`stroke_patterns.h`), sobre una única progresión Am-F-Dm-E. No hay importador ni forma de cargar patrones en marcha. `AudioDevice::add_stroke` ya acepta cualquier `LayerConfig`; es `AudioBridge::add_stroke` quien solo ofrece los cinco de `role_layer`.
-- [ ] **Antes de empezar:** pedir al usuario la ruta de la librería y confirmar qué se importa primero (patrones, progresiones o ambos) y cómo se eligen en el lienzo. `mido` no está instalado en el Python del sistema.
-- [ ] **Patrón y capas compartidas:** el patrón es de la capa, no del trazo: los trazos que se unen a una capa suenan con el suyo. Si el lienzo deja elegir patrón, decidir con el usuario qué pasa al pintar con otro patrón del mismo color cerca de una capa (hoy `layer_pool.gd` solo mira color y distancia, con 3 capas por color).
-- [ ] **Importador (`tools/`):** script corto con `mido` que convierta las notas a `RelativeNote` según el acorde de origen y etiquete `CMajor` o `AMinor`. Probarlo primero con unos pocos archivos.
-- [ ] **Licencia:** los patrones derivados tampoco se versionan. Su carpeta de salida debe estar en `.gitignore` antes de generar nada (hoy solo cubre `*.mid` y `*.midi`), se cargan como datos y no como header, y sin ellos la app debe seguir con los patrones propios.
-- [ ] **Límites del motor:** 128 eventos por patrón (`MidiPattern::kMaxEvents`), 16 acordes por progresión (`HarmonyEngine::kMaxSteps`) y acordes de 4 notas como máximo. El importador debe avisar de lo que no quepa, no recortarlo en silencio.
-- [ ] **Polifonía:** los papeles actuales gastan 1 o 2 voces por capa para que 12 capas quepan en 24. Un patrón importado más denso necesita un `max_polyphony` acorde; pasar el grupo `lienzo` con ellos.
-- [ ] **Progresiones:** `set_progression` solo es válido con el audio detenido y ni `AudioDevice` ni `AudioBridge` lo exponen. Cambiarla en marcha exige un evento nuevo en la cola SPSC.
+## Hito actual: Slice 6, «Escenas»
+Una escena es una progresión más un tempo. Al elegirla cambia la armonía de todo lo pintado y los trazos siguen vivos. **Unison MIDI Blueprint solo trae acordes** (1.000 progresiones y 1.980 acordes sueltos en Do mayor / La menor): no hay melodías, bajos ni arpegios que importar, así que los patrones siguen siendo propios. El patrón depende del color, no del trazo: `layer_pool.gd` no cambia.
+
+### Slice 6a, completado: armonía por escenas (`dsp_core`, `audio_device` y `tools/`), escuchado y aprobado
+- **Flujo:** `SceneSpec` (acordes y tempo) → `arrange_scene()` → `Scene` (armonía y las cinco partes ya escritas como `MidiPattern` relativos). El arreglador usa memoria dinámica: SOLO en el hilo de control. El de audio copia la `Scene` y la toca.
+- **Acorde:** `make_chord()` recibe fundamental, bajo y notas (hasta 7), y deduce la escala con la tonalidad. `Chord::tones` son pasos de esa escala: caben *sus*, novenas y alteraciones.
+- **Reparto:** cello, el bajo real; viola, 2 voces (3 si más de la mitad de los acordes tiene 3 notas o más aparte del bajo) con el mínimo movimiento, las notas guía primero y sin doblar el bajo; arpa, el acorde completo; clarinete, canto nuevo por acorde; celesta, los colores. Ninguna nota cruza un cambio de acorde si no pertenece también al siguiente.
+- **Cambio en marcha:** `AudioDevice::set_scene` → `Engine::set_scene`, que espera a la siguiente frontera de 4 beats y cambia a la vez armonía, tempo y patrones. En pausa entra en el acto. Las capas con `LayerConfig::role` adoptan la parte de la escena; las demás conservan su patrón.
+- **Escenas propias (`own_scenes.h`):** 0 Brasas (La menor, 120), 1 Alba (Re mayor, 96), 2 Bruma (Fa dórico, 60), 3 Marea (Mi menor, 108) y 4 Constelación (La♭ lidio, 80).
+- **No tocar sin pedirlo:** el voice-leading, las inversiones y la transición entre escenas están aprobados de oído. Brasas usa los patrones escritos a mano de `role_layer()`, no el arreglador. `dsp_test` compara la huella de `test_viola`, `test_capas` y `test_ensemble_5` con la del Slice 5.
+- **Importador:** `python tools/import_progressions.py <archivos .mid>` escribe `*.chroma-scene` en `<Documentos>/Chroma Orchestra/scenes`; `dsp_test <salida.wav> escena <archivo>` lo renderiza. Tests: `python tools/test_import_progressions.py`.
+
+### Slice 6b, siguiente: respiración y variación generativa controlada (`dsp_core`)
+**Por qué:** los bucles suenan al 100 % de ocupación y saturan al oído en menos de un minuto. Va antes que la interfaz.
+- [ ] **Clarinete:** silencios de frase; hay vueltas en las que calla o canta solo una parte.
+- [ ] **Celesta:** espaciada, con menos pulsaciones y compases vacíos.
+- [ ] **Arpa:** probabilidad de paso (cada corchea puede callar) y variación del dibujo dentro del mismo acorde.
+- [ ] **PRNG determinista con semilla:** la misma semilla da el mismo render. Cada decisión debe depender de la semilla, la vuelta y el evento, no del orden de las llamadas ni del tamaño de bloque, y no reservar memoria en `process()`.
+- [ ] **Cuidado con `join_pattern()`:** si una capa entra en un silencio, hoy prolonga la última nota para que se oiga al tocar. Los silencios nuevos no deben romper esa respuesta inmediata ni quedar tapados por ella.
+- [ ] **Decidir con el usuario:** si Brasas también respira. Sus renders están fijados bit a bit; en ese caso hará falta un modo sin variación para conservar las huellas.
+- [ ] **Escucha:** renders de un minuto o más por escena; en los de 20 s no se aprecia la saturación.
+
+### Slice 6c, después: lo que se toca (Godot)
+- [ ] Métodos de escena en `AudioBridge` y botón que abre la tira de cinco escenas.
+- [ ] Tarjetas con el estilo luminoso del lienzo, no vectores planos: diseñarlas con el usuario antes de programarlas. El lienzo sigue negro.
+- [ ] Carga opcional de las escenas importadas, con `OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)` y `parse_scene()`. Sin ellas, la app funciona con las cinco propias.

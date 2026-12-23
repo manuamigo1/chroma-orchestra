@@ -10,12 +10,15 @@ namespace chroma {
 
 enum class Mode : std::uint8_t { CMajor, AMinor };
 
-// Acorde más la escala que suena sobre él. `scale` son semitonos desde la
-// fundamental; las notas del acorde son sus grados alternos (0, 2, 4, 6).
+// Acorde más la escala que suena sobre él. `scale` son semitonos desde la fundamental,
+// y `tones`, los pasos de esa escala que forman el acorde: por defecto los alternos, una
+// tríada o cuatríada. make_chord() rellena también los sus y las extensiones.
 struct Chord {
     int root_pc = 9;
     int tone_count = 3;
     std::array<int, 7> scale{0, 2, 3, 5, 7, 8, 10};
+    std::array<int, 7> tones{0, 2, 4, 6, 1, 3, 5};
+    int bass = 0; // Paso de la escala que lleva el bajo; 0 = la fundamental
 };
 
 enum class NoteRef : std::uint8_t {
@@ -42,7 +45,8 @@ inline int resolve_note(const RelativeNote& note, const Chord& chord, int regist
     const int size = note.ref == NoteRef::ChordTone ? chord.tone_count : 7;
     const int index = mod(note.degree, size);
     const int wraps = (note.degree - index) / size;
-    const int step = note.ref == NoteRef::ChordTone ? index * 2 : index;
+    const int step =
+        note.ref == NoteRef::ChordTone ? chord.tones[static_cast<std::size_t>(index)] : index;
     const int root = register_base + mod(chord.root_pc - register_base, 12);
     return root + chord.scale[static_cast<std::size_t>(step)] + 12 * (wraps + note.octave) +
            note.alteration;
@@ -60,7 +64,7 @@ public:
         if (steps.empty() || steps.size() > kMaxSteps) return false;
         double total = 0.0;
         for (const auto& step : steps) {
-            if (!(step.beats > 0.0) || step.chord.tone_count < 1 || step.chord.tone_count > 4) {
+            if (!(step.beats > 0.0) || step.chord.tone_count < 1 || step.chord.tone_count > 7) {
                 return false;
             }
             total += step.beats;
