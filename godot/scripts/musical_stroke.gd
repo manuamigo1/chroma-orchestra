@@ -1,0 +1,149 @@
+extends Node2D
+## Trazo vectorial vinculado a una capa de audio. Se dibuja como una cinta de
+## triángulos que deforma y colorea stroke_deform.gdshader.
+
+const SPACING := 8.0 # px entre puntos de la spline
+const MIN_POINTS := 5 # Con menos se considera un toque accidental
+const MIN_INPUT_DISTANCE := 5.0
+const STEADY_DISTANCE := 24.0 # Por debajo, el movimiento se suaviza contra el temblor
+const PRESSURE_SMOOTHING := 0.25 # Por punto
+const MIN_HALF_WIDTH := 9.0
+const MAX_HALF_WIDTH := 34.0
+const TAPER_POINTS := 8 # Puntas afinadas
+const TIP_HALF_WIDTH := 1.0 # Nunca cero: el shader saca la normal de este vector
+const BEND_REACH := 5 # Puntos vecinos a los que alcanza una curva cerrada
+
+var layer_id := -1
+var points := PackedVector2Array()
+var pressures := PackedFloat32Array()
+
+var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
+var _last_pos := Vector2.ZERO
+var _last_pressure := 0.0
+
+var _mesh := ArrayMesh.new()
+var _vertices := PackedVector2Array()
+var _uvs := PackedVector2Array() # x = longitud recorrida, y = distancia al eje, en píxeles
+var _custom := PackedFloat32Array() # Por vértice: desplazamiento desde el eje (xy), curvatura, presión
+var _radii := PackedFloat32Array() # Radio de curvatura en cada punto
+var _indices := PackedInt32Array()
+
+
+func begin(pos: Vector2, pressure: float) -> void:
+	points.append(pos)
+	pressures.append(pressure)
+	_control = pos
+	_last_pos = pos
+	_last_pressure = pressure
+
+
+func extend_to(pos: Vector2, pressure: float) -> void:
+	_last_pos = pos
+	_last_pressure = pressure
+	if points.size() == 1:
+		pressures[0] = pressure # La pulsación no trae presión real; el movimiento sí
+	var distance := _control.distance_to(pos)
+	if distance < MIN_INPUT_DISTANCE:
+		return
+	# Bézier cuadrática entre puntos medios: tangente continua y casi sin retraso.
+	var next := _control.lerp(pos, clampf(distance / STEADY_DISTANCE, 0.4, 1.0))
+	var from := points[-1]
+	var to := (_control + next) * 0.5
+	var steps := ceili((from.distance_to(_control) + _control.distance_to(to)) / 2.0)
+	for i in range(1, steps + 1):
+		var t := float(i) / steps
+		_walk_to(from.lerp(_control, t).lerp(_control.lerp(to, t), t), pressure)
+	_control = next
+	_rebuild()
+
+
+func finish() -> void:
+	_walk_to(_control, _last_pressure)
+	_walk_to(_last_pos, _last_pressure)
+	_rebuild()
+
+
+func is_long_enough() -> bool:
+	return points.size() >= MIN_POINTS
+
+
+## Distancia mínima al trazo en reposo, la misma referencia que usa el shader.
+func distance_to(pos: Vector2) -> float:
+	var nearest := INF
+	for i in range(1, points.size()):
+		var closest := Geometry2D.get_closest_point_to_segment(pos, points[i - 1], points[i])
+		nearest = minf(nearest, pos.distance_squared_to(closest))
+	return sqrt(nearest)
+
+
+func _draw() -> void:
+	if _mesh.get_surface_count() > 0:
+		draw_mesh(_mesh, null)
+
+
+func _walk_to(target: Vector2, pressure: float) -> void:
+	var distance := points[-1].distance_to(target)
+	while distance >= SPACING:
+		points.append(points[-1].move_toward(target, SPACING))
+		pressures.append(lerpf(pressures[-1], pressure, PRESSURE_SMOOTHING))
+		distance -= SPACING
+
+
+## Recalcula solo el final de la cinta: lo anterior a la punta ya no cambia.
+func _rebuild() -> void:
+	var count := points.size()
+	@warning_ignore("integer_division")
+	var built := _vertices.size() / 2
+	if count < 2 or count == built:
+		return
+	_vertices.resize(count * 2)
+	_uvs.resize(count * 2)
+	_custom.resize(count * 8)
+	_radii.resize(count)
+	var first := maxi(built - TAPER_POINTS - 1, 0)
+	for i in range(first, count):
+		_radii[i] = _radius_at(i)
+	for i in range(first, count):
+		var tangent := points[mini(i + 1, count - 1)] - points[maxi(i - 1, 0)]
+		if tangent.length_squared() < 1.0: # El trazo vuelve sobre sí mismo
+			tangent = points[i] - points[i - 1]
+		var normal := tangent.normalized().orthogonal()
+		var taper := (smoothstep(0.0, TAPER_POINTS, i)
+				* smoothstep(0.0, TAPER_POINTS, count - 1 - i))
+		var half_width := maxf(lerpf(MIN_HALF_WIDTH, MAX_HALF_WIDTH, pressures[i]) * taper,
+				TIP_HALF_WIDTH)
+		# Cerca de una curva cerrada la cinta solo cabe si se estrecha poco a poco.
+		var room := INF
+		for j in range(maxi(i - BEND_REACH, 0), mini(i + BEND_REACH + 1, count)):
+			room = minf(room, _radii[j] + 0.8 * SPACING * absi(i - j))
+		for edge in 2:
+			var side := -1.0 if edge == 0 else 1.0
+			var offset := normal * half_width * side
+			var vertex := 2 * i + edge
+			_vertices[vertex] = points[i] + offset
+			_uvs[vertex] = Vector2(i * SPACING, side * half_width)
+			_custom[4 * vertex] = offset.x
+			_custom[4 * vertex + 1] = offset.y
+			_custom[4 * vertex + 2] = 1.0 / room
+			_custom[4 * vertex + 3] = pressures[i] * taper
+	for i in range(maxi(built, 1), count):
+		var a := 2 * (i - 1)
+		_indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _vertices
+	arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	arrays[Mesh.ARRAY_CUSTOM0] = _custom
+	arrays[Mesh.ARRAY_INDEX] = _indices
+	_mesh.clear_surfaces()
+	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	queue_redraw()
+
+
+func _radius_at(i: int) -> float:
+	if i == 0 or i == points.size() - 1:
+		return INF
+	var turn := absf((points[i] - points[i - 1]).angle_to(points[i + 1] - points[i]))
+	return SPACING / maxf(turn, 1e-4)

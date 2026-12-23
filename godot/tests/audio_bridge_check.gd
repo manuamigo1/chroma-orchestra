@@ -21,6 +21,9 @@ func _check_bridge() -> void:
 	_check(audio.start_audio(), "start_audio")
 	var layer: int = audio.add_demo_stroke()
 	_check(layer == 0, "add_demo_stroke")
+	audio.remove_stroke(layer)
+	layer = audio.add_demo_stroke()
+	_check(layer == 0, "remove_stroke libera la capa")
 	audio.update_layer_modulation(layer, 0.5, 0.5, 0.0) # Expresión 0: no suena
 
 	await create_timer(0.2).timeout

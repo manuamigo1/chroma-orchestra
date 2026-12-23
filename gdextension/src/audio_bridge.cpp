@@ -34,6 +34,11 @@ int AudioBridge::add_demo_stroke() {
     return layer;
 }
 
+void AudioBridge::remove_stroke(int layer_id) {
+    ERR_FAIL_COND_MSG(!audio_->remove_stroke(layer_id),
+                      "La capa no existe o la cola de audio esta llena.");
+}
+
 void AudioBridge::update_layer_modulation(int layer_id, float cutoff, float reverb_send,
                                           float expression) {
     chroma::LayerModulation* modulation = audio_->modulation(layer_id);
@@ -52,6 +57,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("stop_audio"), &AudioBridge::stop_audio);
     ClassDB::bind_method(D_METHOD("set_playing", "playing"), &AudioBridge::set_playing);
     ClassDB::bind_method(D_METHOD("add_demo_stroke"), &AudioBridge::add_demo_stroke);
+    ClassDB::bind_method(D_METHOD("remove_stroke", "layer_id"), &AudioBridge::remove_stroke);
     ClassDB::bind_method(
         D_METHOD("update_layer_modulation", "layer_id", "cutoff", "reverb_send", "expression"),
         &AudioBridge::update_layer_modulation);

@@ -18,6 +18,7 @@ public:
     void stop_audio();
     void set_playing(bool playing);
     int add_demo_stroke(); // Devuelve el layer_id, o -1 si no hay sitio
+    void remove_stroke(int layer_id);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression);
     double get_clock_beat() const;
 

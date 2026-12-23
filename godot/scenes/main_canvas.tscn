@@ -1,0 +1,133 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/main_canvas.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/stylus_input.gd" id="2"]
+[ext_resource type="Shader" path="res://shaders/stroke_deform.gdshader" id="3"]
+
+[sub_resource type="ShaderMaterial" id="StrokeMaterial"]
+shader = ExtResource("3")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 3
+background_canvas_max_layer = 0
+tonemap_mode = 2
+tonemap_white = 4.0
+glow_enabled = true
+glow_levels/1 = 0.6
+glow_levels/2 = 0.8
+glow_levels/3 = 1.0
+glow_levels/4 = 0.6
+glow_levels/5 = 0.3
+glow_levels/6 = 0.0
+glow_levels/7 = 0.0
+glow_normalized = false
+glow_intensity = 0.9
+glow_strength = 1.0
+glow_bloom = 0.0
+glow_blend_mode = 0
+glow_hdr_threshold = 0.5
+glow_hdr_scale = 1.5
+glow_hdr_luminance_cap = 6.0
+
+[sub_resource type="CanvasItemMaterial" id="HaloMaterial"]
+blend_mode = 1
+
+[sub_resource type="Gradient" id="HaloGradient"]
+offsets = PackedFloat32Array(0, 0.12, 0.55, 1)
+colors = PackedColorArray(1, 0.8, 0.55, 0.75, 1, 0.6, 0.4, 0.35, 0.8, 0.35, 0.6, 0.12, 0.6, 0.2, 0.6, 0)
+
+[sub_resource type="GradientTexture2D" id="HaloTexture"]
+gradient = SubResource("HaloGradient")
+width = 160
+height = 160
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[node name="MainCanvas" type="Node2D"]
+script = ExtResource("1")
+stroke_material = SubResource("StrokeMaterial")
+
+[node name="AudioBridge" type="AudioBridge" parent="."]
+
+[node name="StylusInput" type="Node" parent="."]
+script = ExtResource("2")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Strokes" type="Node2D" parent="."]
+
+[node name="Halo" type="Sprite2D" parent="."]
+visible = false
+material = SubResource("HaloMaterial")
+texture = SubResource("HaloTexture")
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Bar" type="HBoxContainer" parent="UI"]
+modulate = Color(1, 1, 1, 0.7)
+offset_left = 16.0
+offset_top = 16.0
+theme_override_constants/separation = 8
+
+[node name="ModeButton" type="Button" parent="UI/Bar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 36)
+layout_mode = 2
+tooltip_text = "Cambiar entre Dibujar y Play (Espacio)"
+focus_mode = 0
+text = "Dibujar"
+
+[node name="ClearButton" type="Button" parent="UI/Bar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(80, 36)
+layout_mode = 2
+focus_mode = 0
+text = "Limpiar"
+
+[node name="Beat" type="HBoxContainer" parent="UI/Bar"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="BeatLabel" type="Label" parent="UI/Bar/Beat"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 0)
+layout_mode = 2
+text = "Compás 1"
+horizontal_alignment = 2
+
+[node name="BeatDots" type="HBoxContainer" parent="UI/Bar/Beat"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="Dot1" type="ColorRect" parent="UI/Bar/Beat/BeatDots"]
+custom_minimum_size = Vector2(8, 8)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(1, 1, 1, 0.16)
+
+[node name="Dot2" type="ColorRect" parent="UI/Bar/Beat/BeatDots"]
+custom_minimum_size = Vector2(8, 8)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(1, 1, 1, 0.16)
+
+[node name="Dot3" type="ColorRect" parent="UI/Bar/Beat/BeatDots"]
+custom_minimum_size = Vector2(8, 8)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(1, 1, 1, 0.16)
+
+[node name="Dot4" type="ColorRect" parent="UI/Bar/Beat/BeatDots"]
+custom_minimum_size = Vector2(8, 8)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(1, 1, 1, 0.16)
