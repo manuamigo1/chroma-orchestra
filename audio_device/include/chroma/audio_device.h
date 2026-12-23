@@ -45,9 +45,13 @@ public:
     // Eventos discretos. Fallan sin efecto si los datos no son válidos o la cola está llena.
     bool set_playing(bool playing);
     bool set_bpm(double bpm);
-    // Devuelve la capa asignada, con la modulación por defecto, o -1 si no hay sitio.
+    // La capa empieza con la modulación por defecto y el paneo indicado. Falla si está
+    // ocupada; una recién borrada ya se puede reutilizar aunque aún se esté apagando.
+    bool add_stroke(int layer, const LayerConfig& config, float pan = 0.0f);
+    // Igual, en la primera capa libre. Devuelve la asignada, o -1 si no hay sitio.
     int add_stroke(const LayerConfig& config);
     bool remove_stroke(int layer);
+    bool clear_strokes();
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.
     LayerModulation* modulation(int layer); // nullptr si la capa no existe

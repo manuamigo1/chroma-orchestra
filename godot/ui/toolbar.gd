@@ -1,0 +1,69 @@
+extends PanelContainer
+## Barra inferior. Solo muestra el estado y avisa de lo que se pulsa.
+
+signal pattern_selected(id: int)
+signal mode_pressed
+signal undo_pressed
+signal clear_pressed
+signal play_pressed
+signal touch_start_toggled(enabled: bool)
+
+const IconButton := preload("res://ui/icon_button.gd")
+const BeatDot := preload("res://ui/beat_dot.gd")
+const Palette := preload("res://scripts/stroke_palette.gd")
+
+@onready var _mode_button: Button = %ModeButton
+@onready var _undo_button: IconButton = %UndoButton
+@onready var _clear_button: IconButton = %ClearButton
+@onready var _play_button: IconButton = %PlayButton
+@onready var _beat_dot: BeatDot = %BeatDot
+@onready var _count_label: Label = %CountLabel
+
+
+func _ready() -> void:
+	var group := ButtonGroup.new()
+	for id in Palette.NAMES.size():
+		var swatch := IconButton.new()
+		swatch.custom_minimum_size = Vector2(34, 36)
+		swatch.flat = true
+		swatch.focus_mode = Control.FOCUS_NONE
+		swatch.toggle_mode = true
+		swatch.button_group = group
+		swatch.tint = Palette.FLAME[id]
+		swatch.tooltip_text = Palette.NAMES[id]
+		# Sin el recuadro del tema: el anillo ya marca el elegido.
+		for style in ["pressed", "hover", "hover_pressed"]:
+			swatch.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+		%Swatches.add_child(swatch)
+		swatch.button_pressed = id == 0
+		swatch.pressed.connect(func() -> void: pattern_selected.emit(id))
+	_mode_button.pressed.connect(mode_pressed.emit)
+	_undo_button.pressed.connect(undo_pressed.emit)
+	_clear_button.pressed.connect(clear_pressed.emit)
+	_play_button.pressed.connect(play_pressed.emit)
+	%TouchButton.toggled.connect(touch_start_toggled.emit)
+
+
+func show_mode(deforming: bool) -> void:
+	_mode_button.text = "Deformar" if deforming else "Pintar"
+
+
+func show_playing(playing: bool) -> void:
+	_play_button.icon_kind = IconButton.Icon.PAUSE if playing else IconButton.Icon.PLAY
+	_play_button.tooltip_text = "Pausa" if playing else "Reanudar"
+
+
+func show_count(count: int, maximum: int) -> void:
+	_count_label.text = "%d/%d" % [count, maximum]
+	_undo_button.disabled = count == 0
+	_clear_button.disabled = count == 0
+
+
+func show_pulse(pulse: float) -> void:
+	_beat_dot.pulse = pulse
+
+
+## Aviso de que no caben más trazos.
+func flash_count() -> void:
+	_count_label.modulate = Color(1.0, 0.45, 0.35)
+	create_tween().tween_property(_count_label, "modulate", Color.WHITE, 0.6)

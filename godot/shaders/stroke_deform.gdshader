@@ -9,10 +9,12 @@ uniform vec4 field_shape[MAX_FIELDS]; // xy = centro, z = radio, w = fuerza [0, 
 uniform vec2 field_drag[MAX_FIELDS];  // Desplazamiento en el centro, en píxeles
 uniform float beat_pulse = 0.0;       // 1 en cada beat y decae hasta el siguiente
 
-uniform vec3 core_color : source_color = vec3(1.0, 0.86, 0.62);
-uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
-uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
 uniform float hdr_gain = 2.2;
+
+// Propios de cada trazo; todos comparten el material y, con él, los campos.
+instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
+instance uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
+instance uniform float brightness = 1.0;
 
 varying float half_width;
 varying float pressure;
@@ -82,8 +84,9 @@ void fragment() {
 	}
 	float haze = exp(-4.0 * v * v);
 
+	vec3 core_color = mix(flame_color, vec3(1.0, 0.95, 0.88), 0.62); // Casi blanco, teñido
 	vec3 light = core_color * core + flame_color * flames * 0.30 + edge_color * haze * 0.16;
 	float energy = mix(0.35, 1.0, pressure) * (1.0 + 0.30 * beat_pulse + 0.60 * heat);
 	energy *= smoothstep(0.0, 9.0, half_width); // Las puntas se apagan además de afinarse
-	COLOR = vec4(light * hdr_gain * energy * envelope, 1.0);
+	COLOR = vec4(light * hdr_gain * brightness * energy * envelope, 1.0);
 }

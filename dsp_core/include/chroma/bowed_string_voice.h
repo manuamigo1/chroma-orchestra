@@ -137,6 +137,12 @@ public:
         if (stage_ != Stage::Idle) stage_ = Stage::Fade;
     }
 
+    // Corte inmediato: solo si ya no se oye, p. ej. al terminar el fundido de su capa.
+    void kill() noexcept {
+        stage_ = Stage::Idle;
+        envelope_ = 0.0f;
+    }
+
     bool is_idle() const noexcept { return stage_ == Stage::Idle; }
     bool is_held() const noexcept { return stage_ == Stage::Attack || stage_ == Stage::Sustain; }
     bool is_fading() const noexcept { return stage_ == Stage::Fade; }

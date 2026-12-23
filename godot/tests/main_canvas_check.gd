@@ -6,6 +6,9 @@ extends SceneTree
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
+const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+
+const SIZE := Vector2i(1152, 648)
 
 var _failures := 0
 var _canvas: Node2D
@@ -17,7 +20,10 @@ func _initialize() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--shots="):
 			_shots = argument.trim_prefix("--shots=")
-	root.size = Vector2i(1152, 648)
+	root.size = SIZE
+	if DisplayServer.get_name() == "headless": # Su ventana es siempre de 64 x 64
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+		root.content_scale_size = SIZE
 
 	_canvas = load("res://scenes/main_canvas.tscn").instantiate()
 	var real := _canvas.get_node("AudioBridge")
@@ -29,106 +35,221 @@ func _initialize() -> void:
 	root.add_child(_canvas)
 	await _frames(3)
 
+	await _check_touch()
 	await _check_drawing()
+	await _check_sound_on_release()
+	await _check_twelve()
 	await _check_deformation()
-	await _check_clear()
+	await _check_temporary_deform()
+	await _check_toolbar()
+	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
 	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
 	quit(0 if _failures == 0 else 1)
 
 
-func _check_drawing() -> void:
+func _check_touch() -> void:
+	_check(_audio.playing, "El motor arranca ya en marcha")
 	_button(Vector2(300, 300), true)
-	_button(Vector2(300, 300), false)
-	_check(_audio.layers.is_empty() and _canvas._stroke == null, "Un toque accidental no crea trazo")
+	_check(_audio.added == 1 and _audio.layers.has(0), "Suena nada mas apoyar, en el mismo evento")
+	_check(absf(_audio.layers[0].pan - (600.0 / 1152 - 1.0)) < 0.01, "Paneo inicial segun la X")
+	_motion(Vector2(312, 300), 0.5)
+	_button(Vector2(312, 300), false)
+	_check(_audio.layers.is_empty() and _audio.removed == 1 and _canvas._strokes.is_empty(),
+			"Un roce de 12 px se descarta y se calla")
+	_line(Vector2(300, 300), Vector2(330, 300), 0.5, 6)
+	_check(_canvas._strokes.size() == 1, "Un trazo de 30 px si cuenta")
+	_canvas.clear()
 
-	await _draw_wave(func(t: float) -> float: return 0.15 + 0.8 * sin(PI * t))
-	var stroke: Node2D = _canvas._stroke
-	_check(stroke != null and stroke.layer_id == 0, "Dibujar crea un trazo en la capa 0")
-	if stroke == null:
-		return
+
+func _check_drawing() -> void:
+	# Trazo con presión de lápiz: suave, fuerte y suave.
+	var pressure := func(t: float) -> float: return 0.15 + 0.8 * sin(PI * t)
+	_button(_wave(0.0), true)
+	var expressions: Array[float] = []
+	var pans: Array[float] = []
+	for i in range(1, 91):
+		_motion(_wave(i / 90.0), pressure.call(i / 90.0))
+		if i % 2 == 0:
+			await _seconds(0.015)
+			expressions.append(_audio.layers[0].expression)
+			pans.append(_audio.layers[0].pan)
+	_check(expressions[3] < 0.55 and expressions.max() > 0.85 and expressions[-1] < 0.6,
+			"Al dibujar, la presion mueve la expresion (%.2f - %.2f - %.2f)"
+			% [expressions[3], expressions.max(), expressions[-1]])
+	_check(pans[0] < -0.5 and pans[-1] > 0.4, "Al dibujar, el paneo sigue al lapiz (%.2f a %.2f)" % [pans[0], pans[-1]])
+	_button(_wave(1.0), false)
+
+	var stroke: MusicalStroke = _canvas._strokes[0]
 	var worst := 0.0
 	var sharpest := 0.0
+	var mean := 0.0
 	for i in range(1, stroke.points.size()):
-		var segment: Vector2 = stroke.points[i] - stroke.points[i - 1]
+		var segment := stroke.points[i] - stroke.points[i - 1]
 		worst = maxf(worst, absf(segment.length() - stroke.SPACING))
+		mean += stroke.points[i].x / (stroke.points.size() - 1)
 		if i > 1:
-			var previous: Vector2 = stroke.points[i - 1] - stroke.points[i - 2]
-			sharpest = maxf(sharpest, absf(previous.angle_to(segment)))
-	_check(worst < 0.01, "Puntos cada 8 px (%d puntos)" % stroke.points.size())
-	_check(sharpest < deg_to_rad(20), "Curva suave: giro maximo %.1f grados" % rad_to_deg(sharpest))
+			sharpest = maxf(sharpest, absf((stroke.points[i - 1] - stroke.points[i - 2]).angle_to(segment)))
+	_check(worst < 0.01 and sharpest < deg_to_rad(20), "Curva suave con puntos cada 8 px")
 	var thickest: float = Array(stroke.pressures).max()
 	_check(stroke.pressures[3] < 0.35 and thickest > 0.8, "La presion del lapiz llega al trazo")
-	_check(stroke.points[-1].distance_to(_wave(1.0)) < 9.0, "El trazo llega hasta el lapiz")
-	await _shot("1_dibujado")
+	await _seconds(2.5)
+	_check(absf(_audio.layers[0].pan - (2.0 * mean / SIZE.x - 1.0)) < 0.02, "Al soltar, paneo en la X media")
+	_check(absf(_audio.layers[0].expression - MusicalStroke.REST_EXPRESSION) < 0.01, "Al soltar, expresion de reposo")
+	_canvas.clear()
 
-	await _draw_wave(func(_t: float) -> float: return 1.0) # Lo que envía un ratón
-	_check(_audio.layers.keys() == [0], "Un trazo nuevo sustituye al anterior")
-	thickest = Array(_canvas._stroke.pressures).max()
-	_check(thickest > 0.4 and thickest < 0.75, "Raton: presion simulada (%.2f)" % thickest)
-	_check(not _audio.playing, "En Dibujar no suena")
+
+func _check_sound_on_release() -> void:
+	await _click(_ui("TouchButton"))
+	var before := _audio.added
+	_button(Vector2(200, 200), true)
+	for x in range(200, 400, 10):
+		_motion(Vector2(x, 200), 0.6)
+	await _frames(2)
+	_check(_audio.added == before, "Con 'Al tocar' desactivado, dibujar es silencioso")
+	_button(Vector2(400, 200), false)
+	_check(_audio.added == before + 1, "  y suena al soltar")
+	_button(Vector2(500, 200), true)
+	_button(Vector2(500, 200), false)
+	_check(_audio.added == before + 1, "  un roce ni siquiera llega al motor")
+	await _click(_ui("TouchButton"))
+	_canvas.clear()
+
+
+func _check_twelve() -> void:
+	await _click(_ui("PlayButton"))
+	_check(not _audio.playing, "Pausa detiene el motor")
+	for i in 12:
+		await _click(_ui("Swatches").get_child(i % 5))
+		var x := 110.0 + 320.0 * (i % 3)
+		_line(Vector2(x, 90 + 120 * (i / 3)), Vector2(x + 260, 130 + 120 * (i / 3)), 0.3 + 0.05 * i)
+	var patterns := _audio.layers.values().map(func(l: FakeAudioBridge.Layer) -> int: return l.pattern)
+	_check(_audio.layers.size() == 12 and patterns.slice(0, 6) == [0, 1, 2, 3, 4, 0],
+			"En pausa se pintan 12 trazos, cada uno con su patron")
+	_line(Vector2(300, 550), Vector2(600, 550), 0.6)
+	_check(_audio.layers.size() == 12 and _canvas._strokes.size() == 12, "El trazo 13 se rechaza")
+	_check(_ui("CountLabel").text == "12/12", "Contador 12/12")
+	await _click(_ui("PlayButton"))
+	_check(_audio.playing, "Reanudar")
+	_audio.beat = 4.0
+	await _shot("1_doce_trazos")
+
+	_key(KEY_Z, true, true)
+	_check(_audio.layers.size() == 11 and not _audio.layers.has(11), "Ctrl+Z quita el ultimo")
+	_canvas._discard(_canvas._strokes.pop_at(4))
+	_line(Vector2(300, 550), Vector2(600, 550), 0.6)
+	_check(_canvas._strokes[-1].layer_id == 4, "Se reutiliza la primera capa libre")
+	_canvas.clear()
+	await _seconds(0.3)
 
 
 func _check_deformation() -> void:
-	_key(KEY_SPACE)
-	await _frames(2)
-	_check(_audio.playing, "Espacio pasa a Play")
-	_check(is_equal_approx(_audio.cutoff, _canvas.REST_CUTOFF), "En reposo, modulacion de reposo")
+	# Un trazo arriba y otro abajo: solo debe responder el cercano.
+	await _click(_ui("Swatches").get_child(3))
+	_line(Vector2(200, 180), Vector2(950, 180), 0.6)
+	await _click(_ui("Swatches").get_child(1))
+	_line(Vector2(200, 480), Vector2(950, 480), 0.6)
+	await _seconds(2.5)
+	await _click(_ui("ModeButton"))
+	var near: FakeAudioBridge.Layer = _audio.layers[0]
+	var far: FakeAudioBridge.Layer = _audio.layers[1]
 
-	_button(Vector2(600, 620), true)
-	_motion(Vector2(601, 620), 0.8)
+	# Empuje lento.
+	_button(Vector2(560, 180), true)
+	for i in 40:
+		_motion(Vector2(560, 180 - 2 * i), 0.8)
+		await _seconds(0.015)
 	await _seconds(0.3)
-	_check(is_equal_approx(_audio.cutoff, _canvas.REST_CUTOFF), "Lejos del trazo no modula")
-	_button(Vector2(601, 620), false)
-	await _seconds(0.3)
+	_check(_audio.layers.size() == 2, "En Deformar no se crean trazos")
+	_check(near.cutoff > MusicalStroke.REST_CUTOFF + 0.3 and near.reverb > MusicalStroke.REST_REVERB + 0.2,
+			"Empujar abre filtro (%.2f) y reverb (%.2f)" % [near.cutoff, near.reverb])
+	_check(near.expression > MusicalStroke.REST_EXPRESSION + 0.3, "La presion sube la expresion (%.2f)" % near.expression)
+	_check(near.tremolo < 0.05 and near.wobble < 0.05, "Empujar despacio no agita")
+	_check(absf(far.cutoff - MusicalStroke.REST_CUTOFF) < 0.01 and far.tremolo == 0.0, "El trazo lejano no cambia")
+	await _shot("2_empuje")
 
-	var start: Vector2 = _canvas._stroke.points[_canvas._stroke.points.size() / 2]
-	_button(start, true)
-	_motion(start + Vector2(1, 0), 0.8)
-	await _seconds(0.3)
-	var touched := _audio.cutoff
-	for i in 10:
-		_motion(start + Vector2(4, -9) * i, 0.8)
-		await process_frame
+	# Presión: menos fuerza, menos deformación.
+	var strong: float = _canvas._manual_field.strength
+	_motion(Vector2(560, 101), 0.15)
 	await _seconds(0.4)
-	_check(touched > _canvas.REST_CUTOFF + 0.1, "Apoyar sobre el trazo abre el filtro (%.2f)" % touched)
-	_check(_audio.cutoff > touched + 0.1, "Empujar lo abre mas (%.2f)" % _audio.cutoff)
-	_check(_audio.reverb > _canvas.REST_REVERB + 0.2 and _audio.expression > _canvas.REST_EXPRESSION + 0.2,
-			"Empujar sube reverb (%.2f) y expresion (%.2f)" % [_audio.reverb, _audio.expression])
-	await _shot("2_deformado")
+	_check(_canvas._manual_field.strength < 0.6 * strong, "Aflojar el lapiz reduce la deformacion (%.2f a %.2f)"
+			% [strong, _canvas._manual_field.strength])
 
-	var pushed := _audio.cutoff
-	_button(start + Vector2(36, -81), false)
-	await process_frame
-	await process_frame
-	_check(_audio.cutoff > lerpf(_canvas.REST_CUTOFF, pushed, 0.5), "Al soltar no hay salto")
-	await _seconds(3.0)
-	_check(is_equal_approx(_audio.cutoff, _canvas.REST_CUTOFF) and _canvas._manual_field.strength == 0.0,
-			"Tras soltar vuelve a reposo")
-	_audio.beat = 6.02
-	await _shot("3_reposo_en_pulso")
+	# Agitación.
+	var tremolo := 0.0
+	var wobble := 0.0
+	for i in 50:
+		_motion(Vector2(560 + 130 * sin(i * 0.5), 180), 0.8)
+		await _seconds(0.015)
+		tremolo = maxf(tremolo, near.tremolo)
+		wobble = maxf(wobble, near.wobble)
+	_check(tremolo > 0.35 and wobble > 0.4, "Agitar trae tremolo (%.2f) y wobble (%.2f)" % [tremolo, wobble])
+	_check(far.tremolo == 0.0 and far.wobble == 0.0, "  y tampoco afecta al lejano")
 
-
-func _check_clear() -> void:
-	var clear: Button = _canvas.get_node("%ClearButton")
-	_canvas.toggle_mode()
-	if DisplayServer.get_name() == "headless": # Su ventana es de 64 x 64: acerca el botón
-		_canvas.get_node("UI/Bar").position.x -= clear.get_global_rect().position.x
-		await _frames(2)
-	_button(clear.get_global_rect().get_center(), true)
-	_button(clear.get_global_rect().get_center(), false)
+	var before := near.cutoff
+	_button(Vector2(560, 180), false)
 	await _frames(2)
-	_check(_audio.layers.is_empty() and _canvas._strokes.get_child_count() == 0,
-			"Limpiar borra trazo y capa, y el clic no dibuja")
+	_check(near.cutoff > lerpf(MusicalStroke.REST_CUTOFF, before, 0.4), "Al soltar no hay salto")
+	await _seconds(3.0)
+	_check(is_zero_approx(near.tremolo) and absf(near.cutoff - MusicalStroke.REST_CUTOFF) < 0.01, "Tras soltar vuelve a reposo")
+	await _click(_ui("ModeButton"))
+	_canvas.clear()
+
+
+func _check_temporary_deform() -> void:
+	_line(Vector2(200, 300), Vector2(700, 300), 0.6)
+	_key(KEY_SPACE, true)
+	_check(_canvas.is_deforming() and _ui("ModeButton").text == "Deformar", "Mantener Espacio deforma")
+	_line(Vector2(300, 300), Vector2(400, 300), 0.6)
+	_key(KEY_SPACE, false)
+	_check(not _canvas.is_deforming() and _canvas._strokes.size() == 1, "  y al soltarlo vuelve a Pintar")
+
+	# Cambio a mitad de trazo, sin levantar el lápiz.
+	_button(Vector2(200, 400), true)
+	for x in range(200, 400, 10):
+		_motion(Vector2(x, 400), 0.6)
+	_key(KEY_SPACE, true)
+	_check(_canvas._strokes.size() == 2, "Espacio a mitad de trazo lo termina")
+	_motion(Vector2(405, 400), 0.6)
+	await _seconds(0.5)
+	_check(_canvas._manual_field.strength > 0.5, "  y el mismo contacto ya deforma")
+	_key(KEY_SPACE, false)
+	_motion(Vector2(500, 400), 0.6)
+	_button(Vector2(500, 400), false)
+	_check(_canvas._strokes.size() == 2, "  sin dejar restos al volver")
+	await _seconds(0.5)
+
+	# Botón lateral del lápiz: con la punta como clic izquierdo o solo como derecho.
+	_button(Vector2(300, 300), true, MOUSE_BUTTON_RIGHT)
+	_check(_canvas.is_deforming(), "Boton derecho mantenido deforma")
+	_motion(Vector2(301, 300), 0.0, MOUSE_BUTTON_MASK_RIGHT)
+	_check(not _canvas._stylus.current.is_down, "  sin apoyar la punta no hace nada")
+	_motion(Vector2(303, 300), 0.6, MOUSE_BUTTON_MASK_RIGHT)
+	_motion(Vector2(305, 300), 0.6, MOUSE_BUTTON_MASK_RIGHT)
+	await _seconds(0.3)
+	_check(_canvas._stylus.current.is_down and _canvas._manual_field.strength > 0.5, "  la punta sola con ese boton tambien deforma")
+	_button(Vector2(305, 300), false, MOUSE_BUTTON_RIGHT)
+	_check(not _canvas.is_deforming() and not _canvas._stylus.current.is_down and _canvas._strokes.size() == 2,
+			"  y al soltarlo vuelve a Pintar")
+	await _seconds(0.5)
+
+
+func _check_toolbar() -> void:
+	var count: int = _canvas._strokes.size()
+	await _click(_ui("UndoButton"))
+	_check(_canvas._strokes.size() == count - 1, "Boton Deshacer, sin pintar debajo")
+	await _click(_ui("ClearButton"))
+	_check(_audio.layers.is_empty() and _canvas._strokes.is_empty(), "Boton Limpiar")
+	await _seconds(0.4)
+	_check(_canvas.get_node("Strokes").get_child_count() == 0, "Los trazos borrados se liberan")
 
 
 ## Dibuja una recta, la deforma en vertical y busca el núcleo en los píxeles.
 func _check_gpu_matches_cpu() -> void:
-	_button(Vector2(150, 400), true)
-	for x in range(150, 1000, 10):
-		_motion(Vector2(x, 400), 0.6)
-	_button(Vector2(990, 400), false)
+	_canvas.clear()
+	await _seconds(0.3)
+	_line(Vector2(150, 400), Vector2(990, 400), 0.6)
 	_canvas.set_process(false)
 	_canvas.stroke_material.set_shader_parameter("hdr_gain", 0.4) # Sin saturar
 	_canvas.get_node("WorldEnvironment").environment.glow_enabled = false
@@ -148,50 +269,60 @@ func _check_gpu_matches_cpu() -> void:
 			if level > brightest:
 				brightest = level
 				found = y
-		var distance: float = _canvas._stroke.distance_to(Vector2(x, 400)) # ~0: está en la recta
+		var distance: float = _canvas._strokes[0].distance_to(Vector2(x, 400)) # ~0: está en la recta
 		var weight := ForceField.falloff(field.position.distance_to(Vector2(x, 400)), field.radius)
 		var expected := 400.0 + distance + field.drag.y * weight * field.strength
 		worst = maxf(worst, absf(found + 0.5 - expected))
 	_check(worst < 3.0, "GPU y CPU deforman igual (error maximo %.1f px)" % worst)
 
 
-func _draw_wave(pressure: Callable) -> void:
-	_button(_wave(0.0), true)
-	for i in range(1, 91):
-		_motion(_wave(i / 90.0), pressure.call(i / 90.0))
-		if i % 2 == 0:
-			await process_frame
-	_button(_wave(1.0), false)
-	await _frames(2)
+func _ui(unique_name: String) -> Control:
+	return _canvas.get_node("%Toolbar").get_node("%" + unique_name)
+
+
+func _click(control: Control) -> void:
+	await _frames(1) # La barra puede tener cambios de tamaño pendientes
+	var center := control.get_global_rect().get_center()
+	_button(center, true)
+	_button(center, false)
+	await _frames(1)
+
+
+func _line(from: Vector2, to: Vector2, pressure: float, steps := 40) -> void:
+	_button(from, true)
+	for i in range(1, steps + 1):
+		_motion(from.lerp(to, float(i) / steps), pressure)
+	_button(to, false)
 
 
 func _wave(t: float) -> Vector2:
 	return Vector2(160 + 820 * t, 330 + 130 * sin(t * TAU * 1.25))
 
 
-func _button(pos: Vector2, pressed: bool) -> void:
+func _button(pos: Vector2, pressed: bool, index := MOUSE_BUTTON_LEFT) -> void:
 	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_index = index
 	event.pressed = pressed
 	event.position = pos
 	event.global_position = pos
-	root.push_input(event)
+	root.push_input(event, true)
 
 
-func _motion(pos: Vector2, pressure: float) -> void:
+func _motion(pos: Vector2, pressure: float, mask := MOUSE_BUTTON_MASK_LEFT) -> void:
 	var event := InputEventMouseMotion.new()
 	event.position = pos
 	event.global_position = pos
 	event.pressure = pressure
-	event.button_mask = MOUSE_BUTTON_MASK_LEFT
-	root.push_input(event)
+	event.button_mask = mask
+	root.push_input(event, true)
 
 
-func _key(code: Key) -> void:
+func _key(code: Key, pressed: bool, ctrl := false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
-	event.pressed = true
-	root.push_input(event)
+	event.pressed = pressed
+	event.ctrl_pressed = ctrl
+	root.push_input(event, true)
 
 
 func _frames(count: int) -> void:

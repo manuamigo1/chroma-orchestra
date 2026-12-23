@@ -18,7 +18,7 @@ constexpr std::uint32_t kMaxSampleRate = 96000;
 constexpr double kFadeOutSeconds = 0.005;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, SetBpm };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, ClearStrokes, SetBpm };
 
 struct Command {
     CommandType type = CommandType::Stop;
@@ -84,6 +84,9 @@ struct AudioDevice::Impl {
                     break;
                 }
                 case CommandType::RemoveStroke: engine.clear_layer(command.layer); break;
+                case CommandType::ClearStrokes:
+                    for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
+                    break;
                 case CommandType::SetBpm: engine.set_bpm(command.bpm); break;
             }
         }
@@ -202,33 +205,44 @@ bool AudioDevice::set_bpm(double bpm) {
 }
 
 int AudioDevice::add_stroke(const LayerConfig& config) {
+    const auto& used = impl_->layer_used;
+    const auto free = std::find(used.begin(), used.end(), false);
+    if (free == used.end()) return -1;
+    const int layer = static_cast<int>(free - used.begin());
+    return add_stroke(layer, config) ? layer : -1;
+}
+
+bool AudioDevice::add_stroke(int layer, const LayerConfig& config, float pan) {
     Impl& s = *impl_;
-    if (config.pattern.size() == 0 || config.max_polyphony < 1) return -1;
-    const auto layer = std::find(s.layer_used.begin(), s.layer_used.end(), false);
+    if (config.pattern.size() == 0 || config.max_polyphony < 1) return false;
+    if (layer < 0 || layer >= static_cast<int>(Engine::kMaxLayers)) return false;
+    const auto index = static_cast<std::size_t>(layer);
+    if (s.layer_used[index]) return false;
     const auto slot = std::find_if(s.stroke_slots.begin(), s.stroke_slots.end(), [](const auto& c) {
         return !c.busy.load(std::memory_order_acquire);
     });
-    if (layer == s.layer_used.end() || slot == s.stroke_slots.end()) return -1;
+    if (slot == s.stroke_slots.end()) return false;
 
-    const int index = static_cast<int>(layer - s.layer_used.begin());
+    // Antes de enviar la orden: la capa parte de estos valores en cuanto empieza.
+    const LayerModulation defaults;
+    LayerModulation& target = s.engine.modulation(index);
+    target.filter_cutoff = defaults.filter_cutoff.load();
+    target.reverb_send = defaults.reverb_send.load();
+    target.tremolo = defaults.tremolo.load();
+    target.pitch_wobble = defaults.pitch_wobble.load();
+    target.expression = defaults.expression.load();
+    target.pan = pan;
+
     slot->config = config;
     slot->busy.store(true, std::memory_order_relaxed); // Lo publica el push de la cola
     if (!s.send({.type = CommandType::AddStroke,
                  .layer = static_cast<std::uint8_t>(index),
                  .slot = static_cast<std::uint8_t>(slot - s.stroke_slots.begin())})) {
         slot->busy.store(false, std::memory_order_relaxed);
-        return -1;
+        return false;
     }
-    *layer = true;
-
-    const LayerModulation defaults;
-    LayerModulation& target = s.engine.modulation(static_cast<std::size_t>(index));
-    target.filter_cutoff = defaults.filter_cutoff.load();
-    target.reverb_send = defaults.reverb_send.load();
-    target.tremolo = defaults.tremolo.load();
-    target.pitch_wobble = defaults.pitch_wobble.load();
-    target.expression = defaults.expression.load();
-    return index;
+    s.layer_used[index] = true;
+    return true;
 }
 
 bool AudioDevice::remove_stroke(int layer) {
@@ -237,6 +251,12 @@ bool AudioDevice::remove_stroke(int layer) {
         return false;
     }
     impl_->layer_used[static_cast<std::size_t>(layer)] = false;
+    return true;
+}
+
+bool AudioDevice::clear_strokes() {
+    if (!impl_->send({.type = CommandType::ClearStrokes})) return false;
+    impl_->layer_used.fill(false);
     return true;
 }
 

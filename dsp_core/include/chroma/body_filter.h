@@ -48,6 +48,11 @@ public:
         silent_ = ir.size();
     }
 
+    void clear() noexcept {
+        std::fill(history_.begin(), history_.end(), 0.0f);
+        silent_ = ir_.size();
+    }
+
     // Filtra en el sitio un máximo de kMaxFrames muestras.
     void process(float* samples, std::uint32_t frames) noexcept {
         const bool silence =

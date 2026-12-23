@@ -9,8 +9,10 @@
 #include "chroma/body_filter.h"
 #include "chroma/bowed_string_voice.h"
 #include "chroma/harmony_engine.h"
+#include "chroma/lfo.h"
 #include "chroma/master_clock.h"
 #include "chroma/midi_pattern.h"
+#include "chroma/mod_delay.h"
 #include "chroma/modulation.h"
 #include "chroma/reverb.h"
 #include "chroma/smoother.h"
@@ -39,8 +41,11 @@ public:
 
     // Reserva toda la memoria y vuelve al beat 0.
     void prepare(double sample_rate = 48000.0, double bpm = 120.0);
+    // En marcha, la capa entra con un fundido y a mitad de patrón: retoma las notas que
+    // ya deberían estar sonando, sin esperar al siguiente evento. Si el sitio aún está
+    // ocupado, espera a que la capa anterior termine de apagarse.
     bool set_layer(std::size_t index, const LayerConfig& config) noexcept;
-    void clear_layer(std::size_t index) noexcept;
+    void clear_layer(std::size_t index) noexcept; // Con un fundido de salida
     // Cambia el tempo sin saltar de beat; las notas ya iniciadas conservan su duración.
     bool set_bpm(double bpm) noexcept;
     HarmonyEngine& harmony() noexcept { return harmony_; }
@@ -59,15 +64,23 @@ private:
     static constexpr std::uint32_t kControlInterval = 16;
     static_assert(kControlInterval <= BodyFilter::kMaxFrames);
 
+    enum class LayerState : std::uint8_t { Off, On, FadingOut };
     struct Layer {
-        bool active = false;
+        LayerState state = LayerState::Off;
         LayerConfig config;
+        LayerConfig pending; // Sustituta que espera al final del fundido
+        bool has_pending = false;
+        bool join = false;             // Debe retomar las notas ya empezadas
+        std::uint32_t fade_left = 0;   // Muestras que quedan de fundido
+        std::uint32_t fade_length = 1;
         std::size_t next_event = 0;
         std::uint64_t loop = 0;
         std::uint64_t next_sample = 0;
         BodyFilter body;
         Svf filter;
-        OnePoleSmoother cutoff, send, expression;
+        ModDelay wobble_line;
+        Lfo tremolo_lfo, wobble_lfo;
+        OnePoleSmoother cutoff, send, expression, tremolo, wobble, left, right;
     };
     struct Voice {
         BowedStringVoice synth;
@@ -76,11 +89,14 @@ private:
     };
 
     float master_gain(float left, float right) noexcept;
-    void read_modulation(bool snap) noexcept;
+    void read_modulation(std::size_t layer_index, bool snap) noexcept;
+    void start_layer(std::size_t index, const LayerConfig& config) noexcept;
+    void finish_fade(std::size_t index) noexcept;
+    void join_pattern(std::size_t layer_index) noexcept;
     void schedule(Layer& layer) const noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
     void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate) noexcept;
-    void update_filters() noexcept;
+    void update_filter(Layer& layer) const noexcept;
     void render(float* out, std::uint32_t frames) noexcept;
 
     double sample_rate_ = 48000.0;
@@ -92,6 +108,8 @@ private:
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::uint64_t note_counter_ = 0;
     std::uint32_t control_phase_ = 0;
+    std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1;
+    float wobble_range_ = 0.0f; // Muestras
     bool was_playing_ = false;
     float limiter_level_ = 0.0f, limiter_attack_ = 1.0f, limiter_release_ = 1.0f;
     float limiter_gain_ = 1.0f, limiter_smoothing_ = 1.0f;

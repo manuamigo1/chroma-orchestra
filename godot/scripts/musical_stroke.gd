@@ -2,8 +2,10 @@ extends Node2D
 ## Trazo vectorial vinculado a una capa de audio. Se dibuja como una cinta de
 ## triángulos que deforma y colorea stroke_deform.gdshader.
 
+const Palette := preload("res://scripts/stroke_palette.gd")
+
 const SPACING := 8.0 # px entre puntos de la spline
-const MIN_POINTS := 5 # Con menos se considera un toque accidental
+const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
 const MIN_INPUT_DISTANCE := 5.0
 const STEADY_DISTANCE := 24.0 # Por debajo, el movimiento se suaviza contra el temblor
 const PRESSURE_SMOOTHING := 0.25 # Por punto
@@ -13,10 +15,31 @@ const TAPER_POINTS := 8 # Puntas afinadas
 const TIP_HALF_WIDTH := 1.0 # Nunca cero: el shader saca la normal de este vector
 const BEND_REACH := 5 # Puntos vecinos a los que alcanza una curva cerrada
 
+const FADE_OUT_TIME := 0.18
+
+# Sonido del trazo en reposo; los campos suman a partir de aquí.
+const REST_CUTOFF := 0.35
+const REST_REVERB := 0.15
+const REST_EXPRESSION := 0.55
+# Mientras se dibuja, la presión recorre estos márgenes.
+const LIVE_CUTOFF := Vector2(0.25, 0.80)
+const LIVE_EXPRESSION := Vector2(0.25, 1.0)
+const LIVE_TIME := 0.04 # Constantes de tiempo, en segundos
+const PAN_TIME := 0.08
+const SETTLE_TIME := 0.35
+
 var layer_id := -1
+var pattern_id := 0
+var is_sounding := false ## Tiene ya su capa en el motor
+var cutoff := REST_CUTOFF
+var expression := REST_EXPRESSION
+var pan := 0.0 ## [-1, 1]
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 
+var _finished := false
+var _rest_pan := 0.0
+var _bounds := Rect2()
 var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
 var _last_pos := Vector2.ZERO
 var _last_pressure := 0.0
@@ -35,6 +58,39 @@ func begin(pos: Vector2, pressure: float) -> void:
 	_control = pos
 	_last_pos = pos
 	_last_pressure = pressure
+	pan = _pan_at(pos.x)
+	cutoff = lerpf(LIVE_CUTOFF.x, LIVE_CUTOFF.y, pressure)
+	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
+
+
+## Cambia el color de toda la cinta.
+func set_pattern(id: int) -> void:
+	pattern_id = id
+	set_instance_shader_parameter(&"flame_color", Palette.FLAME[id])
+	set_instance_shader_parameter(&"edge_color", Palette.EDGE[id])
+
+
+## Lleva sonido y paneo hacia su destino: el lápiz mientras se dibuja, el reposo después.
+func update_sound(delta: float) -> void:
+	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
+	var follow := 1.0 - exp(-delta / PAN_TIME)
+	if _finished:
+		cutoff = lerpf(cutoff, REST_CUTOFF, settle)
+		expression = lerpf(expression, REST_EXPRESSION, settle)
+		pan = lerpf(pan, _rest_pan, follow)
+	else:
+		cutoff = lerpf(cutoff, lerpf(LIVE_CUTOFF.x, LIVE_CUTOFF.y, _last_pressure), settle)
+		expression = lerpf(expression,
+				lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, _last_pressure), settle)
+		pan = lerpf(pan, _pan_at(_last_pos.x), follow)
+
+
+## Se apaga y se libera.
+func fade_out() -> void:
+	var tween := create_tween()
+	tween.tween_method(func(level: float) -> void:
+			set_instance_shader_parameter(&"brightness", level), 1.0, 0.0, FADE_OUT_TIME)
+	tween.tween_callback(queue_free)
 
 
 func extend_to(pos: Vector2, pressure: float) -> void:
@@ -61,14 +117,24 @@ func finish() -> void:
 	_walk_to(_control, _last_pressure)
 	_walk_to(_last_pos, _last_pressure)
 	_rebuild()
+	_finished = true
+	var sum := 0.0
+	_bounds = Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		sum += point.x
+		_bounds = _bounds.expand(point)
+	_rest_pan = _pan_at(sum / points.size())
 
 
 func is_long_enough() -> bool:
-	return points.size() >= MIN_POINTS
+	return (points.size() - 1) * SPACING + points[-1].distance_to(_last_pos) >= MIN_LENGTH
 
 
-## Distancia mínima al trazo en reposo, la misma referencia que usa el shader.
-func distance_to(pos: Vector2) -> float:
+## Distancia mínima al trazo en reposo, la misma referencia que usa el shader. Más allá
+## de `reach` no hace falta precisión y devuelve INF.
+func distance_to(pos: Vector2, reach := INF) -> float:
+	if _finished and reach < INF and not _bounds.grow(reach).has_point(pos):
+		return INF
 	var nearest := INF
 	for i in range(1, points.size()):
 		var closest := Geometry2D.get_closest_point_to_segment(pos, points[i - 1], points[i])
@@ -79,6 +145,10 @@ func distance_to(pos: Vector2) -> float:
 func _draw() -> void:
 	if _mesh.get_surface_count() > 0:
 		draw_mesh(_mesh, null)
+
+
+func _pan_at(x: float) -> float:
+	return clampf(2.0 * x / get_viewport_rect().size.x - 1.0, -1.0, 1.0)
 
 
 func _walk_to(target: Vector2, pressure: float) -> void:

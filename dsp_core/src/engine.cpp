@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include "chroma/denormals.h"
 #include "viola_body_ir.h"
@@ -10,6 +11,20 @@ namespace chroma {
 namespace {
 
 constexpr double kSmoothingSeconds = 0.020;
+constexpr double kPanSmoothingSeconds = 0.050;
+// Más lento: cambiar la profundidad mueve el retardo, y eso también desafina.
+constexpr double kWobbleSmoothingSeconds = 0.150;
+constexpr double kLayerFadeInSeconds = 0.025;
+constexpr double kLayerFadeOutSeconds = 0.030;
+constexpr double kMinJoinSeconds = 0.060; // Restos de nota más cortos no se retoman
+
+constexpr double kTremoloHz = 5.2;
+constexpr float kTremoloDepth = 0.65f;
+// Un retardo que oscila D segundos a f Hz desafina como mucho pi * f * D.
+constexpr double kWobbleHz = 4.3;
+constexpr double kWobbleSeconds = 0.0019; // ~45 cents
+// Cada capa oscila a un ritmo algo distinto para que no latan todas a la vez.
+constexpr double kLfoSpread = 0.03;
 constexpr double kMinCutoffHz = 350.0;
 constexpr double kMaxCutoffHz = 12000.0;
 constexpr double kFilterQ = 0.9;
@@ -31,6 +46,12 @@ constexpr double kLimiterSmoothingSeconds = 0.001;
 float read_unit(const std::atomic<float>& parameter) noexcept {
     const float value = parameter.load(std::memory_order_relaxed);
     if (!(value > 0.0f)) return 0.0f; // También descarta NaN
+    return std::min(value, 1.0f);
+}
+
+float read_pan(const std::atomic<float>& parameter) noexcept {
+    const float value = parameter.load(std::memory_order_relaxed);
+    if (!(value >= -1.0f)) return value < -1.0f ? -1.0f : 0.0f; // NaN: al centro
     return std::min(value, 1.0f);
 }
 
@@ -59,12 +80,36 @@ void Engine::prepare(double sample_rate, double bpm) {
     for (auto& voice : voices_) voice.synth.prepare(sample_rate);
     body_ir_ = resample_ir(kViolaBodyIR, kViolaBodyIRSampleRate, sample_rate);
     for (float& tap : body_ir_) tap *= kBodyGain;
-    for (auto& layer : layers_) {
+    const auto samples = [sample_rate](double seconds) {
+        return static_cast<std::uint32_t>(std::lround(seconds * sample_rate));
+    };
+    fade_in_samples_ = samples(kLayerFadeInSeconds);
+    fade_out_samples_ = samples(kLayerFadeOutSeconds);
+    wobble_range_ = static_cast<float>(kWobbleSeconds * sample_rate);
+    for (std::size_t i = 0; i < kMaxLayers; ++i) {
+        Layer& layer = layers_[i];
+        // Con el audio detenido no hay nada que fundir.
+        if (layer.has_pending) layer.config = layer.pending;
+        if (layer.state == LayerState::FadingOut) {
+            layer.state = layer.has_pending ? LayerState::On : LayerState::Off;
+        }
+        layer.has_pending = false;
+        layer.join = false;
+        layer.fade_left = 0;
         layer.body.prepare(body_ir_);
         layer.filter.reset();
+        layer.wobble_line.prepare(sample_rate, kWobbleSeconds);
+        const double spread = 1.0 + kLfoSpread * (static_cast<double>(i % 5) - 2.0);
+        layer.tremolo_lfo.prepare(sample_rate, kTremoloHz * spread);
+        layer.wobble_lfo.prepare(sample_rate, kWobbleHz * spread);
         layer.cutoff.prepare(sample_rate, kSmoothingSeconds);
         layer.send.prepare(sample_rate, kSmoothingSeconds);
         layer.expression.prepare(sample_rate, kSmoothingSeconds);
+        layer.tremolo.prepare(sample_rate, kSmoothingSeconds);
+        layer.wobble.prepare(sample_rate, kWobbleSmoothingSeconds);
+        layer.left.prepare(sample_rate, kPanSmoothingSeconds);
+        layer.right.prepare(sample_rate, kPanSmoothingSeconds);
+        read_modulation(i, true);
         layer.next_event = 0;
         layer.loop = 0;
         schedule(layer);
@@ -77,7 +122,6 @@ void Engine::prepare(double sample_rate, double bpm) {
     limiter_release_ = coefficient(kLimiterReleaseSeconds);
     limiter_smoothing_ = coefficient(kLimiterSmoothingSeconds);
     limiter_gain_ = 1.0f;
-    read_modulation(true);
     note_counter_ = 0;
     control_phase_ = 0;
     was_playing_ = false;
@@ -87,14 +131,28 @@ void Engine::prepare(double sample_rate, double bpm) {
 
 bool Engine::set_layer(std::size_t index, const LayerConfig& config) noexcept {
     if (index >= kMaxLayers || config.pattern.size() == 0 || config.max_polyphony < 1) return false;
-    clear_layer(index);
+    if (layers_[index].state == LayerState::Off) {
+        start_layer(index, config);
+    } else {
+        clear_layer(index);
+        layers_[index].pending = config;
+        layers_[index].has_pending = true;
+    }
+    return true;
+}
+
+void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept {
     Layer& layer = layers_[index];
     layer.config = config;
-    layer.active = true;
+    layer.state = LayerState::On;
+    layer.join = true;
+    layer.fade_length = fade_in_samples_;
+    layer.fade_left = was_playing_ ? fade_in_samples_ : 0;
+    read_modulation(index, true);
+    update_filter(layer);
 
     // Se incorpora en el primer evento que aún no haya pasado.
-    const double beat = clock_.beats();
-    layer.loop = static_cast<std::uint64_t>(beat / config.pattern.length_beats());
+    layer.loop = static_cast<std::uint64_t>(clock_.beats() / config.pattern.length_beats());
     layer.next_event = 0;
     schedule(layer);
     while (layer.next_sample < clock_.position()) {
@@ -104,14 +162,37 @@ bool Engine::set_layer(std::size_t index, const LayerConfig& config) noexcept {
         }
         schedule(layer);
     }
-    return true;
 }
 
 void Engine::clear_layer(std::size_t index) noexcept {
     if (index >= kMaxLayers) return;
-    layers_[index].active = false;
+    Layer& layer = layers_[index];
+    layer.has_pending = false;
+    if (layer.state != LayerState::On) return;
+    layer.state = LayerState::FadingOut;
+    // Si aún estaba entrando, baja desde el nivel que tuviera.
+    const float level = 1.0f - static_cast<float>(layer.fade_left) / static_cast<float>(layer.fade_length);
+    layer.fade_length = fade_out_samples_;
+    layer.fade_left = std::max(
+        1u, static_cast<std::uint32_t>(level * static_cast<float>(fade_out_samples_)));
+}
+
+// La capa ya está en silencio: se limpia y, si hay una sustituta, empieza.
+void Engine::finish_fade(std::size_t index) noexcept {
+    Layer& layer = layers_[index];
+    if (layer.state != LayerState::FadingOut) return;
     for (auto& voice : voices_) {
-        if (voice.layer == index) voice.synth.release();
+        if (voice.layer == index) voice.synth.kill();
+    }
+    layer.state = LayerState::Off;
+    layer.body.clear();
+    layer.filter.reset();
+    layer.wobble_line.clear();
+    layer.tremolo_lfo.reset();
+    layer.wobble_lfo.reset();
+    if (layer.has_pending) {
+        layer.has_pending = false;
+        start_layer(index, layer.pending);
     }
 }
 
@@ -122,22 +203,21 @@ bool Engine::set_bpm(double bpm) noexcept {
     return true;
 }
 
-void Engine::read_modulation(bool snap) noexcept {
-    for (std::size_t i = 0; i < kMaxLayers; ++i) {
-        Layer& layer = layers_[i];
-        const float cutoff = read_unit(modulation_[i].filter_cutoff);
-        const float send = read_unit(modulation_[i].reverb_send);
-        const float expression = read_unit(modulation_[i].expression);
-        if (snap) {
-            layer.cutoff.snap(cutoff);
-            layer.send.snap(send);
-            layer.expression.snap(expression);
-        } else {
-            layer.cutoff.set_target(cutoff);
-            layer.send.set_target(send);
-            layer.expression.set_target(expression);
-        }
-    }
+void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
+    Layer& layer = layers_[layer_index];
+    const LayerModulation& source = modulation_[layer_index];
+    const auto apply = [snap](OnePoleSmoother& smoother, float value) {
+        snap ? smoother.snap(value) : smoother.set_target(value);
+    };
+    apply(layer.cutoff, read_unit(source.filter_cutoff));
+    apply(layer.send, read_unit(source.reverb_send));
+    apply(layer.expression, read_unit(source.expression));
+    apply(layer.tremolo, read_unit(source.tremolo));
+    apply(layer.wobble, read_unit(source.pitch_wobble));
+    // Potencia constante, normalizada para que el centro tenga ganancia 1.
+    const float angle = (read_pan(source.pan) + 1.0f) * 0.25f * std::numbers::pi_v<float>;
+    apply(layer.left, std::numbers::sqrt2_v<float> * std::cos(angle));
+    apply(layer.right, std::numbers::sqrt2_v<float> * std::sin(angle));
 }
 
 void Engine::schedule(Layer& layer) const noexcept {
@@ -165,6 +245,48 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
             ++layer.loop;
         }
         schedule(layer);
+    }
+}
+
+// Retoma a mitad de camino las notas que ya deberían estar sonando. Si el patrón está
+// en un silencio, prolonga la última (o adelanta la primera, si aún no ha sonado
+// ninguna) hasta el siguiente evento: la capa se oye siempre desde el primer momento.
+void Engine::join_pattern(std::size_t layer_index) noexcept {
+    const Layer& layer = layers_[layer_index];
+    const MidiPattern& pattern = layer.config.pattern;
+    const std::uint64_t now = clock_.position();
+    if (now == 0) return; // Arranque desde el principio: no hay nada que retomar
+    const auto shortest = static_cast<std::uint64_t>(kMinJoinSeconds * sample_rate_);
+    const auto play = [&](const PatternEvent& event, double start, std::uint64_t gate) {
+        const int midi =
+            resolve_note(event.note, harmony_.chord_at(start), layer.config.register_base);
+        start_note(layer_index, fold_into_range(midi, layer.config.preset), event.velocity, gate);
+    };
+
+    bool sounding = false;
+    const PatternEvent* latest = nullptr;
+    double latest_start = 0.0;
+    const double loop = std::floor(clock_.beats() / pattern.length_beats());
+    for (std::size_t i = 0; i < pattern.size(); ++i) {
+        const PatternEvent& event = pattern[i];
+        double start = loop * pattern.length_beats() + event.start_beat;
+        if (clock_.sample_at(start) >= now) start -= pattern.length_beats();
+        if (start < 0.0) continue;
+        if (!latest || start >= latest_start) {
+            latest = &event;
+            latest_start = start;
+        }
+        const std::uint64_t end = clock_.sample_at(start + event.duration_beat);
+        if (end < now + shortest) continue;
+        play(event, start, end - now);
+        sounding = true;
+    }
+    if (!latest) {
+        latest = &pattern[layer.next_event];
+        latest_start = static_cast<double>(layer.loop) * pattern.length_beats() + latest->start_beat;
+    }
+    if (!sounding && layer.next_sample >= now + shortest) {
+        play(*latest, latest_start, layer.next_sample - now);
     }
 }
 
@@ -208,13 +330,10 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
                            static_cast<std::uint32_t>(note_counter_));
 }
 
-void Engine::update_filters() noexcept {
-    for (auto& layer : layers_) {
-        if (!layer.active) continue;
-        const double cutoff =
-            kMinCutoffHz * std::pow(kMaxCutoffHz / kMinCutoffHz, layer.cutoff.value());
-        layer.filter.set(cutoff, kFilterQ, sample_rate_);
-    }
+void Engine::update_filter(Layer& layer) const noexcept {
+    const double cutoff =
+        kMinCutoffHz * std::pow(kMaxCutoffHz / kMinCutoffHz, layer.cutoff.value());
+    layer.filter.set(cutoff, kFilterQ, sample_rate_);
 }
 
 // Limitador estéreo enlazado: ataque rápido, recuperación lenta y sin latencia.
@@ -231,11 +350,13 @@ float Engine::master_gain(float left, float right) noexcept {
 }
 
 void Engine::render(float* out, std::uint32_t frames) noexcept {
-    std::array<float, kControlInterval> dry{};
+    std::array<float, kControlInterval> dry_left{};
+    std::array<float, kControlInterval> dry_right{};
     std::array<float, kControlInterval> wet{};
 
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
+        if (layer.state == LayerState::Off) continue;
         std::array<float, kControlInterval> expression;
         for (std::uint32_t n = 0; n < frames; ++n) expression[n] = layer.expression.next();
 
@@ -246,15 +367,26 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
         layer.body.process(buffer.data(), frames);
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
-            const float sample = layer.filter.lowpass(buffer[n]) * expression[n];
-            dry[n] += sample;
+            float sample = layer.filter.lowpass(buffer[n]) * expression[n];
+            sample *= 1.0f - kTremoloDepth * layer.tremolo.next() * layer.tremolo_lfo.next_unipolar();
+            sample = layer.wobble_line.process(
+                sample, ModDelay::kMinDelay +
+                            wobble_range_ * layer.wobble.next() * layer.wobble_lfo.next_unipolar());
+            if (layer.fade_left > 0) {
+                const float left =
+                    static_cast<float>(--layer.fade_left) / static_cast<float>(layer.fade_length);
+                const float level = layer.state == LayerState::FadingOut ? left : 1.0f - left;
+                sample *= level * level * (3.0f - 2.0f * level); // Sin esquinas en los extremos
+            }
+            dry_left[n] += sample * layer.left.next();
+            dry_right[n] += sample * layer.right.next();
             wet[n] += sample * layer.send.next();
         }
     }
 
     for (std::uint32_t n = 0; n < frames; ++n) {
-        float left = dry[n];
-        float right = dry[n];
+        float left = dry_left[n];
+        float right = dry_right[n];
         reverb_.process_add(wet[n], left, right);
         left *= kMasterGain;
         right *= kMasterGain;
@@ -267,29 +399,38 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
 void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
     const ScopedFlushDenormals flush_denormals;
 
-    read_modulation(false);
+    for (std::size_t i = 0; i < kMaxLayers; ++i) read_modulation(i, false);
     const bool playing = playing_.load(std::memory_order_relaxed);
     if (was_playing_ && !playing) {
         for (auto& voice : voices_) voice.synth.release();
     }
+    if (playing && !was_playing_) {
+        for (auto& layer : layers_) layer.join = true;
+    }
     was_playing_ = playing;
 
     while (frames > 0) {
-        if (control_phase_ == 0) update_filters();
-
         std::uint32_t segment = std::min(frames, kControlInterval - control_phase_);
-        if (playing) {
-            for (std::size_t i = 0; i < kMaxLayers; ++i) {
-                if (!layers_[i].active) continue;
-                trigger_due_events(i);
-                const std::uint64_t until_next = layers_[i].next_sample - clock_.position();
-                segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, until_next));
-            }
+        for (std::size_t i = 0; i < kMaxLayers; ++i) {
+            Layer& layer = layers_[i];
+            if (layer.state == LayerState::Off) continue;
+            if (control_phase_ == 0) update_filter(layer);
+            // El final de un fundido coincide siempre con el de un segmento.
+            if (layer.fade_left > 0) segment = std::min(segment, layer.fade_left);
+            if (!playing || layer.state != LayerState::On) continue;
+            if (layer.join) join_pattern(i);
+            layer.join = false;
+            trigger_due_events(i);
+            const std::uint64_t until_next = layer.next_sample - clock_.position();
+            segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, until_next));
         }
 
         render(interleaved_stereo, segment);
 
         if (playing) clock_.advance(segment);
+        for (std::size_t i = 0; i < kMaxLayers; ++i) {
+            if (layers_[i].fade_left == 0) finish_fade(i);
+        }
         control_phase_ = (control_phase_ + segment) % kControlInterval;
         interleaved_stereo += 2 * static_cast<std::size_t>(segment);
         frames -= segment;

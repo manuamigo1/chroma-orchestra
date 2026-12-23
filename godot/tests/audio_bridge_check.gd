@@ -24,7 +24,11 @@ func _check_bridge() -> void:
 	audio.remove_stroke(layer)
 	layer = audio.add_demo_stroke()
 	_check(layer == 0, "remove_stroke libera la capa")
-	audio.update_layer_modulation(layer, 0.5, 0.5, 0.0) # Expresión 0: no suena
+	audio.clear_strokes()
+	for id in 12: # Todas las capas, con los cinco patrones
+		_check(audio.add_stroke(id, id % 5, id / 5.5 - 1.0), "add_stroke %d" % id)
+		audio.set_layer_pan(id, 0.0)
+		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
 
 	await create_timer(0.2).timeout
 	_check(audio.get_clock_beat() == 0.0, "En Stop el reloj no avanza")

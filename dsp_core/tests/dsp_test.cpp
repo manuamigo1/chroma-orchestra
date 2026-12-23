@@ -1,5 +1,5 @@
 // Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
-// Grupos: basico, render, transiciones, voces. Sin grupo se ejecutan todos.
+// Grupos: basico, render, transiciones, voces, capas. Sin grupo se ejecutan todos.
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
 // señal defectuosa a propósito: un detector que nunca falla no demuestra nada.
@@ -27,6 +27,7 @@
 
 #include "chroma/demo_layers.h"
 #include "chroma/engine.h"
+#include "chroma/stroke_patterns.h"
 #include "viola_body_ir.h"
 
 // --- Contador de asignaciones ----------------------------------------------
@@ -645,6 +646,9 @@ void test_clicks(const std::vector<float>& reference) {
         e.modulation(0).filter_cutoff = value;
         e.modulation(0).reverb_send = value;
         e.modulation(0).expression = 0.4f + 0.6f * value;
+        e.modulation(0).tremolo = value;
+        e.modulation(0).pitch_wobble = value;
+        e.modulation(0).pan = value;
         e.set_playing(step % 100 < 85);
     });
     check_no_clicks(jumps, "Clicks: saltos 0/1 de modulacion y play/stop repetidos");
@@ -692,6 +696,9 @@ void test_transitions() {
                     engine->modulation(0).filter_cutoff = value;
                     engine->modulation(0).reverb_send = value;
                     engine->modulation(0).expression = 0.2f + 0.8f * value;
+                    engine->modulation(0).tremolo = value;
+                    engine->modulation(0).pitch_wobble = value;
+                    engine->modulation(0).pan = 2.0f * value - 1.0f;
                 };
                 set(from);
                 std::vector<float> out(2 * (at + 1));
@@ -718,6 +725,9 @@ void test_bad_modulation() {
         e.modulation(0).filter_cutoff = value;
         e.modulation(0).reverb_send = value;
         e.modulation(0).expression = value;
+        e.modulation(0).tremolo = value;
+        e.modulation(0).pitch_wobble = value;
+        e.modulation(0).pan = value;
     });
     check(all_finite(out) && peak(out) < 1.0f, "Robustez: modulacion NaN, Inf o fuera de rango",
           text("pico %.3f", peak(out)));
@@ -848,6 +858,329 @@ bool write_wav(const std::string& path, const std::vector<float>& stereo) {
     return !file.fail();
 }
 
+// --- Capas: paneo, FX, altas y bajas en marcha, patrones -------------------------
+
+// Nota sostenida de timbre estable: aísla los efectos de capa.
+LayerConfig sustained_layer() {
+    LayerConfig layer;
+    layer.preset = plain_viola();
+    layer.pattern = MidiPattern(Mode::AMinor, 64.0);
+    layer.pattern.add({0.0, 63.0, {}, 0.8f});
+    return layer;
+}
+
+std::unique_ptr<Engine> make_layer_engine(const LayerConfig& layer) {
+    auto engine = std::make_unique<Engine>();
+    engine->prepare();
+    engine->modulation(0).reverb_send = 0.0f; // Antes de crear la capa: parte ya de aquí
+    engine->set_layer(0, layer);
+    engine->set_playing(true);
+    return engine;
+}
+
+void test_pan() {
+    const auto levels = [](float pan) {
+        auto engine = make_layer_engine(sustained_layer());
+        engine->modulation(0).pan = pan;
+        const auto out = render(*engine, 48000, {256});
+        return std::pair{rms(channel(out, 0), 0.5, 1.0), rms(channel(out, 1), 0.5, 1.0)};
+    };
+    const auto [centre_l, centre_r] = levels(0.0f);
+    const double reference = std::hypot(centre_l, centre_r);
+    double worst = 0.0;
+    for (const float pan : {-1.0f, -0.6f, -0.2f, 0.3f, 0.7f, 1.0f}) {
+        const auto [l, r] = levels(pan);
+        worst = std::max(worst, std::abs(db(std::hypot(l, r) / reference)));
+    }
+    const auto [left_l, left_r] = levels(-1.0f);
+    const auto [right_l, right_r] = levels(1.0f);
+    check(std::abs(db(centre_l / centre_r)) < 0.01 && worst < 0.05, "Paneo: potencia constante",
+          text("desvio maximo %.3f dB", worst));
+    check(left_r < 1.0e-4 * left_l && right_l < 1.0e-4 * right_r, "Paneo: los extremos quedan en un solo canal");
+}
+
+void test_layer_fx() {
+    const auto run = [](float tremolo, float wobble) {
+        auto engine = make_layer_engine(sustained_layer());
+        engine->modulation(0).tremolo = tremolo;
+        engine->modulation(0).pitch_wobble = wobble;
+        return channel(render(*engine, 3 * 48000, {256}), 0);
+    };
+    const auto dry = run(0.0f, 0.0f);
+
+    // Trémolo: nivel en ventanas de 10 ms, respecto a la señal seca.
+    const auto trembling = run(1.0f, 0.0f);
+    double low = 1.0e9, high = 0.0;
+    int valleys = 0;
+    double before = 0.0, last = 0.0;
+    for (double t = 1.0; t < 2.95; t += 0.010) {
+        const double level = rms(trembling, t, t + 0.010) / rms(dry, t, t + 0.010);
+        low = std::min(low, level);
+        high = std::max(high, level);
+        if (last < 0.6 && last < before && last <= level) ++valleys;
+        before = last;
+        last = level;
+    }
+    check(std::abs(low - 0.35) < 0.03 && std::abs(high - 1.0) < 0.03 && valleys >= 9 && valleys <= 11,
+          "Tremolo: oscila entre el 35 y el 100 % a unos 5 Hz",
+          text("%.0f-%.0f %%, %d valles en 1.95 s", 100 * low, 100 * high, valleys));
+
+    // Wobble: afinación instantánea por avance de fase de la fundamental (La3).
+    const auto swing = [](const std::vector<float>& x) {
+        double lowest = 1.0e9, highest = -1.0e9, sum = 0.0;
+        int count = 0;
+        for (double t = 1.0; t < 2.9; t += 0.010, ++count) {
+            const std::size_t hop = 480, window = 1920;
+            const auto from = static_cast<std::size_t>(t * kSampleRate);
+            const auto a = project(x.data() + from, window, 220.0, kSampleRate, t);
+            const auto b = project(x.data() + from + hop, window, 220.0, kSampleRate, t + 0.010);
+            const double offset = cents(220.0 + std::arg(b * std::conj(a)) / (2.0 * std::numbers::pi * 0.010), 220.0);
+            lowest = std::min(lowest, offset);
+            highest = std::max(highest, offset);
+            sum += offset;
+        }
+        return std::array{lowest, highest, sum / count};
+    };
+    const auto still = swing(dry), bent = swing(run(0.0f, 1.0f));
+    check(std::abs(still[0]) < 0.5 && std::abs(still[1]) < 0.5, "Wobble: a cero no altera la afinacion",
+          text("%+.2f a %+.2f cents", still[0], still[1]));
+    check(bent[0] < -30 && bent[0] > -50 && bent[1] > 30 && bent[1] < 50 && std::abs(bent[2]) < 4.0,
+          "Wobble: a fondo oscila unos 45 cents sin desafinar la media",
+          text("%+.1f a %+.1f cents, media %+.1f", bent[0], bent[1], bent[2]));
+}
+
+// Muestras desde `from` hasta que el nivel (ventanas de 1 ms) supera el umbral.
+int onset_after(const std::vector<float>& x, std::size_t from, double threshold) {
+    for (std::size_t i = from; i + 48 <= x.size(); i += 48) {
+        double sum = 0.0;
+        for (std::size_t n = i; n < i + 48; ++n) sum += static_cast<double>(x[n]) * x[n];
+        if (std::sqrt(sum / 48) > threshold) return static_cast<int>(i - from);
+    }
+    return static_cast<int>(x.size());
+}
+
+void test_join() {
+    // Cada patrón, tocado en 16 momentos distintos del ciclo: debe oírse enseguida.
+    int slowest = 0, slowest_pattern = -1;
+    for (int id = 0; id < kStrokePatternCount; ++id) {
+        for (int k = 0; k < 16; ++k) {
+            auto engine = std::make_unique<Engine>();
+            engine->prepare();
+            engine->set_playing(true);
+            // Sin capas el reloj avanza igual; 0.37 evita caer siempre en un ataque.
+            const auto at = static_cast<std::uint32_t>((k * 0.37 + 0.11) * 24000);
+            render(*engine, at, {512});
+            engine->set_layer(0, viola_pattern_layer(id));
+            const int onset = onset_after(channel(render(*engine, 24000, {512}), 0), 0, 0.002);
+            if (onset > slowest) {
+                slowest = onset;
+                slowest_pattern = id;
+            }
+        }
+    }
+    check(slowest < 0.090 * kSampleRate, "Capas: al tocar suenan enseguida, en cualquier punto del ciclo",
+          text("la mas lenta, %.0f ms (patron %d)", 1000.0 * slowest / kSampleRate, slowest_pattern));
+
+    // Entrar tarde no cambia la fase: el siguiente ataque cae donde siempre.
+    LayerConfig layer = sustained_layer();
+    layer.pattern = MidiPattern(Mode::AMinor, 4.0);
+    layer.pattern.add({0.0, 0.5, {}, 0.8f});
+    layer.pattern.add({2.0, 1.0, {}, 0.8f});
+    auto late = std::make_unique<Engine>();
+    late->prepare();
+    late->set_playing(true);
+    render(*late, 9000, {512});
+    late->set_layer(0, layer); // El beat 2 es la muestra 48000
+    render(*late, 48000, {1}, {});
+    check(late->feedback().beat_position.load() == 57000.0 / 24000.0 && late->feedback().active_voices.load() >= 1,
+          "Capas: entrar en marcha no mueve el reloj");
+}
+
+// Añade, quita y sustituye capas en plena marcha, con todos los FX en movimiento.
+void busy_session(Engine& engine, std::uint32_t frame) {
+    const std::uint32_t step = frame / kGrid;
+    for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+        const auto phase = static_cast<float>(step) * 0.05f + static_cast<float>(l);
+        const auto wave = [&](float rate) { return 0.5f + 0.5f * std::sin(phase * rate); };
+        engine.modulation(l).filter_cutoff = wave(1.0f);
+        engine.modulation(l).reverb_send = 0.6f * wave(0.7f);
+        engine.modulation(l).expression = 0.4f + 0.6f * wave(1.3f);
+        engine.modulation(l).tremolo = wave(0.9f);
+        engine.modulation(l).pitch_wobble = wave(0.6f);
+        engine.modulation(l).pan = 2.0f * wave(0.4f) - 1.0f;
+    }
+    if (step < 12) engine.set_layer(step, viola_pattern_layer(static_cast<int>(step) % kStrokePatternCount));
+    if (step >= 100 && step % 37 == 0) engine.clear_layer(step % 12);
+    if (step >= 100 && step % 41 == 0) engine.set_layer(step % 12, viola_pattern_layer(static_cast<int>(step) % 5));
+    // Borrar y volver a pintar en el mismo sitio, con el fundido a medias.
+    if (step == 300) engine.clear_layer(3);
+    if (step == 301) engine.set_layer(3, viola_pattern_layer(4));
+    if (step == 500) engine.set_playing(false);
+    if (step == 540) engine.set_playing(true);
+}
+
+std::unique_ptr<Engine> make_empty_engine() {
+    auto engine = std::make_unique<Engine>();
+    engine->prepare();
+    engine->set_playing(true);
+    return engine;
+}
+
+void test_live_layers() {
+    const auto run = [](const std::vector<std::uint32_t>& blocks) {
+        return render(*make_empty_engine(), kRenderFrames, blocks, busy_session);
+    };
+    const auto reference = run({512});
+    const auto differing = [&](const std::vector<float>& other) {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < other.size(); ++i) count += other[i] != reference[i];
+        return count;
+    };
+    const std::size_t by_64 = differing(run({64})), irregular = differing(run({1, 37, 211, 480, 7, 128}));
+    check(by_64 == 0 && irregular == 0, "Capas: 12 con FX, altas y bajas, identico con bloques de 64, 512 e irregulares",
+          text("%zu y %zu muestras distintas", by_64, irregular));
+    check(all_finite(reference) && peak(reference) < 1.0f, "Capas: sin NaN/Inf ni clipping",
+          text("pico %.2f dBFS", db(peak(reference))));
+    check_no_clicks(reference, "Clicks: altas, bajas y sustituciones en marcha");
+
+    // Prueba fina, como en las transiciones: el evento no debe crear ningún escalón.
+    // Se quita, se añade o se sustituye una capa junto a otra que suena.
+    double worst = 0.0, tail = 0.0;
+    for (std::uint32_t at = 24000; at < 24400; at += 29) {
+        const auto play = [&](int action) {
+            auto engine = make_layer_engine(sustained_layer());
+            engine->set_playing(true);
+            if (action == 2) engine->modulation(1).pan = 1.0f;
+            render(*engine, at, {512});
+            if (action == 1) engine->clear_layer(0);
+            if (action == 2) engine->set_layer(1, sustained_layer());
+            if (action == 3) engine->set_layer(0, viola_pattern_layer(2));
+            return channel(render(*engine, 9600, {512}), 1);
+        };
+        const auto steady = play(0);
+        for (const int action : {1, 2, 3}) {
+            const auto changed = play(action);
+            double previous = 0.0;
+            for (std::size_t i = 0; i < 2400; ++i) { // La diferencia tampoco puede saltar después
+                const double difference = static_cast<double>(changed[i]) - steady[i];
+                if (i < 200) worst = std::max(worst, std::abs(difference - previous) / peak(steady));
+                previous = difference;
+            }
+            if (action == 1) tail = std::max(tail, static_cast<double>(std::abs(changed[1500])));
+        }
+    }
+    check(worst < 0.01, "Transiciones: quitar, anadir o sustituir una capa no crea escalones",
+          text("salto maximo %.3f %% del pico (limite 1 %%)", 100 * worst));
+    check(tail == 0.0, "Capas: 30 ms despues de quitarla no queda nada", text("%.6f", tail));
+
+    // Borrar mientras aún entra, y borrar una sustituta en espera.
+    auto engine = make_empty_engine();
+    render(*engine, 9600, {512});
+    engine->set_layer(0, sustained_layer());
+    render(*engine, 480, {480});
+    engine->set_layer(0, viola_pattern_layer(1));
+    render(*engine, 240, {240});
+    engine->clear_layer(0);
+    render(*engine, 4800, {512});
+    const auto after = render(*engine, 4800, {512});
+    check(engine->feedback().active_voices.load() == 0 && peak(after) < 0.01f,
+          "Capas: borrar una capa a medio entrar la calla");
+}
+
+void test_patterns() {
+    const HarmonyEngine harmony;
+    bool fits = true, legal = true;
+    std::array<double, kStrokePatternCount> centre{};
+    std::string ranges;
+    for (int id = 0; id < kStrokePatternCount; ++id) {
+        const LayerConfig layer = viola_pattern_layer(id);
+        int low = 127, high = 0;
+        double weight = 0.0;
+        for (std::size_t i = 0; i < layer.pattern.size(); ++i) {
+            const PatternEvent& event = layer.pattern[i];
+            const Chord& chord = harmony.chord_at(event.start_beat);
+            const int midi = resolve_note(event.note, chord, layer.register_base);
+            low = std::min(low, midi);
+            high = std::max(high, midi);
+            centre[static_cast<std::size_t>(id)] += midi * event.duration_beat;
+            weight += event.duration_beat;
+            const int interval = ((midi - chord.root_pc) % 12 + 12) % 12;
+            legal &= std::find(chord.scale.begin(), chord.scale.end(), interval) != chord.scale.end();
+        }
+        centre[static_cast<std::size_t>(id)] /= weight;
+        fits &= layer.pattern.size() > 0 && low >= kViola.lowest_midi && high <= kViola.highest_midi;
+        ranges += text(" %d-%d", low, high);
+    }
+    bool ordered = true;
+    for (std::size_t i = 1; i < centre.size(); ++i) ordered &= centre[i] > centre[i - 1] + 3.0;
+    check(fits && legal, "Patrones: en la tesitura de la viola y en la escala de cada acorde", "MIDI" + ranges);
+    check(ordered, "Patrones: registros escalonados",
+          text("centros %.0f, %.0f, %.0f, %.0f, %.0f", centre[0], centre[1], centre[2], centre[3], centre[4]));
+    check(viola_pattern_layer(-1).pattern.size() == 0 && viola_pattern_layer(5).pattern.size() == 0,
+          "Patrones: un id desconocido se rechaza");
+
+    for (int id = 0; id < kStrokePatternCount; ++id) {
+        auto engine = make_empty_engine();
+        engine->set_layer(0, viola_pattern_layer(id));
+        const auto out = render(*engine, kRenderFrames, {512});
+        std::printf("[INFO] Patron %d: %.1f dBFS RMS, pico %.1f dBFS\n", id,
+                    db(rms(channel(out, 0), 0.0, 8.0)), db(peak(out)));
+    }
+}
+
+void test_full_canvas(const std::string& wav_path) {
+    // Peor caso real: 12 trazos. Primero variados y luego los 12 con el colchón.
+    for (const bool pads : {false, true}) {
+        auto engine = make_empty_engine();
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine->set_layer(l, viola_pattern_layer(pads ? 1 : static_cast<int>(l) % kStrokePatternCount));
+            engine->modulation(l).filter_cutoff = 1.0f;
+            engine->modulation(l).reverb_send = 0.6f;
+            engine->modulation(l).expression = 1.0f;
+            engine->modulation(l).tremolo = 0.5f;
+            engine->modulation(l).pitch_wobble = 0.5f;
+            engine->modulation(l).pan = static_cast<float>(l) / 5.5f - 1.0f;
+        }
+        int most = 0;
+        const auto begin = std::chrono::steady_clock::now();
+        const auto out = render(*engine, kRenderFrames, {256}, [&](Engine& e, std::uint32_t) {
+            most = std::max(most, e.feedback().active_voices.load());
+        });
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+        // Por encima de 0.7 actúa la saturación: debe ser algo excepcional.
+        const auto hot = std::count_if(out.begin(), out.end(), [](float v) { return std::abs(v) > 0.7f; });
+        const double saturated = 100.0 * static_cast<double>(hot) / static_cast<double>(out.size());
+        check(all_finite(out) && peak(out) < 0.98f && saturated < 0.1,
+              pads ? "Lienzo lleno: 12 colchones a fondo, techo limpio" : "Lienzo lleno: 12 trazos variados a fondo, techo limpio",
+              text("pico %.2f dBFS, saturado el %.3f %%, %d voces, %.1f %% de un nucleo", db(peak(out)), saturated,
+                   most, 100.0 * elapsed.count() / 8.0));
+        check(most <= static_cast<int>(Engine::kMaxVoices), "  dentro de las 24 voces");
+        check_no_clicks(out, "  sin clicks");
+    }
+
+    // Para escuchar: los cinco papeles entran uno a uno y al final se agita el gesto.
+    auto engine = make_empty_engine();
+    const float pans[] = {0.0f, -0.35f, 0.5f, 0.2f, -0.6f};
+    const auto out = render(*engine, 28 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+        const double t = frame / kSampleRate;
+        for (int id = 0; id < kStrokePatternCount; ++id) {
+            LayerModulation& m = e.modulation(static_cast<std::size_t>(id));
+            const float push = t > 20.0 ? static_cast<float>(0.5 - 0.5 * std::cos((t - 20.0) * 1.57)) : 0.0f;
+            m.pan = pans[id];
+            m.filter_cutoff = 0.35f + 0.5f * push;
+            m.reverb_send = 0.15f + 0.4f * push;
+            m.expression = 0.55f + 0.4f * push;
+            m.tremolo = 0.7f * push;
+            m.pitch_wobble = 0.8f * push;
+            if (frame == static_cast<std::uint32_t>(id * 187) * kGrid) {
+                e.set_layer(static_cast<std::size_t>(id), viola_pattern_layer(id));
+            }
+        }
+        if (t >= 27.0) e.set_playing(false);
+    });
+    check(write_wav(wav_path, out), "WAV: los cinco patrones, 28 s", wav_path);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -864,7 +1197,8 @@ int main(int argc, char** argv) {
 
     const std::string group = argc > 2 ? argv[2] : "";
     const auto runs = [&](const char* name) { return group.empty() || group == name; };
-    if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces")) {
+    if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces") &&
+        !runs("capas")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -896,6 +1230,15 @@ int main(int argc, char** argv) {
     }
     if (runs("transiciones")) test_transitions();
     if (runs("voces")) test_voice_limit();
+    if (runs("capas")) {
+        test_pan();
+        test_layer_fx();
+        test_join();
+        test_live_layers();
+        test_patterns();
+        const auto slash = wav_path.find_last_of("/\\") + 1; // 0 si no hay carpeta
+        test_full_canvas(wav_path.substr(0, slash) + "test_capas.wav");
+    }
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
           text("%d operaciones", g_memory_ops.load()));

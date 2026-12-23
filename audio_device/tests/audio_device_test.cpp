@@ -18,6 +18,7 @@
 #include "chroma/audio_device.h"
 #include "chroma/demo_layers.h"
 #include "chroma/spsc_queue.h"
+#include "chroma/stroke_patterns.h"
 
 namespace {
 std::atomic<bool> g_count_memory{false};
@@ -130,6 +131,20 @@ void test_commands() {
         full &= audio.add_stroke(viola_demo_layer()) == i;
     }
     check(full && audio.add_stroke(viola_demo_layer()) == -1, "Slots: 12 capas como maximo");
+
+    audio.set_playing(true);
+    pump(audio, 24000);
+    check(!audio.add_stroke(3, viola_pattern_layer(0)) && !audio.add_stroke(12, viola_pattern_layer(0)) &&
+              !audio.add_stroke(-1, viola_pattern_layer(0)),
+          "Capas: rechaza una ocupada o fuera de rango");
+    const bool cleared = audio.clear_strokes() && !audio.modulation(0) && !audio.modulation(11);
+    const bool again = audio.add_stroke(7, viola_pattern_layer(2), -0.5f);
+    check(cleared && again && audio.modulation(7)->pan == -0.5f && !audio.modulation(0),
+          "Capas: clear_strokes las libera y se elige una concreta con su paneo");
+    pump(audio, 4800);
+    check(audio.feedback().active_voices.load() >= 1 && audio.feedback().active_voices.load() <= 2,
+          "Capas: tras limpiar solo suena la nueva");
+    audio.set_playing(false);
     check(g_memory_ops == 0, "Memoria: cero asignaciones en render(), comandos incluidos");
 }
 

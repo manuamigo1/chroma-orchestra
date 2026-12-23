@@ -5,6 +5,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "chroma/demo_layers.h"
+#include "chroma/stroke_patterns.h"
 
 using namespace godot;
 
@@ -34,18 +35,37 @@ int AudioBridge::add_demo_stroke() {
     return layer;
 }
 
+bool AudioBridge::add_stroke(int layer_id, int pattern_id, float pan) {
+    ERR_FAIL_INDEX_V_MSG(pattern_id, chroma::kStrokePatternCount, false, "El patron no existe.");
+    ERR_FAIL_COND_V_MSG(!audio_->add_stroke(layer_id, chroma::viola_pattern_layer(pattern_id), pan),
+                        false, "La capa no existe, esta ocupada o la cola de audio esta llena.");
+    return true;
+}
+
+void AudioBridge::clear_strokes() {
+    ERR_FAIL_COND_MSG(!audio_->clear_strokes(), "Cola de audio llena: orden descartada.");
+}
+
+void AudioBridge::set_layer_pan(int layer_id, float pan) {
+    chroma::LayerModulation* modulation = audio_->modulation(layer_id);
+    ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
+    modulation->pan.store(pan, std::memory_order_relaxed);
+}
+
 void AudioBridge::remove_stroke(int layer_id) {
     ERR_FAIL_COND_MSG(!audio_->remove_stroke(layer_id),
                       "La capa no existe o la cola de audio esta llena.");
 }
 
 void AudioBridge::update_layer_modulation(int layer_id, float cutoff, float reverb_send,
-                                          float expression) {
+                                          float expression, float tremolo, float pitch_wobble) {
     chroma::LayerModulation* modulation = audio_->modulation(layer_id);
     ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
     modulation->filter_cutoff.store(cutoff, std::memory_order_relaxed);
     modulation->reverb_send.store(reverb_send, std::memory_order_relaxed);
     modulation->expression.store(expression, std::memory_order_relaxed);
+    modulation->tremolo.store(tremolo, std::memory_order_relaxed);
+    modulation->pitch_wobble.store(pitch_wobble, std::memory_order_relaxed);
 }
 
 double AudioBridge::get_clock_beat() const {
@@ -59,7 +79,12 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("add_demo_stroke"), &AudioBridge::add_demo_stroke);
     ClassDB::bind_method(D_METHOD("remove_stroke", "layer_id"), &AudioBridge::remove_stroke);
     ClassDB::bind_method(
-        D_METHOD("update_layer_modulation", "layer_id", "cutoff", "reverb_send", "expression"),
-        &AudioBridge::update_layer_modulation);
+        D_METHOD("update_layer_modulation", "layer_id", "cutoff", "reverb_send", "expression",
+                 "tremolo", "pitch_wobble"),
+        &AudioBridge::update_layer_modulation, DEFVAL(0.0f), DEFVAL(0.0f));
+    ClassDB::bind_method(D_METHOD("add_stroke", "layer_id", "pattern_id", "pan"),
+                         &AudioBridge::add_stroke);
+    ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
+    ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan"), &AudioBridge::set_layer_pan);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
 }
