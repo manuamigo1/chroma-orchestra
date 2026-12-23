@@ -1,0 +1,24 @@
+# dsp_core: sin Godot, sin godot-cpp y sin miniaudio (regla 1 de CLAUDE.md).
+add_library(dsp_core STATIC
+    src/engine.cpp
+    src/reverb.cpp
+)
+target_include_directories(dsp_core PUBLIC include)
+target_compile_features(dsp_core PUBLIC cxx_std_20)
+
+if(MSVC)
+    target_compile_options(dsp_core PRIVATE /W4 /permissive- /utf-8)
+else()
+    target_compile_options(dsp_core PRIVATE -Wall -Wextra)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(dsp_test tests/dsp_test.cpp)
+    target_link_libraries(dsp_test PRIVATE dsp_core)
+    if(MSVC)
+        target_compile_options(dsp_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+
+    file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
+    add_test(NAME dsp_test COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav)
+endif()

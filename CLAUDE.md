@@ -1,58 +1,63 @@
-\# CLAUDE.md — Chroma Orchestra (App de Pintura Musical Generativa)
+# CLAUDE.md — Chroma Orchestra (App de Pintura Musical Generativa)
 
-
-
-\## Visión del proyecto
-
+## Visión del proyecto
 App interactiva de pintura musical multiplataforma (prototipo en escritorio con Wacom Intuos; objetivo final Android e iOS). El usuario dibuja trazos luminosos estilo Flame Painter sobre fondo negro; cada trazo es un objeto vivo vinculado a una capa orquestal generativa sincronizada a un reloj maestro y una armonía global. En modo reproducción, deformar el lienzo manualmente (lápiz/dedo) o con moduladores anclados (remolinos) deforma visualmente solo los trazos cercanos y modula su audio en tiempo real.
 
+## Stack fijo
+- **Gráficos, Input y App:** Godot 4 (renderer `Mobile`, `hdr_2d = true` para Bloom 2D). La versión exacta se fija al instalarlo, antes del Slice 1b; `GODOTCPP_API_VERSION` debe apuntar a esa misma versión (`godot-cpp` 10.0.1 admite 4.3 a 4.8).
+- **Audio y Motor Musical:** C++20 compilado vía CMake. `dsp_core` es una librería autónoma; la GDExtension (`godot-cpp`) la enlaza y usa `miniaudio` para la salida de baja latencia, independiente del hilo gráfico.
+- **Compilador en Windows:** MSVC 2022, generador `Visual Studio 17 2022` x64, siempre mediante `CMakePresets.json`. No usar MinGW ni otras versiones de Visual Studio.
+- **Instrumentos (timbre 100 % sintetizado, cero samples):** Piano, Violín, Viola, Cello, Clarinete, Fagot, Oboe. "Generativo" se refiere al timbre y a la adaptación armónica; los patrones rítmico-melódicos sí pueden ser importados.
 
+## Reglas arquitectónicas innegociables
+1. **Separación estricta de capas:** `dsp_core/` NO puede incluir headers de Godot, `godot-cpp` ni `miniaudio`. Debe compilar y pasar tests unitarios de forma autónoma. El dispositivo de audio vive en un target aparte.
+2. **Audio Real-Time Safe:** Dentro de `process()` y del callback de audio está estrictamente prohibido: `new`, `delete`, `malloc`, `free`, `std::vector::push_back` con realocación, `std::mutex`, syscalls o logs. Toda memoria de voces, patrones y líneas de retardo se pre-asigna al arrancar.
+3. **Comunicación Lock-Free:**
+   - **Eventos discretos (UI → Audio):** crear/borrar trazo, cambiar progresión, etc., EXCLUSIVAMENTE por una cola SPSC lock-free. Un único hilo productor (el principal de Godot).
+   - **Parámetros continuos (UI → Audio):** NUNCA por la cola. Un struct `LayerModulation` por capa con `std::atomic<float>` en `[0.0, 1.0]`: `filter_cutoff`, `reverb_send`, `tremolo`, `pitch_wobble`, `expression`. Solo importa el último valor. El hilo de audio los acota y los suaviza por muestra (one-pole) para evitar *clicks*.
+   - **Canal de vuelta (Audio → UI):** `std::atomic` para la posición del reloj en beats y el número de voces activas.
+   - **Memoria compartida:** slots fijos pre-asignados que se reutilizan. El hilo de audio marca un slot como libre; nunca lo libera con `free`/`delete`.
+4. **Trazos vectoriales, nunca bitmaps:** Cada pincelada es un objeto `MusicalStroke` (spline, grosor, ID de instrumento, patrón rítmico-melódico relativo al acorde). Los efectos visuales se calculan en GPU mediante shaders deformados por un array de hasta 12 `ForceField` (manuales o automáticos). El peso de cada campo sobre cada capa se calcula en CPU con la MISMA fórmula de caída que el shader, según la distancia al trazo; cada `ForceField` declara qué parámetros de `LayerModulation` afecta.
+5. **Presupuesto móvil:**
+   - Máximo 12 capas simultáneas activas y **24 voces activas en total**.
+   - **Robo de voces:** primero la voz en *release* con menor nivel; si no hay, la más antigua. La voz robada se apaga con un fundido de 5 ms, nunca de golpe.
+   - Cada capa tiene FX ligeros de inserción (filtro SVF, trémolo AM, pitch wobble por delay modulado) y envíos (*sends*) a una única Reverb y un único Delay globales compartidos.
+6. **Abstracción de entrada:** Toda interacción pasa por `stylus_input.gd` normalizando ratón, Wacom Intuos, Apple Pencil y pantalla táctil a `(pos, pressure, tilt, velocity, is_down)`.
 
-\## Stack fijo
+## Contrato DSP (`dsp_core`)
+- **Agnóstico del dispositivo:** punto de entrada único `process(float* interleaved_stereo, uint32_t frames)`. El render a `.wav` y el audio en vivo ejecutan exactamente el mismo código.
+- **Formato:** `float32` estéreo intercalado, `sample_rate` variable (48 kHz por defecto) y bloques de tamaño variable. Cambiar el `sample_rate` exige volver a llamar a `prepare()` con el audio detenido.
+- **Tiempo:** el reloj cuenta muestras (sin deriva) y los eventos se disparan con precisión de muestra. El resultado no puede depender del tamaño de bloque.
+- **Denormales:** FTZ/DAZ activo dentro de `process()`.
+- **Tests mínimos:** afinación, cero NaN/Inf/clipping/clicks, invarianza entre bloques de 64 y 512 y cero asignaciones en `process()`.
 
-\- \*\*Gráficos, Input y App:\*\* Godot 4.x (renderer `Mobile`, `hdr\_2d = true` para Bloom 2D).
+## Requisitos de audio móvil (NO implementar hasta el hito móvil)
+- **Interrupciones:** pausar y reanudar limpiamente ante llamadas, alarmas o Siri (`AVAudioSession` / *audio focus*).
+- **Cambios de ruta:** auriculares y Bluetooth pueden cambiar `sample_rate` y tamaño de buffer; hay que reabrir el dispositivo y volver a llamar a `prepare()`.
+- **Segundo plano:** detener el dispositivo al pasar a background y restaurarlo al volver.
+- **Audio nativo de Godot:** desactivarlo (driver `Dummy`) para que no compita por el dispositivo ni por la sesión de audio.
 
-\- \*\*Audio y Motor Musical:\*\* C++20 compilado vía CMake como GDExtension (`godot-cpp`) usando `miniaudio` (header-only) para salida de baja latencia independiente del hilo gráfico.
+## Convenciones de trabajo con Claude Code
+- Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 7 instrumentos a la vez si el hito activo no lo pide.
+- Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
+- Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
+- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`. El render queda en `out/test_viola.wav`.
 
-\- \*\*Instrumentos (100 % generativos, cero samples):\*\* Piano, Violín, Viola, Cello, Clarinete, Fagot, Oboe.
+## Armonía y patrones
+- **La progresión gobierna:** `HarmonyEngine` mantiene un único acorde global. Las progresiones importadas alimentan ese acorde global; no suenan como una capa más.
+- **Patrones relativos:** los patrones de capa NUNCA guardan notas MIDI absolutas. Cada evento es `(start_beat, duration_beat, nota_relativa, velocity)` y el patrón añade `length_beats` y `mode`.
+- **Nota relativa:** `(ref, degree, octave, alteration)`, siempre respecto a la fundamental del acorde activo:
+  - `ChordTone`: `degree` indexa las notas del acorde (0 = fundamental, 1 = tercera, 2 = quinta…).
+  - `ScaleStep`: `degree` cuenta pasos diatónicos en la escala del acorde (0 = fundamental). Para notas de paso.
+- **Modo obligatorio:** cada patrón se etiqueta como `CMajor` o `AMinor`; la carpeta de origen mezcla ambos.
+- **Polifonía:** hasta 6 notas simultáneas por capa desde la arquitectura base, dentro del límite global de voces. Los vientos (Clarinete, Fagot, Oboe) son monofónicos, o *divisi* de 2 como máximo.
 
+## Ingesta MIDI (Unison MIDI Blueprint)
+- **Licencia:** Unison MIDI Blueprint se usa SOLO para prototipado local. Ni los `.mid` ni los patrones derivados se suben al repositorio ni se redistribuyen en una versión pública, que deberá llevar patrones propios o con licencia compatible.
+- **Pipeline offline (`tools/`):** los patrones se importan offline mediante scripts en Python (`mido`), leyendo ÚNICAMENTE las carpetas `01 - C Major - A Minor` (transposición en tiempo real en C++). El script convierte cada nota a su forma relativa según el acorde de origen.
+- **Regla estricta de contexto:** Claude Code NUNCA debe ejecutar `ls -R` ni abrir archivos `.mid` directamente; toda inspección o conversión de la librería se hace mediante scripts Python cortos.
 
-
-\## Reglas arquitectónicas innegociables
-
-1\. \*\*Separación estricta de capas:\*\* `dsp\_core/` NO puede incluir headers de Godot ni de `godot-cpp`. Debe compilar y pasar tests unitarios de forma autónoma.
-
-2\. \*\*Audio Real-Time Safe:\*\* Dentro del callback de `miniaudio` está estrictamente prohibido: `new`, `delete`, `malloc`, `std::vector::push\_back` con realocación, `std::mutex`, syscalls o logs. Toda memoria de voces y líneas de retardo se pre-asigna al arrancar.
-
-3\. \*\*Comunicación Lock-Free:\*\* Godot envía eventos discretos (crear/borrar trazo, cambiar acorde) y parámetros continuos (pesos de `ForceField` por capa en rango `\[0.0, 1.0]`) al hilo de audio EXCLUSIVAMENTE mediante colas SPSC lock-free. Todos los parámetros continuos deben suavizarse por muestra (one-pole smoother) para evitar \*clicks\*.
-
-4\. \*\*Trazos vectoriales, nunca bitmaps:\*\* Cada pincelada es un objeto `MusicalStroke` (spline, grosor, ID de instrumento, patrón rítmico-melódico relativo al acorde). Los efectos visuales se calculan en GPU mediante shaders deformados por un array de hasta 12 `ForceField` (manuales o automáticos).
-
-5\. \*\*Presupuesto móvil:\*\* Máximo 12 capas simultáneas activas. Cada capa tiene FX ligeros de inserción (filtro SVF, trémolo AM, pitch wobble por delay modulado) y envíos (\*sends\*) a una única Reverb y un único Delay globales compartidos.
-
-6\. \*\*Abstracción de entrada:\*\* Toda interacción pasa por `stylus\_input.gd` normalizando ratón, Wacom Intuos, Apple Pencil y pantalla táctil a `(pos, pressure, tilt, velocity, is\_down)`.
-
-
-
-\## Convenciones de trabajo con Claude Code
-
-\- Trabajar siempre por \*\*cortes verticales pequeños\*\*. No generar pantallas, menús ni los 7 instrumentos a la vez si el hito activo no lo pide.
-
-\- Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
-
-\- Cada cambio en `dsp\_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
-
-
-
-\## Hito actual: Slice 1 ("Un trazo, un sonido, una deformación")
-
-\- \[ ] Estructura CMake + `dsp\_core` con `miniaudio`, `MasterClock` (120 BPM), 1 voz de prueba (`BowedStringVoice` simplificada) y rack FX (SVF + Reverb send).
-
-\- \[ ] Puente GDExtension mínimo (`audio\_bridge`) exponiendo `add\_stroke`, `set\_playing` y `update\_layer\_modulation`.
-
-\- \[ ] Escena Godot 4 con fondo negro, Bloom 2D (`hdr\_2d`), dibujo de 1 spline luminosa con presión de Wacom.
-
-\- \[ ] Modo Play + gesto manual de deformación: arrastrar el lápiz sobre el trazo deforma sus vértices en el shader y modula el filtro SVF + envío de reverb de esa capa en tiempo real.
-
-
-
+## Hito actual: Slice 1 ("Un trazo, un sonido, una deformación")
+- [x] **Slice 1a — `dsp_core` offline:** CMake, `MasterClock` (120 BPM), `HarmonyEngine` (La menor), `MidiPattern`, `BowedStringVoice` (viola), SVF, envío a Reverb, `dsp_test` y `test_viola.wav`. Sin Godot ni `miniaudio`.
+- [ ] **Slice 1b — Audio en vivo y puente:** fijar la versión de Godot, target de dispositivo con `miniaudio`, cola SPSC y GDExtension mínima (`audio_bridge`) exponiendo `add_stroke`, `set_playing` y `update_layer_modulation`.
+- [ ] **Slice 1c — Trazo y deformación:** escena Godot con fondo negro, Bloom 2D (`hdr_2d`) y 1 spline luminosa con presión de Wacom. En modo Play, arrastrar el lápiz sobre el trazo deforma sus vértices en el shader y modula el filtro SVF + envío de reverb de esa capa en tiempo real.

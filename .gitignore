@@ -4,3 +4,5 @@ out/
 *.wav
 godot/.godot/
 godot/bin/
+*.mid
+*.midi
