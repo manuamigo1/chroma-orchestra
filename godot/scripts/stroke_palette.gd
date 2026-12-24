@@ -13,7 +13,12 @@ const OWN: Array[PackedColorArray] = [
 	[Color("7436ff"), Color("3d80ff"), Color("ea4cff"), Color("ffd257"), Color("d6e8ff")], # Constelación
 ]
 
-# Las de una escena importada: tonos vecinos del suyo, cada vez más claros.
+## Las de los biomas cuya criatura no viene de una escena propia.
+const CLASSICAL: PackedColorArray = [Color("0f8a62"), Color("58bf4c"), Color("d9b13a"), Color("ffa98a"), Color("fbf6df")]
+const JAZZ: PackedColorArray = [Color("4b39d6"), Color("b0389a"), Color("7d8cff"), Color("ffb02e"), Color("ffe9bd")]
+const POP: PackedColorArray = [Color("e0148c"), Color("ff70b8"), Color("2ecbff"), Color("ffdf4a"), Color("fff2fa")]
+
+# Las de un género sin criatura: tonos vecinos del suyo, cada vez más claros.
 const HUE_STEPS: Array[float] = [-0.28, -0.12, 0.03, 0.20, 0.27]
 const SATURATION: Array[float] = [0.90, 0.95, 0.95, 0.95, 0.60]
 const LIGHTNESS: Array[float] = [0.44, 0.58, 0.68, 0.78, 0.96]

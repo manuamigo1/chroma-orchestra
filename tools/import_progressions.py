@@ -1,6 +1,12 @@
 """Convierte progresiones de acordes MIDI en escenas de Chroma Orchestra.
 
 Uso: python tools/import_progressions.py [--bpm 84] [--out carpeta] [--check] archivo.mid...
+     python tools/import_progressions.py --library <carpeta del pack> [--genre Jazz] [--per-genre 8]
+
+Con --library elige sola unas cuantas progresiones variadas de cada género de GENRE_BPM, mitad
+mayores y mitad menores. Las que ya estén en la carpeta de escenas se conservan, cuentan para
+el total y se reescriben. Repetirlo da siempre lo mismo. Cada elegida pasa por el motor
+(dsp_test, si está compilado en Release): si no puede tocarla o satura, se cambia por otra.
 
 Solo lee la tonalidad de origen (carpetas «01 - C Major - A Minor») y solo abre los archivos
 que se le pasan. Escribe un .chroma-scene por progresión en
@@ -13,8 +19,12 @@ instrumentos lo hace dsp_core (scene_arranger.cpp).
 
 import argparse
 import ctypes
+import os
 import re
+import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import mido
@@ -23,6 +33,16 @@ SOURCE_KEY_FOLDER = "01 - C Major - A Minor"
 GRID = 0.5  # Beats: los acordes cambian en corcheas
 MAX_CHORDS, MAX_TONES, MAX_BEATS = 16, 7, 64  # Los límites de arrange_scene() y make_chord()
 MAX_FILE_BYTES = 1 << 20
+
+# Los .mid no traen tempo. Los géneros de los biomas, con el suyo: los rápidos no pasan de 114
+# para que el arpa y la celesta no se atropellen.
+GENRE_BPM = {
+    "Ambient & Downtempo": 60, "Classical": 72, "Neo-Soul": 78, "Gospel": 84,
+    "Folk": 92, "Jazz": 100, "Pop & Future Pop": 108, "Techno & Melodic Techno": 114,
+}
+DEFAULT_BPM = 84
+PROGRESSIONS_FOLDER = "Chord Progressions"  # Al lado están los acordes sueltos
+ENGINE = Path(__file__).resolve().parent.parent / "build/msvc2022/dsp_core/Release/dsp_test.exe"
 
 DEGREES = {"i": 0, "ii": 1, "iii": 2, "iv": 3, "v": 4, "vi": 5, "vii": 6}
 MAJOR_ROOTS = (0, 2, 4, 5, 7, 9, 11)
@@ -165,8 +185,17 @@ def find_root(notes, hint=None):
     return max(sorted(tones), key=score)
 
 
-def convert(path, bpm):
-    """(texto de la escena, resumen legible, avisos)."""
+def genre_of(path):
+    parts = path.resolve().parts
+    return parts[parts.index(SOURCE_KEY_FOLDER) - 1]
+
+
+def is_minor(path):
+    return "minor" in path.name.lower() or "minor prog" in path.parent.name.lower()
+
+
+def convert(path, bpm=None):
+    """(texto de la escena, resumen legible, avisos). Sin `bpm`, el tempo de su género."""
     if SOURCE_KEY_FOLDER not in path.resolve().parts:
         raise ImportProblem(f"no está en una carpeta «{SOURCE_KEY_FOLDER}»")
     notes, end = read_notes(path)
@@ -176,8 +205,8 @@ def convert(path, bpm):
         raise ImportProblem(f"{len(chords)} acordes: caben {MAX_CHORDS}")
     if total > MAX_BEATS:
         raise ImportProblem(f"{total / 4:g} compases: caben {MAX_BEATS // 4}")
-    minor = "minor" in path.name.lower() or "minor prog" in path.parent.name.lower()
-    genre = path.resolve().parts[path.resolve().parts.index(SOURCE_KEY_FOLDER) - 1]
+    minor, genre = is_minor(path), genre_of(path)
+    bpm = bpm or GENRE_BPM.get(genre, DEFAULT_BPM)
     lines = ["chroma-scene 1", "# Derivado de un pack con licencia: no versionar ni redistribuir",
              f"name {genre} - {path.stem.split('(')[0].strip()}", f"mode {'AMinor' if minor else 'CMajor'}",
              f"bpm {bpm:g}"]
@@ -196,21 +225,111 @@ def convert(path, bpm):
 
 
 def file_name(path):
-    genre = path.resolve().parts[path.resolve().parts.index(SOURCE_KEY_FOLDER) - 1]
-    words = re.findall(r"[a-z0-9]+", f"{genre} {path.stem.split('(')[0]}".lower())
+    words = re.findall(r"[a-z0-9]+", f"{genre_of(path)} {path.stem.split('(')[0]}".lower())
     return "-".join(words) + ".chroma-scene"
+
+
+def beat_by_beat(text):
+    """[(fundamental, {notas})] que suena en cada beat de una escena."""
+    beats, now = {}, 0.0
+    for line in text.splitlines():
+        if line.startswith("chord "):
+            length, root, _, *tones = line.split()[1:]
+            for beat in range(int(-(-now // 1)), int(-(-(now + float(length)) // 1))):
+                beats[beat] = (int(root), frozenset(map(int, tones)))
+            now += float(length)
+    return [beats[beat] for beat in range(int(now))]
+
+
+def distance(first, second):
+    """De 0 (el mismo bucle) a 1. Un bucle suena igual empiece en el compás que empiece."""
+    long, short = sorted((first, second), key=len, reverse=True)
+
+    def apart(a, b):
+        return 0.5 * (a[0] != b[0]) + 0.5 * (1.0 - len(a[1] & b[1]) / len(a[1] | b[1]))
+
+    return min(sum(apart(chord, short[(beat + shift) % len(short)]) for beat, chord in enumerate(long))
+               for shift in range(0, len(short), 4)) / len(long)
+
+
+def pick_varied(loops, chosen, count):
+    """`count` nombres de `loops` ({nombre: beats}) que no se parezcan a los de `chosen` ni entre sí.
+
+    De las más lejanas a lo ya elegido toma la más típica, para no quedarse solo con rarezas."""
+    typical = {name: sum(distance(loop, other) for other in loops.values()) for name, loop in loops.items()}
+    nearest = {name: min((distance(loop, other) for other in chosen), default=1.0) for name, loop in loops.items()}
+    picked = []
+    while len(picked) < count:
+        furthest = max(nearest.values(), default=0.0)
+        if furthest == 0.0:
+            break  # Lo que queda es una copia de lo elegido
+        best = min((name for name in sorted(loops) if nearest[name] >= 0.85 * furthest), key=typical.get)
+        picked.append(best)
+        nearest = {name: min(near, distance(loops[name], loops[best])) for name, near in nearest.items()}
+    return picked
+
+
+def choose_from_library(library, genre, per_genre, out, rejected=()):
+    """Los archivos de un género que se importan: los que ya estaban y los nuevos."""
+    folder = library / genre / SOURCE_KEY_FOLDER / PROGRESSIONS_FOLDER
+    kept, fresh = {}, {False: {}, True: {}}  # Los nuevos, por modo menor
+    for path in sorted(folder.rglob("*.mid")) if folder.is_dir() else ():
+        if path in rejected:
+            continue
+        try:
+            text, _, warnings = convert(path)
+        except (ImportProblem, OSError):
+            continue
+        if (out / file_name(path)).exists():
+            kept[path] = beat_by_beat(text)
+        elif not warnings:  # Hay de sobra sin nada que ajustar
+            fresh[is_minor(path)][path] = beat_by_beat(text)
+    chosen = dict(kept)
+    for minor, quota in ((False, per_genre - per_genre // 2), (True, per_genre // 2)):
+        missing = min(quota - sum(is_minor(path) == minor for path in kept), per_genre - len(chosen))
+        for path in pick_varied(fresh[minor], chosen.values(), missing):
+            chosen[path] = fresh[minor][path]
+    return list(chosen)
+
+
+def engine_plays(engine, path):
+    """Si el motor puede tocar la escena, sin saturar y dentro de sus voces."""
+    with tempfile.TemporaryDirectory() as folder:
+        scene, wav = Path(folder, "x.chroma-scene"), Path(folder, "x.wav")
+        scene.write_text(convert(path)[0], encoding="utf-8", newline="\n")
+        return subprocess.run([str(engine), str(wav), "escena", str(scene)], capture_output=True).returncode == 0
+
+
+def choose_playable(library, genres, per_genre, out, engine):
+    """({género: archivos}, los que el motor rechaza). Sin `engine` no se comprueba nada."""
+    approved, rejected = set(), set()
+    while True:
+        chosen = {genre: choose_from_library(library, genre, per_genre, out, rejected) for genre in genres}
+        unknown = [path for files in chosen.values() for path in files if path not in approved]
+        if engine is None or not unknown:
+            return chosen, sorted(rejected)
+        with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
+            for path, plays in zip(unknown, pool.map(lambda path: engine_plays(engine, path), unknown)):
+                (approved if plays else rejected).add(path)
 
 
 def main(arguments=None):
     for stream in (sys.stdout, sys.stderr):  # Al redirigir, Windows no usa UTF-8
         stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("files", nargs="+", type=Path)
-    parser.add_argument("--bpm", type=float, default=84.0, help="los .mid no traen tempo")
+    parser.add_argument("files", nargs="*", type=Path)
+    parser.add_argument("--library", type=Path, help="carpeta del pack, con una carpeta por género")
+    parser.add_argument("--genre", action="append", choices=GENRE_BPM, help="con --library; se puede repetir")
+    parser.add_argument("--per-genre", type=int, default=8, help="con --library (por defecto, 8)")
+    parser.add_argument("--bpm", type=float, help=f"por defecto, el del género, o {DEFAULT_BPM}")
     parser.add_argument("--out", type=Path, help="por defecto, <Documentos>/Chroma Orchestra/scenes")
     parser.add_argument("--check", action="store_true", help="informa sin escribir")
     options = parser.parse_args(arguments)
-    if not 20 <= options.bpm <= 300:
+    if bool(options.files) == bool(options.library):
+        parser.error("indica archivos .mid o --library, y no las dos cosas")
+    if options.per_genre < 1:
+        parser.error("--per-genre debe ser al menos 1")
+    if options.bpm is not None and not 20 <= options.bpm <= 300:
         parser.error("--bpm debe estar entre 20 y 300")
 
     out = options.out or documents_folder() / "Chroma Orchestra" / "scenes"
@@ -219,8 +338,23 @@ def main(arguments=None):
         print(f"ERROR: {out} está dentro del repositorio Git {repository}. No se escribe nada.", file=sys.stderr)
         return 2
 
-    failures = 0
-    for path in options.files:
+    failures, files = 0, options.files
+    library = {}
+    if options.library:
+        engine = ENGINE if ENGINE.is_file() else None
+        if engine is None:
+            print("aviso: sin dsp_test compilado no se comprueba que el motor pueda tocarlas")
+        library, rejected = choose_playable(options.library, options.genre or list(GENRE_BPM), options.per_genre, out, engine)
+        for path in rejected:
+            left = ", y sigue en la carpeta" if (out / file_name(path)).exists() else ""
+            print(f"[ NO ] {file_name(path)}  el motor no la acepta{left}")
+    for genre, chosen in library.items():
+        if len(chosen) < options.per_genre:
+            failures += 1
+            print(f"[FALLO] {genre}: {len(chosen)} progresiones de {options.per_genre}", file=sys.stderr)
+        files = files + chosen
+    converted = 0
+    for path in files:
         try:
             text, summary, warnings = convert(path, options.bpm)
             if not options.check:
@@ -230,10 +364,11 @@ def main(arguments=None):
             failures += 1
             print(f"[FALLO] {path.name}: {error}", file=sys.stderr)
             continue
+        converted += 1
         print(f"[ OK ] {file_name(path)}  {summary}")
         for warning in warnings:
             print(f"       aviso: {warning}")
-    print(f"{len(options.files) - failures} de {len(options.files)} convertidas" + ("" if options.check else f" en {out}"))
+    print(f"{converted} de {len(files)} convertidas" + ("" if options.check else f" en {out}"))
     return 1 if failures else 0
 
 

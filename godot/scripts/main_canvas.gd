@@ -13,6 +13,7 @@ const VortexField := preload("res://scripts/vortex_field.gd")
 const Vortices := preload("res://scripts/vortices.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
 const SceneStrip := preload("res://ui/scene_strip.gd")
+const Welcome := preload("res://ui/welcome.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const EraserCursor := preload("res://scripts/eraser_cursor.gd")
 const Mode := Toolbar.Mode
@@ -33,6 +34,9 @@ class Erasure:
 @export var stroke_material: ShaderMaterial
 ## Carpeta de escenas importadas; vacía, la de los documentos del usuario.
 @export var scenes_folder := ""
+@export var show_welcome := true
+## Dónde se guarda la última escena de cada bioma.
+@export var memory_path := "user://biomas.cfg"
 
 var _strokes: Array[MusicalStroke] = [] # Terminados, del más antiguo al más reciente
 var _drawing: MusicalStroke
@@ -59,7 +63,7 @@ var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
 var _pool := LayerPool.new()
 var _sent_density := {} # layer_id -> la última que conoce el motor
-var _scenes := {} # id del puente -> SceneLibrary.Entry
+var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
@@ -70,6 +74,7 @@ var _scene := 0 # La que suena
 @onready var _halo: Sprite2D = $Halo
 @onready var _toolbar: Toolbar = %Toolbar
 @onready var _strip: SceneStrip = %SceneStrip
+@onready var _welcome: Welcome = %Welcome
 
 
 func _ready() -> void:
@@ -91,9 +96,14 @@ func _ready() -> void:
 	_toolbar.scenes_pressed.connect(func() -> void:
 			_strip.toggle()
 			_toolbar.show_scenes_open(_strip.is_open))
-	_strip.scene_chosen.connect(_on_scene_chosen)
+	_strip.biome_chosen.connect(_on_biome_chosen)
+	_welcome.chosen.connect(_on_welcome_chosen)
+	_welcome.departed.connect(_on_welcome_departed)
+	_welcome.landed.connect(_strip.land)
+	_welcome.visible = show_welcome
+	_toolbar.visible = not show_welcome
 	_load_scenes()
-	if _audio.start_audio():
+	if _audio.start_audio() and not show_welcome: # Con ella, el reloj espera a que se elija
 		_audio.set_playing(_playing)
 	_toolbar.show_playing(_playing)
 	_show_count()
@@ -115,8 +125,8 @@ func _process(delta: float) -> void:
 	for layer in _pool.layers:
 		_update_layer(layer, delta)
 	_update_scene(delta)
-	_eraser_cursor.update(delta, _active_mode() == Mode.ERASE and (pen.is_down or _stylus.can_hover),
-			_stylus.hover_pos)
+	_eraser_cursor.update(delta, _active_mode() == Mode.ERASE and not _welcome.is_waiting()
+			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos)
 	_update_visuals()
 
 
@@ -312,7 +322,7 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 	_drawing = MusicalStroke.new()
 	_drawing.material = stroke_material
 	$Strokes.add_child(_drawing)
-	_drawing.set_pattern(_pattern_id, _scenes[_scene].palette)
+	_drawing.set_pattern(_pattern_id, _biomes[_scene].palette)
 	_drawing.begin(sample.pos, sample.pressure)
 	if _sound_on_touch:
 		_start_sound(_drawing)
@@ -442,7 +452,7 @@ func _restore(erasure: Erasure) -> void:
 		var stroke := erasure.strokes[i]
 		var layer := erasure.layers[i]
 		_strokes.insert(erasure.places[i], stroke)
-		stroke.restore(_scenes[_scene].palette)
+		stroke.restore(_biomes[_scene].palette)
 		stroke.layer_id = -1
 		if layer == null:
 			continue
@@ -502,16 +512,41 @@ func _on_vortex_removed(vortex: VortexField) -> void:
 
 func _load_scenes() -> void:
 	var folder := scenes_folder if not scenes_folder.is_empty() else SceneLibrary.default_folder()
-	var entries := SceneLibrary.load_all(_audio, folder)
-	for entry in entries:
-		_scenes[entry.id] = entry
-	_strip.setup(entries)
+	var biomes := SceneLibrary.load_all(_audio, folder)
+	for biome in biomes:
+		for id in biome.scenes:
+			_biomes[id] = biome
+	_biomes[_scene].hear(_scene)
+	SceneLibrary.recall(biomes, memory_path)
+	_strip.setup(SceneLibrary.choices(biomes))
+	if show_welcome:
+		_welcome.setup(SceneLibrary.choices(biomes))
 
 
-## Tocar la que ya suena solo sirve para retirar otra que esté en cola.
-func _on_scene_chosen(id: int) -> void:
+## Con el reloj parado la escena entra en el acto, así que lo primero que se pinte ya es suyo.
+func _on_welcome_chosen(biome: SceneLibrary.Biome) -> void:
+	_audio.set_scene(biome.next_scene())
+	_audio.set_playing(_playing)
+
+
+func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
+	_toolbar.visible = true
+	_toolbar.modulate.a = 0.0
+	create_tween().tween_property(_toolbar, "modulate:a", 1.0, 0.4)
+	_strip.toggle()
+	_strip.await_landing(biome)
+	_toolbar.show_scenes_open(true)
+
+
+## Tocar el bioma que ya suena salta a otra de sus escenas o, si hay otro bioma en cola, lo
+## retira. Tocar el que está en cola no hace nada.
+func _on_biome_chosen(biome: SceneLibrary.Biome) -> void:
 	var pending: int = _audio.get_pending_scene()
-	if id != (pending if pending >= 0 else _scene):
+	if biome.scenes.has(pending):
+		return
+	var sounding := biome.scenes.has(_scene)
+	var id := _scene if sounding and pending >= 0 else biome.next_scene()
+	if pending >= 0 or id != _scene:
 		_audio.set_scene(id)
 
 
@@ -520,9 +555,15 @@ func _update_scene(delta: float) -> void:
 	var active: int = _audio.get_active_scene()
 	var pending: int = _audio.get_pending_scene()
 	if active != _scene:
+		var before: SceneLibrary.Biome = _biomes[_scene]
 		_scene = active
-		_recolor(_scenes[active].palette)
-	_strip.update(delta, _audio.get_clock_beat(), _playing, active, pending)
+		_biomes[active].hear(active)
+		SceneLibrary.remember(_biomes[active], active, memory_path)
+		if _biomes[active] != before:
+			_recolor(_biomes[active].palette)
+	var beat: float = _audio.get_clock_beat()
+	_strip.update(delta, beat, _playing, active, pending)
+	_welcome.update(delta, fposmod(beat, 1.0) if _playing else -1.0, _strip.landing_center())
 
 
 ## Los trazos siguen vivos y toman los colores nuevos en una ola que sale de la tarjeta.
@@ -559,7 +600,7 @@ func _update_visuals() -> void:
 	stroke_material.set_shader_parameter("beat_pulse", pulse)
 	_toolbar.show_pulse(pulse)
 	var pending: int = _audio.get_pending_scene()
-	_toolbar.show_queued_scene(_scenes[pending].body if pending >= 0 else Color.TRANSPARENT, pulse)
+	_toolbar.show_queued_scene(_biomes[pending].body if pending >= 0 else Color.TRANSPARENT, pulse)
 	_upload_fields()
 
 	_halo.position = _manual_field.position + _manual_field.drag

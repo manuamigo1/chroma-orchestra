@@ -1,7 +1,8 @@
 extends Control
-## Tarjeta de una escena. La criatura duerme en reposo, se despierta al acercar el lápiz,
-## salta con el pulso mientras espera en cola y se mece mientras su escena suena.
-## El dibujo es de shaders/scenes/; aquí solo se anima. El ratón lo gestiona scene_strip.gd.
+## Tarjeta de un bioma. La criatura duerme en reposo, se despierta al acercar el lápiz,
+## salta con el pulso mientras espera en cola y se mece mientras suena una escena suya.
+## El dibujo es de shaders/scenes/; aquí solo se anima. El ratón lo gestiona quien la muestra:
+## scene_strip.gd o, ampliada, welcome.gd.
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 
@@ -18,9 +19,10 @@ const SPRING_DAMPING := 15.0
 const ENTER_KICK := 2.6 # Impulso del muelle al entrar la escena
 const MAX_STEP := 1.0 / 60.0 # s; un tirón de fotogramas no debe disparar el muelle
 
-var entry: SceneLibrary.Entry
+var biome: SceneLibrary.Biome
 var hovered := false
 var pressed := false
+var peeking := false ## Abre los ojos sin que nadie se acerque
 var is_active := false
 var is_queued := false
 var fade := 1.0 ## Al abrir la tira y en sus bordes
@@ -30,6 +32,7 @@ var _title := Control.new()
 var _font: Font
 var _pill := StyleBoxFlat.new()
 
+var _zoom := 1.0
 var _hover := 0.0
 var _active := 0.0
 var _queued := 0.0
@@ -42,24 +45,37 @@ var _blink := randf_range(0.5, 4.0)
 var _shown_title := Vector4(-1.0, 0.0, 0.0, 0.0)
 
 
-func setup(scene: SceneLibrary.Entry, font: Font) -> void:
-	entry = scene
+func setup(shown: SceneLibrary.Biome, font: Font) -> void:
+	biome = shown
 	_font = font
 	size = SIZE
 	mouse_filter = MOUSE_FILTER_IGNORE
-	_material.shader = entry.shader
+	_material.shader = biome.shader
 	material = _material
 	_material.set_shader_parameter("quad_size", QUAD)
 	for part: String in ["body", "shade", "sky_top", "sky_bottom"]:
-		var color: Color = entry.get(part)
+		var color: Color = biome.get(part)
 		_material.set_shader_parameter(part, Vector3(color.r, color.g, color.b))
-	_material.set_shader_parameter("flower_seed", entry.flower_seed)
-	_material.set_shader_parameter("petals", entry.petals)
-	_pill.set_corner_radius_all(12)
+	_material.set_shader_parameter("flower_seed", biome.flower_seed)
+	_material.set_shader_parameter("petals", biome.petals)
 	_pill.anti_aliasing = true
 	_title.mouse_filter = MOUSE_FILTER_IGNORE
 	_title.draw.connect(_draw_title)
 	add_child(_title)
+
+
+func set_zoom(zoom: float) -> void:
+	_zoom = zoom
+	size = SIZE * zoom
+	pivot_offset = 0.5 * size
+	queue_redraw()
+	_title.queue_redraw()
+
+
+## Sigue donde iba otra tarjeta de la misma criatura, que deja de verse.
+func take_over(other: Control) -> void:
+	for state: String in ["_hover", "_active", "_queued", "_flash", "_eyes", "_scale", "_speed", "_clock", "_blink"]:
+		set(state, other.get(state))
 
 
 ## La escena acaba de entrar.
@@ -71,7 +87,7 @@ func celebrate() -> void:
 ## `beat_phase` va de 0 a 1 dentro del beat; negativo si el reloj está parado.
 func animate(delta: float, beat_phase: float, progress: float) -> void:
 	var awake := maxf(maxf(_hover, _active), _queued)
-	_hover = _approach(_hover, hovered, 11.0, delta)
+	_hover = _approach(_hover, hovered or peeking, 11.0, delta)
 	_active = _approach(_active, is_active, 9.0, delta)
 	_queued = _approach(_queued, is_queued, 14.0, delta)
 	_flash *= exp(-4.0 * delta)
@@ -121,20 +137,23 @@ func animate(delta: float, beat_phase: float, progress: float) -> void:
 
 func _draw() -> void:
 	# El color no importa: lo pone el shader.
-	draw_rect(Rect2((SIZE - QUAD) * 0.5, QUAD), Color.WHITE)
+	draw_rect(Rect2((SIZE - QUAD) * 0.5 * _zoom, QUAD * _zoom), Color.WHITE)
 
 
 func _draw_title() -> void:
 	var selected := _shown_title.x
-	var width := _font.get_string_size(entry.title, HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE).x
-	var box := Rect2(SIZE.x * 0.5 - width * 0.5 - 11.0, TITLE_CENTER - 12.0, width + 22.0, 24.0)
-	_pill.bg_color = Color(entry.body, selected * fade)
+	var letters := roundi(TITLE_SIZE * _zoom)
+	var width := _font.get_string_size(biome.title, HORIZONTAL_ALIGNMENT_LEFT, -1, letters).x
+	var box := Rect2((SIZE.x * 0.5 - 11.0) * _zoom - width * 0.5, (TITLE_CENTER - 12.0) * _zoom,
+			width + 22.0 * _zoom, 24.0 * _zoom)
+	_pill.set_corner_radius_all(roundi(12.0 * _zoom))
+	_pill.bg_color = Color(biome.body, selected * fade)
 	_title.draw_style_box(_pill, box)
 	var ink := Color(1.0, 1.0, 1.0, 0.62 + 0.38 * _shown_title.y).lerp(TITLE_INK, selected)
 	ink.a *= fade
-	var baseline := TITLE_CENTER + (_font.get_ascent(TITLE_SIZE) - _font.get_descent(TITLE_SIZE)) * 0.5
-	_title.draw_string(_font, Vector2(box.position.x + 11.0, baseline), entry.title,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE, ink)
+	var baseline := TITLE_CENTER * _zoom + (_font.get_ascent(letters) - _font.get_descent(letters)) * 0.5
+	_title.draw_string(_font, Vector2(box.position.x + 11.0 * _zoom, baseline), biome.title,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, letters, ink)
 
 
 static func _approach(value: float, on: bool, speed: float, delta: float) -> float:

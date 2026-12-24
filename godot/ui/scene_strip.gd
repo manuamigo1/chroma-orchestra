@@ -1,9 +1,9 @@
 extends Control
-## Tira de escenas, sobre la barra. Se abre y se cierra con un muelle; si las tarjetas no
+## Tira de biomas, sobre la barra, con una tarjeta por cada uno. Se abre y se cierra con un muelle; si las tarjetas no
 ## caben, se desplaza arrastrando o con la rueda. Solo muestra el estado que le dan y avisa
-## de la escena elegida: quien manda es el motor.
+## del bioma elegido: quien manda es el motor.
 
-signal scene_chosen(id: int)
+signal biome_chosen(biome: SceneLibrary.Biome)
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
@@ -11,7 +11,6 @@ const SceneCard := preload("res://ui/scene_card.gd")
 const HEIGHT := 186.0
 const MARGIN := 24.0 # Del panel a las tarjetas
 const GAP := 18.0
-const DIVIDER := 34.0 # Hueco entre las propias y las importadas
 const SCREEN_MARGIN := 12.0
 const DRAG_START := 10.0 # px; menos es el temblor del lápiz al tocar
 const WHEEL_STEP := 90.0
@@ -23,13 +22,13 @@ const BEATS_PER_BAR := 4.0
 var is_open := false
 
 var _cards: Array[SceneCard] = []
-var _own_count := 0
 var _opening := 0.0 # 0 cerrada, 1 abierta; el muelle puede pasarse un poco
 var _opening_speed := 0.0
 var _scroll := 0.0
 var _scroll_target := 0.0
 var _active := -1
 var _pending := -1
+var _awaited: SceneCard # Su sitio sigue vacío: viene volando desde la bienvenida
 var _queued_from := 0.0
 var _queued_to := 0.0
 
@@ -42,24 +41,20 @@ var _press_scroll := 0.0
 
 @onready var _panel: ColorRect = $Panel
 @onready var _track: Control = $Panel/Track
-@onready var _divider: Control = $Panel/Track/Divider
 
 
 func _ready() -> void:
 	visible = false
 	_track.gui_input.connect(_on_track_input)
 	_track.mouse_exited.connect(func() -> void: _hovered = null)
-	_divider.draw.connect(_draw_divider)
 
 
-func setup(entries: Array[SceneLibrary.Entry]) -> void:
-	for entry in entries:
+func setup(biomes: Array[SceneLibrary.Biome]) -> void:
+	for biome in biomes:
 		var card := SceneCard.new()
-		card.setup(entry, font)
+		card.setup(biome, font)
 		_track.add_child(card)
 		_cards.append(card)
-		_own_count += int(SceneLibrary.is_own(entry))
-	_divider.visible = _own_count < _cards.size()
 
 
 func toggle() -> void:
@@ -76,13 +71,29 @@ func toggle() -> void:
 	_track.mouse_filter = filter
 
 
-## Centro de la tarjeta en pantalla.
+func await_landing(biome: SceneLibrary.Biome) -> void:
+	_awaited = _card_of(biome.scenes[0])
+
+
+func landing_center() -> Vector2:
+	return _awaited.get_global_rect().get_center() if _awaited != null else Vector2.ZERO
+
+
+func land(flown: SceneCard) -> void:
+	if _awaited != null:
+		_awaited.take_over(flown)
+		_awaited.celebrate()
+	_awaited = null
+
+
+## Centro en pantalla de la tarjeta de una escena.
 func center_of(id: int) -> Vector2:
 	var card := _card_of(id)
 	return card.get_global_rect().get_center() if card != null else get_global_rect().get_center()
 
 
-## `pending` es -1 si no hay ninguna escena en cola.
+## `active` y `pending` son escenas; `pending` es -1 si no hay ninguna en cola. Las dos pueden
+## ser del mismo bioma.
 func update(delta: float, beat: float, playing: bool, active: int, pending: int) -> void:
 	if pending >= 0 and _pending < 0:
 		_queued_from = beat
@@ -101,8 +112,8 @@ func update(delta: float, beat: float, playing: bool, active: int, pending: int)
 	for card in _cards:
 		card.hovered = card == _hovered and not _dragging
 		card.pressed = card == _pressed and card == _hovered and not _dragging
-		card.is_active = card.entry.id == _active
-		card.is_queued = card.entry.id == _pending
+		card.is_active = card.biome.scenes.has(_active)
+		card.is_queued = card.biome.scenes.has(_pending)
 		if card.visible:
 			card.animate(delta, phase, progress)
 
@@ -140,10 +151,7 @@ func _move(delta: float) -> void:
 		card.position = Vector2(x, MARGIN + late)
 		var edge := minf(x + SceneCard.SIZE.x, _track.size.x - x) / EDGE_FADE
 		card.fade = clampf(_opening * 1.6 - 0.08 * minf(i, 7), 0.0, 1.0) * clampf(edge, 0.0, 1.0)
-		card.visible = card.fade > 0.0
-	_divider.position = Vector2(_card_x(_own_count) - _scroll - _track.position.x - DIVIDER, MARGIN)
-	_divider.size = Vector2(DIVIDER, SceneCard.SIZE.y)
-	_divider.modulate.a = shown
+		card.visible = card.fade > 0.0 and card != _awaited
 
 
 func _content_width() -> float:
@@ -152,7 +160,7 @@ func _content_width() -> float:
 
 ## Dentro del panel, sin desplazar.
 func _card_x(index: int) -> float:
-	return MARGIN + index * (SceneCard.SIZE.x + GAP) + (DIVIDER - GAP if index >= _own_count else 0.0)
+	return MARGIN + index * (SceneCard.SIZE.x + GAP)
 
 
 func _max_scroll() -> float:
@@ -169,7 +177,7 @@ func _reveal(card: SceneCard) -> void:
 
 func _card_of(id: int) -> SceneCard:
 	for card in _cards:
-		if card.entry.id == id:
+		if card.biome.scenes.has(id):
 			return card
 	return null
 
@@ -218,14 +226,8 @@ func _on_track_button(event: InputEventMouseButton) -> void:
 			if event.device == InputEvent.DEVICE_ID_EMULATION:
 				_hovered = null # Un dedo no se queda flotando
 			if chosen != null:
-				scene_chosen.emit(chosen.entry.id)
+				biome_chosen.emit(chosen.biome)
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT when event.pressed:
 			_scroll_target -= WHEEL_STEP
 		MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT when event.pressed:
 			_scroll_target += WHEEL_STEP
-
-
-func _draw_divider() -> void:
-	for i in 3:
-		_divider.draw_circle(_divider.size * 0.5 + Vector2(0.0, 13.0 * (i - 1)), 3.0,
-				Color(0.62, 0.70, 1.0, 0.7), true, -1.0, true)

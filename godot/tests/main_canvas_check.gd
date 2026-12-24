@@ -3,8 +3,8 @@ extends SceneTree
 ## godot --headless --path godot --script res://tests/main_canvas_check.gd
 ## Sin --headless compila además el shader y compara su deformación con la de la CPU.
 ## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos`, `-- --only=capas`,
-## `-- --only=remolinos`, `-- --only=escenas`, `-- --only=gestos` o `-- --only=goma` pasa solo
-## ese grupo, y se pueden lanzar a la vez.
+## `-- --only=remolinos`, `-- --only=escenas`, `-- --only=biomas`, `-- --only=gestos` o
+## `-- --only=goma` pasa solo ese grupo, y se pueden lanzar a la vez.
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
@@ -16,6 +16,7 @@ const Palette := preload("res://scripts/stroke_palette.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
+const Welcome := preload("res://ui/welcome.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
 
 const SIZE := Vector2i(1152, 648)
@@ -33,7 +34,7 @@ func _initialize() -> void:
 			_shots = argument.trim_prefix("--shots=")
 		elif argument.begins_with("--only="):
 			_only = argument.trim_prefix("--only=")
-	if _only not in ["", "trazos", "capas", "remolinos", "escenas", "gestos", "goma"]:
+	if _only not in ["", "trazos", "capas", "remolinos", "escenas", "biomas", "gestos", "goma"]:
 		push_error("Grupo desconocido: " + _only)
 		quit(1)
 		return
@@ -42,16 +43,7 @@ func _initialize() -> void:
 		root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 		root.content_scale_size = SIZE
 
-	_canvas = load("res://scenes/main_canvas.tscn").instantiate()
-	var real := _canvas.get_node("AudioBridge")
-	_canvas.remove_child(real)
-	real.free()
-	_audio = FakeAudioBridge.new()
-	_audio.name = "AudioBridge"
-	_canvas.add_child(_audio)
-	_canvas.scenes_folder = _make_scenes_folder()
-	root.add_child(_canvas)
-	await _frames(3)
+	await _open_app(_make_scenes_folder(), false)
 	_remove_scenes_folder()
 
 	if _only in ["", "trazos"]:
@@ -73,7 +65,13 @@ func _initialize() -> void:
 	if _only in ["", "escenas"]:
 		_check_library()
 		await _check_scene_change()
+		await _check_jump()
 		await _check_scene_strip()
+	if _only in ["", "biomas"]:
+		await _check_biomes()
+		_check_shuffle()
+		_check_welcome_layout()
+		await _check_welcome()
 	if _only in ["", "gestos"]:
 		_check_gesture_shapes()
 		await _check_anchor()
@@ -84,6 +82,7 @@ func _initialize() -> void:
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
 		await _check_gpu_twist()
+	DirAccess.remove_absolute(_memory())
 	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
 	quit(0 if _failures == 0 else 1)
 
@@ -812,7 +811,7 @@ func _check_pen_eraser() -> void:
 	_audio.active_scene = 3
 	await _seconds(1.5)
 	_key(KEY_Z, true, true)
-	_check(_canvas._strokes.size() == 1 and _wears(3), "Lo recuperado lleva los colores de la escena que suena")
+	_check(_canvas._strokes.size() == 1 and _wears(_canvas._biomes[3]), "Lo recuperado lleva los colores de la escena que suena")
 	_audio.active_scene = 0
 	_key(KEY_SPACE, true)
 	_check(_canvas.is_deforming(), "Con la goma, Espacio tambien deforma un momento")
@@ -838,23 +837,45 @@ func _sampled(curve: Callable) -> PackedVector2Array:
 	return points
 
 
-# Escenas inventadas, nunca las del usuario: siete buenas y tres archivos que hay que omitir.
+# Escenas inventadas, nunca las del usuario: tres de Jazz y una de cada uno de los demás géneros.
+# La carpeta lleva además tres archivos que hay que omitir.
 const IMPORTED := ["Ambient & Downtempo - Minor Prog 15", "Jazz - Major Prog 07", "Folk - Minor Prog 3",
-		"Neo-Soul - Major Prog 19", "Techno & Melodic Techno - Minor Prog 17", "Pop - Major Prog 1",
-		"Una escena de nombre larguísimo"]
+		"Neo-Soul - Major Prog 19", "Techno & Melodic Techno - Minor Prog 17", "Reggae - Major Prog 1",
+		"Una escena de nombre larguísimo", "Jazz - Minor Prog 08", "Jazz - Major Prog 09", "Disco - Major Prog 1",
+		"Funk - Major Prog 1", "Soul & Motown - Minor Prog 1"]
+
+
+## La app recién abierta, con un puente falso y sin tocar los archivos del usuario.
+func _open_app(folder: String, welcome: bool) -> void:
+	_canvas = load("res://scenes/main_canvas.tscn").instantiate()
+	var real := _canvas.get_node("AudioBridge")
+	_canvas.remove_child(real)
+	real.free()
+	_audio = FakeAudioBridge.new()
+	_audio.name = "AudioBridge"
+	_canvas.add_child(_audio)
+	_canvas.scenes_folder = folder
+	_canvas.memory_path = _memory()
+	_canvas.show_welcome = welcome
+	root.add_child(_canvas)
+	await _frames(3)
+
+
+func _memory() -> String:
+	return OS.get_user_data_dir().path_join("biomas_de_prueba_%d.cfg" % OS.get_process_id())
 
 
 func _folder() -> String:
 	return OS.get_user_data_dir().path_join("escenas_de_prueba_%d" % OS.get_process_id())
 
 
-func _make_scenes_folder() -> String:
+func _make_scenes_folder(names: Array = IMPORTED) -> String:
 	DirAccess.make_dir_absolute(_folder())
 	var files := {"notas.txt": "chroma-scene 1\nchord 4 0 0 0", "rota.chroma-scene": "chroma-scene 1\nname Rota",
 			"binaria.chroma-scene": "a" + char(1) + "b"}
-	for i in IMPORTED.size():
-		files["%d.chroma-scene" % i] = ("chroma-scene 1\nname %s\nmode %s\nbpm 84\nchord 4 0 0 0 4 7"
-				% [IMPORTED[i], "AMinor" if "Minor" in IMPORTED[i] else "CMajor"])
+	for i in names.size():
+		files["%02d.chroma-scene" % i] = ("chroma-scene 1\nname %s\nmode %s\nbpm 84\nchord 4 0 0 0 4 7"
+				% [names[i], "AMinor" if "Minor" in names[i] else "CMajor"])
 	for file: String in files:
 		FileAccess.open(_folder().path_join(file), FileAccess.WRITE).store_string(files[file])
 	return _folder()
@@ -867,27 +888,242 @@ func _remove_scenes_folder() -> void:
 
 
 func _check_library() -> void:
-	var entries: Array = _canvas._scenes.values()
-	var titles := entries.map(func(e: SceneLibrary.Entry) -> String: return e.title)
-	_check(titles.slice(0, 5) == ["Brasas", "Alba", "Bruma", "Marea", "Constelación"], "Las cinco escenas propias van primero")
-	_check(titles.slice(5) == ["Ambient 15", "Jazz 7", "Folk 3", "Neo-Soul 19", "Techno 17", "Pop 1", "Una escena de…"],
-			"Las importadas detras, con nombre corto, y se omiten los archivos que no sirven %s" % [titles.slice(5)])
+	var titles: Array = _strip()._cards.map(func(c: SceneCard) -> String: return c.biome.title)
+	_check(titles == ["Ambient", "Neo-Soul", "Folk", "Jazz", "Techno", "Reggae", "Una escena de…", "Disco", "Funk", "Soul"],
+			"La tira tiene una tarjeta por genero, y se omiten los archivos que no sirven %s" % [titles])
+	_check(_canvas._biomes.size() == 5 + IMPORTED.size() and _card("Jazz").biome.scenes.size() == 3, "  con las tres escenas de Jazz en la misma")
 	var bridge := FakeAudioBridge.new()
 	var alone := SceneLibrary.load_all(bridge, _folder().path_join("no_existe"))
 	bridge.free()
-	_check(alone.size() == 5, "Sin carpeta quedan solo las cinco propias")
+	var choices := SceneLibrary.choices(alone)
+	_check(alone.size() == 5 and choices.size() == 1 and choices[0].title == "Brasas", "Sin carpeta se ofrece solo Brasas")
+	_check_palettes(_canvas._biomes.values().map(func(b: SceneLibrary.Biome) -> PackedColorArray: return b.palette))
+
+
+## Lo que promete la baraja: todas antes de repetir, y nunca dos veces seguidas la misma.
+func _check_shuffle() -> void:
+	var biome := SceneLibrary.Biome.new()
+	biome.scenes = [5, 6, 7, 8, 9, 10, 11, 12]
+	var complete := true
+	var back_to_back := false
+	var firsts := {}
+	var last := -1
+	for turn in 60:
+		var heard := {}
+		for i in 8:
+			var id := biome.next_scene()
+			if i == 0:
+				firsts[id] = true
+			back_to_back = back_to_back or id == last
+			heard[id] = true
+			biome.hear(id)
+			last = id
+		complete = complete and heard.size() == 8
+	_check(complete and not back_to_back, "Un bioma suena entero antes de repetir, y nunca dos veces seguidas lo mismo")
+	_check(firsts.size() > 3, "  en un orden que cambia (%d comienzos distintos)" % firsts.size())
+	var kept := SceneLibrary.Biome.new()
+	kept.scenes = [1, 2]
+	kept.hear(1)
+	_check(range(20).all(func(_i: int) -> bool: return kept.next_scene() == 2), "Lo que se pide y no llega a sonar sigue pendiente")
+	var single := SceneLibrary.Biome.new()
+	single.scenes = [3]
+	var first := single.next_scene()
+	single.hear(3)
+	_check(first == 3 and single.next_scene() == 3, "Un bioma con una sola escena la da siempre")
+
+
+func _check_palettes(palettes: Array) -> void:
 	var ordered := true
 	var distinct := true
-	for entry: SceneLibrary.Entry in entries:
+	for palette: PackedColorArray in palettes:
 		for role in range(1, 5):
-			ordered = ordered and entry.palette[role].get_luminance() > entry.palette[0].get_luminance()
-			ordered = ordered and entry.palette[4].get_luminance() >= entry.palette[role].get_luminance()
+			ordered = ordered and palette[role].get_luminance() > palette[0].get_luminance()
+			ordered = ordered and palette[4].get_luminance() >= palette[role].get_luminance()
 			for other in role:
-				var a := entry.palette[role]
-				var b := entry.palette[other]
+				var a := palette[role]
+				var b := palette[other]
 				distinct = distinct and Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length() > 0.22
 	_check(ordered, "En todas las paletas el cello es el color mas oscuro y la celesta el mas claro")
 	_check(distinct, "  y los cinco colores se distinguen entre si")
+
+
+## Los géneros van desordenados a propósito, con un modo de cada y dos que no tienen criatura.
+func _check_biomes() -> void:
+	var names := []
+	for genre: String in ["Reggae", "Jazz", "Techno & Melodic Techno", "Pop & Future Pop", "Gospel", "Folk", "Neo-Soul",
+			"Classical", "Ambient & Downtempo", "Disco"]:
+		names.append_array([genre + " - Major Prog 01", genre + " - Minor Prog 02"])
+	names.append("Hecha a mano")
+	names.append("Jazz - Minor Prog 03")
+	var bridge := FakeAudioBridge.new()
+	var all := SceneLibrary.load_all(bridge, _make_scenes_folder(names))
+	var second := FakeAudioBridge.new()
+	var again := SceneLibrary.load_all(second, _folder())
+	second.free()
+	_remove_scenes_folder()
+	var biomes := SceneLibrary.choices(all)
+	var titles := biomes.map(func(b: SceneLibrary.Biome) -> String: return b.title)
+	_check(titles.slice(0, 8) == ["Ambient", "Clásica", "Neo-Soul", "Folk", "Gospel", "Jazz", "Pop", "Techno"],
+			"Los ocho biomas salen siempre en el mismo orden %s" % [titles.slice(0, 8)])
+	var others := titles.slice(8)
+	others.sort()
+	_check(others == ["Disco", "Hecha a mano", "Reggae"], "  y detras, los generos sin criatura")
+
+	var grouped := 0
+	var consistent := true
+	for biome in biomes:
+		grouped += biome.scenes.size()
+		for id in biome.scenes:
+			consistent = consistent and biome.genre == bridge.scenes[id].name.get_slice(" - ", 0)
+	_check(consistent and grouped == names.size(), "Cada escena esta en el bioma de su genero, y en uno solo (%d)" % grouped)
+	_check(biomes[5].scenes.size() == 3 and biomes[0].scenes.size() == 2, "  con mayores y menores juntas")
+	var shaders := {}
+	for biome in biomes.slice(0, 8):
+		shaders[biome.shader] = true
+	_check(shaders.size() == 8 and not shaders.has(SceneLibrary.FLOWER), "Cada bioma tiene su propia criatura")
+	_check(biomes.slice(8).all(func(b: SceneLibrary.Biome) -> bool: return b.shader == SceneLibrary.FLOWER and b.petals >= 5.0),
+			"  y los demas generos, una flor")
+	_check_palettes(biomes.map(func(b: SceneLibrary.Biome) -> PackedColorArray: return b.palette))
+	var same := true
+	var repeated := SceneLibrary.choices(again)
+	for i in biomes.size():
+		same = same and biomes[i].palette == repeated[i].palette and biomes[i].flower_seed == repeated[i].flower_seed
+	_check(same, "Al volver a abrir la app cada genero conserva su aspecto")
+	_check(all.size() == biomes.size() + 5 and all.slice(0, 5).all(func(b: SceneLibrary.Biome) -> bool: return b.genre.is_empty()),
+			"Las cinco escenas propias no se ofrecen si hay biomas")
+	bridge.free()
+
+	# Las criaturas, dormidas y despiertas, tal como las dibuja la tarjeta.
+	var wall := ColorRect.new()
+	wall.color = Color.BLACK
+	wall.size = SIZE
+	wall.z_index = 100
+	root.add_child(wall)
+	var cards: Array[SceneCard] = []
+	for i in 16:
+		var card := SceneCard.new()
+		card.setup(biomes[i % 8], _strip().font)
+		card.position = Vector2(40 + 138 * (i % 8), 110 + 260 * (i / 8))
+		card.is_active = i >= 8
+		wall.add_child(card)
+		cards.append(card)
+	for i in 40:
+		for card in cards:
+			card._blink = 9.0
+			card.animate(0.03, 0.3, 0.0)
+		await _frames(1)
+	_check(cards.all(func(c: SceneCard) -> bool: return (c._eyes > 0.9) == c.is_active), "Las ocho criaturas duermen y se despiertan")
+	await _shot("16_biomas")
+	wall.queue_free()
+
+
+func _check_welcome_layout() -> void:
+	var biomes: Array[SceneLibrary.Biome] = []
+	for i in 20:
+		biomes.append(SceneLibrary._biome_of("Genero %d" % i))
+	var fits := true
+	for count: int in [1, 3, 8, 11, 20]:
+		var welcome: Welcome = load("res://ui/welcome.tscn").instantiate()
+		root.add_child(welcome)
+		welcome.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		welcome.setup(biomes.slice(0, count))
+		for area: Vector2 in [Vector2(1152, 648), Vector2(1920, 1080), Vector2(640, 360), Vector2(500, 900)]:
+			welcome.size = area
+			var taken: Array[Rect2] = []
+			for card in welcome._cards:
+				var box := Rect2(card.position, card.size + Vector2(0.0, 36.0 * welcome._zoom))
+				fits = fits and Rect2(Vector2(0.0, 0.14 * area.y), Vector2(area.x, 0.86 * area.y)).encloses(box)
+				fits = fits and taken.all(func(other: Rect2) -> bool: return not other.intersects(box))
+				taken.append(box)
+			if count == 8 and area.x == 1152.0:
+				_check(welcome._cards[3].position.y == welcome._cards[0].position.y
+						and welcome._cards[4].position.y > welcome._cards[0].position.y and welcome._zoom > 1.3,
+						"Ocho biomas: dos filas de cuatro, un %d %% mas grandes que en la tira" % roundi(100.0 * welcome._zoom - 100.0))
+		welcome.free()
+	_check(fits, "De 1 a 20 biomas caben sin pisarse, en pantallas anchas, pequeñas y verticales")
+
+
+func _check_welcome() -> void:
+	var usual := _canvas
+	var usual_audio := _audio
+	root.remove_child(usual) # Su interfaz recibiría también el ratón
+	var names := []
+	for genre: String in SceneLibrary.GENRES:
+		for i in 4:
+			names.append("%s - Major Prog %d" % [genre, i])
+	var folder := _make_scenes_folder(names)
+	await _open_app(folder, true)
+	var welcome: Welcome = _ui("Welcome")
+	_check(welcome.visible and welcome._cards.size() == 8 and not _ui("Toolbar").visible and not _strip().visible,
+			"Al abrir solo se ve la bienvenida, con los ocho biomas")
+	_check(not _audio.playing and _audio.scene_requests == 0, "  y nada suena hasta elegir")
+	_motion(Vector2(5, 5), 0.0, 0)
+	await _seconds(0.3)
+	_check(welcome._cards.all(func(c: SceneCard) -> bool: return c._eyes < 0.1), "  con todas las criaturas dormidas")
+	await _shot("17_bienvenida")
+	for card in welcome._cards:
+		card._blink = 9.0
+	welcome._peek_left = 0.0
+	await _seconds(0.6)
+	var awake := welcome._cards.filter(func(c: SceneCard) -> bool: return c._eyes > 0.9)
+	_check(awake.size() == 1, "Cada poco, una abre los ojos sola")
+	var jazz: SceneCard = welcome._cards[5]
+	var gospel: SceneCard = welcome._cards[4]
+	jazz._blink = 9.0
+	_hover(jazz)
+	await _seconds(0.7)
+	_check(jazz._eyes > 0.9 and gospel._eyes < 0.1, "Al acercar el lapiz se despierta esa, y solo esa")
+	await _shot("18_bienvenida_encima")
+	var middle := jazz.get_global_rect().get_center()
+	_line(gospel.get_global_rect().get_center(), middle, 0.6)
+	_line(Vector2(20, 100), Vector2(20, 600), 0.6)
+	await _frames(2)
+	_check(_canvas._strokes.is_empty() and welcome.is_waiting(), "Arrastrar por la bienvenida ni pinta ni elige")
+
+	await _click(jazz)
+	await _frames(1)
+	_check(_audio.playing and jazz.biome.scenes.has(_audio.active_scene) and _audio.scene_requests == 1, "Tocar una criatura pone en marcha su bioma en el acto")
+	_line(Vector2(150, 90), Vector2(900, 130), 0.6)
+	_check(_canvas._strokes.size() == 1 and _canvas._strokes[0]._flame == Palette.JAZZ[0], "  y ya se puede pintar, con sus colores")
+	await _seconds(0.15)
+	await _shot("19_ola")
+	await _seconds(0.55)
+	var home := _card("Jazz")
+	_check(_ui("Toolbar").visible and _strip().is_open and welcome.visible and not home.visible, "La barra y la tira aparecen mientras la criatura vuela")
+	await _shot("20_vuelo")
+	await _seconds(0.9)
+	_check(not welcome.visible and home.visible and home.is_active and home._eyes > 0.5, "  hasta ocupar su sitio en la tira")
+	var landed := jazz.position + 0.5 * jazz.size
+	_check(landed.distance_to(home.get_global_rect().get_center()) < 3.0 and absf(jazz.scale.x * welcome._zoom - 1.0) < 0.01,
+			"  sin saltos: mismo punto y mismo tamaño")
+	_check(welcome.mouse_filter == Control.MOUSE_FILTER_IGNORE and _ui("ScenesButton").button_pressed, "  y la bienvenida ya no estorba")
+	await _shot("21_dentro")
+	var heard := _audio.active_scene
+	_check(_audio.errors == 0, "Ninguna orden invalida al puente desde la bienvenida")
+	_canvas.free()
+
+	# Otros días: la misma carpeta, y la memoria de lo último que sonó.
+	var firsts := {}
+	for day in 24:
+		var bridge := FakeAudioBridge.new()
+		var biomes := SceneLibrary.load_all(bridge, folder)
+		bridge.free()
+		SceneLibrary.recall(biomes, _memory())
+		var first := SceneLibrary.choices(biomes)[5].next_scene()
+		firsts[first] = true
+	_check(not firsts.has(heard) and firsts.size() == 3, "Otro dia, Jazz empieza por una cualquiera menos la ultima que sonó")
+	_remove_scenes_folder()
+
+	await _open_app(_folder().path_join("no_existe"), true)
+	welcome = _ui("Welcome")
+	_check(welcome._cards.size() == 1 and welcome._cards[0].biome.title == "Brasas", "Sin escenas importadas da la bienvenida Brasas")
+	await _click(welcome._cards[0])
+	await _seconds(1.5)
+	_check(_audio.playing and _audio.active_scene == 0 and not welcome.visible and _strip()._cards.size() == 1, "  y se entra igual")
+	_canvas.free()
+	_canvas = usual
+	_audio = usual_audio
+	root.add_child(usual)
 
 
 func _check_scene_change() -> void:
@@ -902,27 +1138,30 @@ func _check_scene_change() -> void:
 	await _seconds(0.3)
 	var strokes: Array = _canvas._strokes.duplicate()
 	var layers: Array = _audio.layers.keys()
-	_check(_wears(0), "Los trazos nacen con la paleta de Brasas")
+	_check(_wears(_brasas()), "Los trazos nacen con la paleta de Brasas")
 
 	await _click(_ui("ScenesButton"))
 	await _seconds(0.8)
 	_check(_strip().visible and _ui("ScenesButton").button_pressed, "El boton abre la tira")
 	await _shot("10_tira_abierta")
-	_card(3)._blink = 9.0 # Parpadea al azar: que no le toque justo al mirar
-	_hover(_card(3))
+	_check(_strip()._cards.all(func(c: SceneCard) -> bool: return not c.is_active), "Brasas suena de fondo, sin tarjeta")
+	var tide := _card("Neo-Soul")
+	var folk := _card("Folk")
+	tide._blink = 9.0 # Parpadea al azar: que no le toque justo al mirar
+	_hover(tide)
 	await _seconds(0.5)
-	_check(_card(3)._eyes > 0.9 and _card(1)._eyes < 0.1, "Al acercar el lapiz, la criatura se despierta; las demas duermen")
+	_check(tide._eyes > 0.9 and folk._eyes < 0.1, "Al acercar el lapiz, la criatura se despierta; las demas duermen")
 	await _shot("11_lapiz_encima")
-	await _click(_card(3))
+	await _click(tide)
 	_audio.beat = 2.0
 	await _seconds(0.3)
-	_check(_audio.pending_scene == 3 and _card(3).is_queued and _card(0).is_active, "Tocar una tarjeta la pone en cola y la activa sigue")
-	_check(_ui("ScenesButton").badge.a > 0.0 and _wears(0), "  el boton avisa y los colores no cambian todavia")
+	_check(tide.biome.scenes.has(_audio.pending_scene) and tide.is_queued and _audio.active_scene == 0, "Tocar una tarjeta la pone en cola y lo que suena sigue")
+	_check(_ui("ScenesButton").badge.a > 0.0 and _wears(_brasas()), "  el boton avisa y los colores no cambian todavia")
 	_check(_canvas._strokes.size() == 5, "  y no se pinta debajo")
 	_audio.beat = 3.0
 	await _frames(2)
 	await _shot("12_en_cola")
-	var progress: float = _card(3)._material.get_shader_parameter("progress")
+	var progress: float = tide._material.get_shader_parameter("progress")
 	_check(absf(progress - 2.0 / 3.0) < 0.01, "  con el anillo a dos tercios del camino (%.2f)" % progress)
 
 	_audio.beat = 4.0
@@ -930,63 +1169,110 @@ func _check_scene_change() -> void:
 	var flame: Color = strokes[2]._flame
 	_check(flame != Palette.OWN[0][2] and flame != Palette.OWN[3][2], "Al entrar, el color pasa poco a poco")
 	await _seconds(1.4)
-	_check(_wears(3), "  hasta la paleta de Marea, en los trazos y en los botones")
+	_check(_wears(tide.biome), "  hasta la paleta de Neo-Soul, en los trazos y en los botones")
 	_check(_canvas._strokes == strokes and _audio.layers.keys() == layers, "  y los trazos y sus capas siguen vivos")
-	_check(_card(3).is_active and not _card(3).is_queued and _ui("ScenesButton").badge.a == 0.0, "  con su tarjeta activa y sin aviso")
-	await _shot("13_marea")
+	_check(tide.is_active and not tide.is_queued and _ui("ScenesButton").badge.a == 0.0, "  con su tarjeta activa y sin aviso")
+	await _shot("13_neo_soul")
 
 	_line(Vector2(120, 340), Vector2(700, 340), 0.6)
-	_check(_canvas._strokes[-1]._flame == Palette.OWN[3][4], "Un trazo nuevo nace ya con la paleta de la escena")
+	_check(_canvas._strokes[-1]._flame == Palette.OWN[3][4], "Un trazo nuevo nace ya con la paleta del bioma")
 	var requests := _audio.scene_requests
-	await _click(_card(3))
-	_check(_audio.scene_requests == requests, "Tocar la escena que ya suena no hace nada")
-	await _click(_card(2))
-	await _click(_card(2))
-	_check(_audio.scene_requests == requests + 1, "Tocar dos veces la que esta en cola la pide una sola")
-	await _click(_card(3))
+	await _click(tide)
+	_check(_audio.scene_requests == requests, "Tocar el que suena no hace nada si solo tiene una escena")
+	await _click(folk)
+	await _click(folk)
+	_check(_audio.scene_requests == requests + 1, "Tocar dos veces el que esta en cola lo pide una sola")
+	await _click(tide)
 	_audio.beat = 8.0
 	await _seconds(0.2)
-	_check(_audio.active_scene == 3 and _wears(3), "Volver a tocar la activa retira la que esperaba")
+	_check(tide.biome.scenes.has(_audio.active_scene) and _wears(tide.biome), "Volver a tocar el que suena retira el que esperaba")
 	await _click(_ui("PlayButton"))
-	await _click(_card(4))
+	await _click(_card("Techno"))
 	await _frames(2)
-	_check(_audio.active_scene == 4, "En pausa la escena entra en el acto")
+	_check(_card("Techno").biome.scenes.has(_audio.active_scene), "En pausa entra en el acto")
 	await _seconds(1.5)
-	_check(_wears(4), "  con sus colores")
-	await _shot("14_constelacion")
+	_check(_wears(_card("Techno").biome), "  con sus colores")
+	await _shot("14_techno")
 	await _click(_ui("PlayButton"))
 
 	# Dos cambios seguidos: el segundo color parte de donde iba el primero.
-	await _click(_card(1))
+	await _click(folk)
 	_audio.beat = 12.0
 	await _seconds(0.3)
-	await _click(_card(0))
+	await _click(tide)
 	_audio.beat = 16.0
 	await _seconds(1.5)
-	_check(_wears(0), "Un cambio encima de otro acaba en la ultima paleta")
+	_check(_wears(tide.biome), "Un cambio encima de otro acaba en la ultima paleta")
+
+
+## Tocar la criatura despierta: otra progresión del mismo bioma, en la siguiente frontera.
+func _check_jump() -> void:
+	var jazz := _card("Jazz")
+	var tide := _card("Neo-Soul")
+	await _click(jazz)
+	_audio.beat = 20.0
+	await _seconds(1.5)
+	var heard := [_audio.active_scene]
+	var requests := _audio.scene_requests
+	await _click(jazz)
+	_audio.beat = 22.0
+	await _seconds(0.3)
+	_check(_audio.scene_requests == requests + 1 and jazz.biome.scenes.has(_audio.pending_scene) and _audio.pending_scene != heard[0],
+			"Tocar la criatura despierta pide otra progresion de su bioma")
+	_check(jazz.is_active and jazz.is_queued and _audio.active_scene == heard[0], "  que espera al compas, con su anillo, mientras sigue la actual")
+	await _shot("15_salto_en_cola")
+	await _click(jazz)
+	_check(_audio.scene_requests == requests + 1, "  y mientras espera, tocarla mas veces no cambia nada")
+	var colors: Array = _canvas._strokes.map(func(s: MusicalStroke) -> Color: return s._flame)
+	_audio.beat = 24.0
+	await _frames(2)
+	_check(jazz._flash > 0.5, "Al entrar, la criatura lo celebra")
+	_check(_canvas._strokes.map(func(s: MusicalStroke) -> Color: return s._flame) == colors, "  y los colores no se mueven")
+	await _seconds(0.3)
+	_check(jazz.is_active and not jazz.is_queued and _wears(jazz.biome), "  y sigue despierta")
+	heard.append(_audio.active_scene)
+	await _click(jazz)
+	_audio.beat = 28.0
+	await _seconds(0.2)
+	heard.append(_audio.active_scene)
+	heard.sort()
+	_check(heard == Array(jazz.biome.scenes), "En tres toques suenan sus tres progresiones")
+	var last := _audio.active_scene
+	await _click(tide)
+	await _click(jazz)
+	_audio.beat = 32.0
+	await _seconds(0.2)
+	_check(_audio.active_scene == last and _audio.pending_scene == -1, "Con otro bioma en cola, tocarla lo retira sin saltar")
+	await _click(_ui("PlayButton"))
+	await _click(jazz)
+	await _seconds(0.2)
+	_check(_audio.active_scene != last and jazz.biome.scenes.has(_audio.active_scene), "En pausa salta en el acto")
+	await _click(_ui("PlayButton"))
 
 
 func _check_scene_strip() -> void:
 	var strip := _strip()
-	_check(strip._cards.size() == 12 and strip._divider.visible, "Doce tarjetas, con separador antes de las importadas")
 	_check(strip._panel.get_global_rect().end.y < _ui("ScenesButton").get_global_rect().position.y - 4.0
 			and strip._panel.get_global_rect().position.x >= 0.0, "La tira cabe en pantalla y no tapa la barra")
 	var requests := _audio.scene_requests
-	var from: Vector2 = _card(3).get_global_rect().get_center()
+	strip._scroll_target = 0.0
+	await _seconds(0.5)
+	var from: Vector2 = _card("Jazz").get_global_rect().get_center()
 	_button(from, true)
 	for i in 30:
-		_motion(from - Vector2(20 * i, 0), 0.6)
+		_motion(from - Vector2(12 * i, 0), 0.6)
 		await _frames(1)
-	_button(from - Vector2(580, 0), false)
+	_button(from - Vector2(348, 0), false)
 	await _seconds(0.5)
-	_check(strip._scroll > 300.0 and _audio.scene_requests == requests, "Arrastrar la desplaza sin elegir nada")
-	_check(_card(11).get_global_rect().end.x < strip._panel.get_global_rect().end.x, "  hasta la ultima tarjeta, sin pasarse")
-	await _click(_card(7))
-	_check(_audio.pending_scene == 7, "Las importadas se eligen igual")
-	_audio.beat = 20.0
+	_check(strip._scroll > 50.0 and _audio.scene_requests == requests, "Arrastrar la desplaza sin elegir nada")
+	_check(_card("Soul").get_global_rect().end.x < strip._panel.get_global_rect().end.x, "  hasta la ultima tarjeta, sin pasarse")
+	var soul := _card("Soul")
+	await _click(soul)
+	_check(soul.biome.scenes.has(_audio.pending_scene), "Un genero con flor se elige igual")
+	_audio.beat = 36.0
 	await _seconds(1.6)
-	_check(_wears(7), "  y traen su propia paleta")
-	await _shot("15_importadas")
+	_check(_wears(soul.biome), "  y trae su propia paleta")
+	await _shot("15_flores")
 
 	# Una pasada con el lápiz apoyado desde el lienzo pinta, no despierta tarjetas.
 	_button(Vector2(500, 200), true)
@@ -1001,11 +1287,11 @@ func _check_scene_strip() -> void:
 	_check(not strip.visible, "El boton la cierra")
 	await _click(_ui("ScenesButton"))
 	await _seconds(0.8)
-	var shown: Rect2 = _card(7).get_global_rect()
+	var shown: Rect2 = soul.get_global_rect()
 	_check(strip._panel.get_global_rect().encloses(shown), "Al reabrirla, la escena activa esta a la vista")
 	var start := Time.get_ticks_usec()
 	for i in 50:
-		strip.update(0.016, 1.0, true, 7, -1)
+		strip.update(0.016, 1.0, true, soul.biome.scenes[0], -1)
 	print("       tira abierta: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 50000.0))
 	await _click(_ui("ScenesButton"))
 	_audio.playing = true
@@ -1017,17 +1303,24 @@ func _strip() -> Control:
 	return _canvas.get_node("%SceneStrip")
 
 
-func _card(id: int) -> SceneCard:
-	return _strip()._card_of(id)
+func _card(title: String) -> SceneCard:
+	for card: SceneCard in _strip()._cards:
+		if card.biome.title == title:
+			return card
+	return null
+
+
+func _brasas() -> SceneLibrary.Biome:
+	return _canvas._biomes[0]
 
 
 func _hover(control: Control) -> void:
 	_motion(control.get_global_rect().get_center(), 0.0, 0)
 
 
-## Los trazos y los botones llevan la paleta de esa escena.
-func _wears(id: int) -> bool:
-	var palette: PackedColorArray = _canvas._scenes[id].palette
+## Los trazos y los botones llevan la paleta de ese bioma.
+func _wears(biome: SceneLibrary.Biome) -> bool:
+	var palette := biome.palette
 	var ok := true
 	for role in 5:
 		ok = ok and _ui("Swatches").get_child(role).tint.is_equal_approx(palette[role])
@@ -1183,9 +1476,10 @@ func _shot(label: String) -> void:
 		return
 	await _frames(3)
 	var image := root.get_texture().get_image()
-	image.convert(Image.FORMAT_RGBA8)
 	if root.use_hdr_2d: # Llega en lineal: sin esto, la captura sale más oscura que la pantalla
+		image.convert(Image.FORMAT_RGBAH) # Antes de recortar a 8 bits, o salen bandas falsas
 		image.linear_to_srgb()
+	image.convert(Image.FORMAT_RGBA8)
 	image.save_png(_shots.path_join(label + ".png"))
 
 

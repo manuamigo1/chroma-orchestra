@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import mido
 
@@ -92,6 +93,87 @@ class ImportTest(unittest.TestCase):
         path = write_midi(self.root / "02 - Db Major - Bb Minor" / "a.mid", [(0, 4, [49, 65, 68])])
         with self.assertRaises(importer.ImportProblem):
             importer.convert(path, 90)
+
+    def library(self, genre, count):
+        """Un género inventado: `count` bucles mayores y otros tantos menores."""
+        folder = self.root / "pack" / genre / importer.SOURCE_KEY_FOLDER / importer.PROGRESSIONS_FOLDER
+        for mode, bass in (("Major", 48), ("Minor", 45)):
+            for i in range(count):
+                roots = [bass, bass + 1 + i % 6, bass + 7 - i % 4, bass + 2 + i // 3]
+                write_midi(folder / f"{mode} Progressions" / f"{mode} Prog {i + 1:02} (x).mid",
+                           [(4 * k, 4, [root, root + 16, root + 19]) for k, root in enumerate(roots)])
+        return self.root / "pack"
+
+    def test_tempo_comes_from_the_genre(self):
+        slow = write_midi(self.root / "Classical" / importer.SOURCE_KEY_FOLDER / "a.mid", [(0, 4, [48, 64, 67])])
+        other = write_midi(self.source / "a.mid", [(0, 4, [48, 64, 67])])
+        self.assertIn("\nbpm 72\n", importer.convert(slow)[0])
+        self.assertIn("\nbpm 84\n", importer.convert(other)[0])
+        self.assertIn("\nbpm 95\n", importer.convert(slow, 95)[0])
+        self.assertEqual(len(importer.GENRE_BPM), 8)
+        self.assertTrue(all(60 <= bpm <= 118 for bpm in importer.GENRE_BPM.values()))
+
+    def test_distance_hears_loops(self):
+        def loop(*chords):
+            return importer.beat_by_beat("\n".join(f"chord {beats} {root} {root} {root} {(root + 7) % 12}"
+                                                   for beats, root in chords))
+        base = loop((4, 0), (4, 7), (4, 9), (4, 5))
+        self.assertEqual(importer.distance(base, loop((4, 9), (4, 5), (4, 0), (4, 7))), 0.0)  # Girado
+        self.assertEqual(importer.distance(base, base + base), 0.0)  # Dos vueltas
+        near, far = loop((4, 0), (4, 7), (4, 9), (4, 2)), loop((4, 1), (4, 3), (4, 6), (4, 10))
+        self.assertLess(importer.distance(base, near), importer.distance(base, far))
+        self.assertEqual(importer.distance(base, far), importer.distance(far, base))
+        self.assertEqual(len(loop((1.5, 0), (2.5, 7))), 4)
+        self.assertEqual(loop((0.5, 0), (3.5, 7))[0][0], 0)
+
+    def test_pick_is_varied_and_keeps_what_was_there(self):
+        def loop(*roots):
+            return [(root, frozenset({root, (root + 7) % 12})) for root in roots for _ in range(4)]
+        loops = {"a": loop(0, 7, 9, 5), "a2": loop(9, 5, 0, 7), "a3": loop(5, 0, 7, 9), "b": loop(2, 4, 6, 8), "c": loop(1, 3, 10, 11)}
+        self.assertEqual(sorted(n[0] for n in importer.pick_varied(loops, [], 3)), ["a", "b", "c"])
+        self.assertEqual(len(importer.pick_varied(loops, [], 5)), 3)  # Las copias no rellenan
+        self.assertEqual(sorted(importer.pick_varied(loops, [loops["a3"]], 2)), ["b", "c"])
+        self.assertEqual(importer.pick_varied(loops, [], 0) + importer.pick_varied({}, [], 2), [])
+
+    def test_replaces_what_the_engine_rejects(self):
+        pack, out = self.library("Jazz", 12), self.root / "fuera"
+        before = importer.choose_from_library(pack, "Jazz", 8, out)
+        bad = {before[0], before[-1]}
+        with mock.patch.object(importer, "engine_plays", lambda _, path: path not in bad):
+            chosen, rejected = importer.choose_playable(pack, ["Jazz"], 8, out, Path("motor"))
+        self.assertEqual(set(rejected), bad)
+        self.assertEqual(len(chosen["Jazz"]), 8)
+        self.assertFalse(bad & set(chosen["Jazz"]))
+        self.assertEqual(sum(importer.is_minor(path) for path in chosen["Jazz"]), 4)
+
+    @unittest.skipUnless(importer.ENGINE.is_file(), "sin dsp_test compilado")
+    def test_asks_the_real_engine(self):
+        good = write_midi(self.source / "a.mid", [(0, 4, [48, 64, 67]), (4, 4, [41, 60, 69])])
+        self.assertTrue(importer.engine_plays(importer.ENGINE, good))
+        # Un racimo de semitonos: el arreglador no tiene cómo abrirlo.
+        hard = write_midi(self.source / "b.mid", [(0, 4, [48, 49, 50])])
+        self.assertFalse(importer.engine_plays(importer.ENGINE, hard))
+
+    @mock.patch.object(importer, "engine_plays", lambda *_: True)
+    def test_library_import(self):
+        pack, out = self.library("Jazz", 12), self.root / "fuera"
+        first = next(iter((pack / "Jazz").rglob("Major Prog 11*.mid")))
+        self.assertEqual(self.run_main("--out", out, "--bpm", 84, first), 0)
+        chosen = ("--out", out, "--library", pack, "--genre", "Jazz")
+        self.assertEqual(self.run_main(*chosen, "--check"), 0)
+        self.assertEqual(len(list(out.iterdir())), 1)
+        self.assertEqual(self.run_main(*chosen), 0)
+        scenes = {path.name: path.read_text(encoding="utf-8") for path in out.iterdir()}
+        self.assertEqual(len(scenes), 8)
+        self.assertEqual(sum("mode AMinor" in text for text in scenes.values()), 4)
+        self.assertIn("jazz-major-prog-11.chroma-scene", scenes)  # Sigue, ya con su tempo
+        self.assertTrue(all("\nbpm 100\n" in text for text in scenes.values()))
+        self.assertEqual(self.run_main(*chosen), 0)
+        self.assertEqual({path.name: path.read_text(encoding="utf-8") for path in out.iterdir()}, scenes)
+        self.assertEqual(self.run_main("--out", out, "--library", pack, "--genre", "Folk"), 1)  # No está
+        for wrong in ((), ("--library", pack, first), ("--library", pack, "--per-genre", 0)):
+            with self.subTest(wrong), self.assertRaises(SystemExit):
+                self.run_main("--out", out, *wrong)
 
     def test_never_writes_inside_a_repository(self):
         path = write_midi(self.source / "a.mid", [(0, 4, [48, 64, 67])])

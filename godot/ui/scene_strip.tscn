@@ -36,7 +36,3 @@ clip_contents = true
 layout_mode = 0
 offset_left = 3.0
 mouse_filter = 2
-
-[node name="Divider" type="Control" parent="Panel/Track"]
-layout_mode = 0
-mouse_filter = 2

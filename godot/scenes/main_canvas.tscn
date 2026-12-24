@@ -9,6 +9,7 @@
 [ext_resource type="PackedScene" path="res://ui/scene_strip.tscn" id="7"]
 
 [ext_resource type="Script" path="res://scripts/eraser_cursor.gd" id="8"]
+[ext_resource type="PackedScene" path="res://ui/welcome.tscn" id="9"]
 
 [sub_resource type="ShaderMaterial" id="StrokeMaterial"]
 shader = ExtResource("3")
@@ -95,3 +96,6 @@ offset_top = -66.0
 offset_bottom = -20.0
 grow_horizontal = 2
 grow_vertical = 0
+
+[node name="Welcome" parent="UI" instance=ExtResource("9")]
+unique_name_in_owner = true
