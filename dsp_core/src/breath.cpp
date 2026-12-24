@@ -5,6 +5,7 @@
 #include <limits>
 #include <numbers>
 
+#include "chord_colour.h"
 #include "chroma/scene.h"
 #include "harmony_tools.h"
 
@@ -53,6 +54,20 @@ constexpr double kShortestSplitSeconds = 0.100;                       // Más de
 constexpr double kHeldStrikeBeats = 8.0; // Arpa y celesta no sostienen: la repiten
 constexpr float kHeldVelocity = 0.58f;
 
+// Motivo: la figura es la misma durante un capítulo, para que se reconozca, y luego cambia.
+constexpr double kChapterBeats = 32.0;
+constexpr double kSongBeats = 16.0;       // Lo que canta el clarinete antes de descansar
+constexpr float kMotifSkip = 0.10f;       // Notas de adorno que calla cada vuelta por su cuenta
+constexpr float kMotifHarp = 0.80f;
+constexpr float kMotifSparkle = 0.62f;    // Vueltas en las que la celesta suena
+constexpr float kOffColour = 4.0f;        // Lo que cuesta apoyarse en una nota de otro color
+
+// Acorde de la viola: la misma energía con una voz que con cuatro.
+constexpr float kChordVelocity[] = {0.0f, 0.62f, 0.48f, 0.39f, 0.34f};
+constexpr float kAirVelocity = 0.43f;     // Sola y aguda, se oye más
+
+constexpr double kReentrySeconds = 0.160; // Rampa al salir de un hueco
+
 // Decisiones independientes dentro de una misma vuelta.
 enum Item : std::uint32_t {
     kGain = 0x100, kLate, kLateVoice, kLateBeats, kDensity, kBars, kContour, kLift, kRest, kPitch, kSplit,
@@ -60,6 +75,7 @@ enum Item : std::uint32_t {
     kOrnament = 0x2000, kOrnamentPitch = 0x2400, // Solo con un gesto que no sea neutro
 };
 constexpr std::uint32_t kBarKey = 0x80000000u; // Decisiones de compás, comunes a sus ventanas
+constexpr std::uint32_t kChapterKey = 0x40000000u; // Y las de un capítulo del motivo
 
 constexpr std::uint32_t mix(std::uint32_t x) noexcept { // splitmix32
     x += 0x9e3779b9u;
@@ -70,6 +86,9 @@ constexpr std::uint32_t mix(std::uint32_t x) noexcept { // splitmix32
 constexpr float unit(std::uint32_t seed, std::uint32_t turn, std::uint32_t item) noexcept {
     return static_cast<float>(mix(mix(mix(seed) ^ turn) ^ item) >> 8) * (1.0f / 16777216.0f);
 }
+
+// Arriba el cello proyecta más; como en el arreglador.
+constexpr float bass_level(int midi) noexcept { return midi >= 48 || (midi >= 42 && midi <= 44) ? 0.80f : 1.0f; }
 
 double bar_of(double beat, double length = kBeatsPerBar) noexcept { return length * std::floor(beat / length + kEpsilon); }
 
@@ -149,6 +168,24 @@ double pedal_score(const HarmonyEngine& harmony, int pc) noexcept {
     return score + (pc == mod12(harmony.chord_at(0.0).root_pc) ? 0.15 : 0.0); // La casa de la progresión
 }
 
+bool sustains(Instrument instrument) noexcept { return instrument != Instrument::Harp && instrument != Instrument::Celesta; }
+
+// ¿Entra en `beat` un acorde, o un compás? Ahí el cello lleva siempre el bajo real.
+bool on_the_bass(const HarmonyEngine& harmony, double beat) noexcept {
+    const double in_bar = std::fmod(beat + kEpsilon, kBeatsPerBar);
+    return in_bar < 0.01 || &harmony.chord_at(beat + kEpsilon) != &harmony.chord_at(std::max(0.0, beat - 0.01));
+}
+
+// La nota del cello que no es el bajo: del color pedido, por encima de él y fuera del barro.
+int above_bass(const Chord& chord, Tone tone, int bass) noexcept {
+    const Colour colour = colour_of(chord, tone == Tone::Natural ? Tone::Dark : tone);
+    if (colour.higher) return bass + 12 <= gesture_range(Instrument::Cello).high ? bass + 12 : bass;
+    int midi = lowest_in(chord, colour, tone == Tone::Light ? std::max(bass + 8, 46) : std::max(bass + 3, 43));
+    if (mod12(midi - bass) == 0 && tone != Tone::Natural) midi = lowest_in(chord, colour, midi + 1);
+    while (midi > gesture_range(Instrument::Cello).high) midi -= 12; // Sola en su capa: no embarra aunque baje
+    return midi;
+}
+
 // Sube y baja por `size` peldaños sin repetir los extremos: 0 1 2 3 2 1 0...
 std::size_t bounce(std::size_t step, std::size_t size) noexcept {
     if (size < 2) return 0;
@@ -207,6 +244,10 @@ struct LayerBreath::Slot {
 
 float LayerBreath::roll(std::uint32_t item) const noexcept { return unit(seed_, turn_, item); }
 
+float LayerBreath::fixed(std::uint32_t item) const noexcept {
+    return unit(seed_, kChapterKey | static_cast<std::uint32_t>(window_start_ / kChapterBeats + kEpsilon), item);
+}
+
 int LayerBreath::pick(int count, int previous, std::uint32_t item) const noexcept {
     const bool exclude = previous >= 0 && previous < count && count > 1;
     const int choices = exclude ? count - 1 : count;
@@ -237,6 +278,18 @@ bool LayerBreath::push(const BreathNote& note) noexcept {
 void LayerBreath::pop() noexcept {
     last_ = notes_[next_++];
     has_last_ = true;
+    recent_[recent_count_++ % recent_.size()] = last_;
+}
+
+// Añade una nota a las que quedan por tocar, en el sitio de una que ya ha sonado.
+void LayerBreath::insert(const BreathNote& note) noexcept {
+    if (next_ == 0) {
+        push(note);
+        return;
+    }
+    std::size_t i = --next_;
+    for (; i + 1 < count_ && notes_[i + 1].start <= note.start; ++i) notes_[i] = notes_[i + 1];
+    notes_[i] = note;
 }
 
 void LayerBreath::copy_part(const Context& context, double from, double to) noexcept {
@@ -254,6 +307,8 @@ void LayerBreath::copy_part(const Context& context, double from, double to) noex
 
 void LayerBreath::begin(const Context& context, double beat, bool at_once) noexcept {
     has_last_ = false;
+    recent_.fill({0.0, 0.0});
+    sung_ = 0.0;
     resting_ = struck_ = false;
     owed_ = true;
     shape_ = 0;
@@ -267,9 +322,15 @@ void LayerBreath::begin(const Context& context, double beat, bool at_once) noexc
         retake(context, beat);
         return;
     }
+    if (context.part.gesture.cycle_beats > 0.0f) {
+        write_motif(context, beat);
+        retake(context, beat);
+        if (at_once) sound_now(context, beat);
+        return;
+    }
     switch (context.part.instrument) {
         case Instrument::Clarinet:
-            if (scale == 1.0 && context.part.gesture.register_shift == 0) {
+            if (scale == 1.0 && context.part.gesture.register_shift == 0 && context.part.gesture.tone == Tone::Natural) {
                 write_first_phrase(context, beat);
             } else {
                 write_phrase(context, beat);
@@ -289,7 +350,10 @@ void LayerBreath::touch(const Context& context, double beat) noexcept {
     if (context.part.gesture.held) return; // Ya suena, y no debe moverse
     switch (context.part.instrument) {
         case Instrument::Clarinet:
-            if (resting_) {
+            if (resting_ && context.part.gesture.cycle_beats > 0.0f) {
+                write_motif(context, beat);
+                retake(context, beat);
+            } else if (resting_) {
                 window_end_ = beat;
                 write_phrase(context, beat);
             }
@@ -304,6 +368,10 @@ void LayerBreath::touch(const Context& context, double beat) noexcept {
 void LayerBreath::advance(const Context& context, float agitation) noexcept {
     if (context.part.gesture.held) {
         write_held(context, window_end_);
+        return;
+    }
+    if (context.part.gesture.cycle_beats > 0.0f) {
+        advance_motif(context, agitation);
         return;
     }
     switch (context.part.instrument) {
@@ -337,8 +405,13 @@ void LayerBreath::write_bar(const Context& context, double bar) noexcept {
     const bool harp = context.part.instrument == Instrument::Harp;
     // Los arcos lentos se deciden cada dos compases, para que puedan ligarse entre ellos.
     open_window(bar + (!harp && context.part.gesture.time_scale < 1.0f ? 2.0 : 1.0) * kBeatsPerBar);
-    copy_part(context, bar, window_end_);
-    shift_register(context);
+    if (context.part.gesture.voicing != Voicing::Natural) {
+        write_chords(context, kBeatsPerBar, false);
+    } else {
+        copy_part(context, bar, window_end_);
+        shift_register(context);
+        recolour(context);
+    }
     if (harp) {
         write_harp(context);
     } else {
@@ -360,9 +433,7 @@ void LayerBreath::erase(std::size_t index) noexcept {
 void LayerBreath::shift_register(const Context& context) noexcept {
     if (context.part.gesture.register_shift == 0) return;
     const bool bass = context.part.instrument == Instrument::Cello;
-    const auto level = [bass](int midi) { // Como en el arreglador: arriba el cello proyecta más
-        return bass && (midi >= 48 || (midi >= 42 && midi <= 44)) ? 0.80f : 1.0f;
-    };
+    const auto level = [bass](int midi) { return bass ? bass_level(midi) : 1.0f; };
     const double release = kReleaseSeconds * context.beats_per_second;
     const std::array<BreathNote, kMaxNotes> written = notes_;
     const std::size_t total = count_;
@@ -436,10 +507,333 @@ void LayerBreath::split_long_notes(const Context& context) noexcept {
         half.start += middle;
         half.duration -= middle;
         half.velocity *= 0.86f;
+        if (bass && context.part.gesture.tone != Tone::Natural && on_the_bass(context.harmony, note.start) && !on_the_bass(context.harmony, half.start)) {
+            half.midi = above_bass(context.harmony.chord_at(half.start + kEpsilon), context.part.gesture.tone, note.midi);
+        }
         note.duration = middle - kLegato;
         halves[added++] = half;
     }
     for (std::size_t i = 0; i < added; ++i) push(halves[i]);
+}
+
+// --- Color ------------------------------------------------------------------------------
+
+// Lleva lo escrito al color del trazo: cada nota conserva su peldaño, pero en una escalera hecha
+// solo con las notas que pide.
+void LayerBreath::recolour(const Context& context) noexcept {
+    const Tone tone = context.part.gesture.tone;
+    if (tone == Tone::Natural) return;
+    if (context.part.instrument == Instrument::Cello) {
+        recolour_bass(context);
+        return;
+    }
+    const PitchRange range = gesture_range(context.part.instrument);
+    for (std::size_t from = 0, to = 0; from < count_; from = to) {
+        const double at = notes_[from].start;
+        const double chord_end = at + context.harmony.beats_left(at + kEpsilon);
+        std::array<int, kMaxNotes> ladder{};
+        std::size_t rungs = 0;
+        for (to = from; to < count_ && (to == from || notes_[to].start < chord_end - kEpsilon); ++to) ladder[rungs++] = notes_[to].midi;
+        const auto end = ladder.begin() + static_cast<std::ptrdiff_t>(rungs);
+        std::sort(ladder.begin(), end);
+        const auto last = std::unique(ladder.begin(), end);
+        const Chord& chord = context.harmony.chord_at(at + kEpsilon);
+        const Colour colour = colour_of(chord, tone);
+        for (std::size_t i = from; i < to; ++i) {
+            const auto rank = static_cast<int>(std::lower_bound(ladder.begin(), last, notes_[i].midi) - ladder.begin());
+            int midi = rung(chord, colour, ladder[0] + (colour.higher ? 12 : 0), rank);
+            while (midi > range.high) midi -= 12;
+            notes_[i].midi = midi;
+        }
+    }
+}
+
+// El bajo real no se toca: el color entra en las demás notas y, si un acorde solo tiene una, en
+// su segunda mitad.
+void LayerBreath::recolour_bass(const Context& context) noexcept {
+    const Tone tone = context.part.gesture.tone;
+    const std::array<BreathNote, kMaxNotes> written = notes_;
+    const std::size_t total = count_;
+    count_ = 0;
+    const auto coloured = [&](BreathNote note, int bass) {
+        note.midi = above_bass(context.harmony.chord_at(note.start + kEpsilon), tone, bass);
+        note.velocity = std::min(1.0f, note.velocity * bass_level(note.midi) / bass_level(bass));
+        push(note);
+    };
+    for (std::size_t i = 0; i < total; ++i) {
+        BreathNote note = written[i];
+        if (!on_the_bass(context.harmony, note.start)) {
+            coloured(note, note.midi);
+            continue;
+        }
+        const double chord_end = note.start + context.harmony.beats_left(note.start + kEpsilon);
+        const bool alone = i + 1 == total || written[i + 1].start >= std::min(chord_end, note.start + kBeatsPerBar) - kEpsilon;
+        if (alone && note.duration > 1.8) {
+            BreathNote half = note;
+            const double middle = 0.5 * std::round(std::min(note.duration, kBeatsPerBar));
+            half.start += middle;
+            half.duration -= middle;
+            half.velocity *= 0.80f;
+            note.duration = middle - kLegato;
+            coloured(half, note.midi);
+        }
+        push(note);
+    }
+}
+
+// --- Acordes de la viola ----------------------------------------------------------------
+
+// Llena la ventana de acordes que se atacan cada `step` beats o, con `lilt`, en largo y corto. Al
+// cambiar la armonía, las voces comunes siguen ligadas y las demás se mueven.
+void LayerBreath::write_chords(const Context& context, double step, bool lilt) noexcept {
+    const LayerGesture& gesture = context.part.gesture;
+    const double release = kReleaseSeconds * context.beats_per_second;
+    const auto velocity = [&](int voices) { return gesture.voicing == Voicing::Air ? kAirVelocity : kChordVelocity[voices]; };
+    std::array<BreathNote, ChordStack::kMaxVoices> open{};
+    const auto stack_at = [&](double beat) {
+        return stack_chord(context.harmony.chord_at(beat + kEpsilon), gesture.tone, gesture.voicing, context.chord_voices);
+    };
+    const auto has = [](const ChordStack& stack, int midi) {
+        return std::find(stack.notes.begin(), stack.notes.begin() + stack.count, midi) != stack.notes.begin() + stack.count;
+    };
+    int hit = 0;
+    for (double from = window_start_; from < window_end_ - kEpsilon; ++hit) {
+        const double length = lilt ? (hit % 2 ? 0.25 : 0.75) * step : step;
+        const double to = std::min(from + length, window_end_);
+        int sounding = 0;
+        for (double at = from; at < to - kEpsilon;) {
+            // Los acordes cambian en corcheas: redondear quita el error de coma flotante.
+            const double until = std::min(to, std::max(at + kEpsilon, std::round(64.0 * (at + context.harmony.beats_left(at + kEpsilon))) / 64.0));
+            const ChordStack stack = stack_at(at);
+            // La siguiente vuelta puede traer otro acorde: se suelta antes de llegar a él.
+            const ChordStack after = stack_at(until);
+            std::array<BreathNote, ChordStack::kMaxVoices> held{};
+            for (int v = 0; v < stack.count; ++v) {
+                const int midi = stack.notes[static_cast<std::size_t>(v)];
+                const double late = std::min(0.015 * v, 0.1 * (until - at)); // No entran como un bloque
+                BreathNote note{at + late, 0.0, midi, (velocity(stack.count) - 0.02f * static_cast<float>(v)) * (hit % 2 ? 0.86f : 1.0f)};
+                for (int o = 0; o < sounding; ++o) {
+                    BreathNote& before = open[static_cast<std::size_t>(o)];
+                    if (before.midi != midi || before.duration > 0.0) continue;
+                    note = before; // Sigue ligada
+                    before.duration = 1.0;
+                }
+                held[static_cast<std::size_t>(v)] = note;
+            }
+            for (int v = 0; v < stack.count; ++v) {
+                BreathNote& note = held[static_cast<std::size_t>(v)];
+                const bool stays = has(after, note.midi);
+                if (stays && until < to - kEpsilon) continue; // Se cierra más adelante
+                BreathNote done = note;
+                done.duration = std::max(0.5 * (until - note.start), until - (stays ? kLegato : release) - note.start);
+                push(done);
+                note.duration = 1.0; // Ya escrita
+            }
+            open = held;
+            sounding = stack.count;
+            at = until;
+        }
+        from = to;
+    }
+}
+
+// --- Motivo -----------------------------------------------------------------------------
+
+// Una figura de `cycle_beats` que se repite. El ritmo y el dibujo se deciden una vez por
+// capítulo; las alturas, en cada vuelta, con el acorde que suene.
+void LayerBreath::write_motif(const Context& context, double beat, float agitation) noexcept {
+    const double cycle = context.part.gesture.cycle_beats;
+    window_end_ = bar_of(beat, cycle);
+    open_window(window_end_ + cycle);
+    resting_ = false;
+    switch (context.part.instrument) {
+        case Instrument::Cello: write_bass_motif(context, cycle); break;
+        case Instrument::Harp: write_harp_motif(context, cycle); break;
+        case Instrument::Clarinet: write_song_motif(context, cycle); break;
+        case Instrument::Celesta: write_sparkle_motif(context, cycle, agitation); break;
+        case Instrument::Viola:
+            write_chords(context, std::min(cycle, kBeatsPerBar), cycle == 2.0 && fixed(kCells) < 0.5f);
+            split_long_notes(context);
+            write_sustained(context);
+            break;
+    }
+}
+
+// El clarinete también respira entre vueltas; los demás callan nota a nota.
+void LayerBreath::advance_motif(const Context& context, float agitation) noexcept {
+    if (context.part.instrument != Instrument::Clarinet) {
+        write_motif(context, window_end_, agitation);
+        return;
+    }
+    if (!resting_ && sung_ < kSongBeats - kEpsilon) {
+        write_motif(context, window_end_);
+        return;
+    }
+    if (resting_) {
+        rested_ += 1.0 + kAgitatedRest * agitation;
+    } else {
+        resting_ = true;
+        rested_ = 0.0;
+        rest_beats_ = kBeatsPerBar * (1 + pick(2, -1, kRest));
+        rest_beats_ *= 1.0 + kSpareRest * spare_of(context.part) - kExtraRest * extra_of(context.part);
+    }
+    if (rested_ < rest_beats_ - kEpsilon) {
+        open_window(window_end_ + 1.0);
+        return;
+    }
+    const double beat = window_end_;
+    sung_ = 0.0;
+    write_motif(context, beat);
+    retake(context, beat);
+}
+
+// Una arcada del cello, partida donde cambie el acorde. La primera nota de cada acorde y de cada
+// compás es siempre el bajo real; `colour` solo cuenta en las demás.
+void LayerBreath::add_bow(const Context& context, double start, double end, bool colour, float velocity) noexcept {
+    const PitchRange range = gesture_range(Instrument::Cello);
+    const int octave = context.part.gesture.register_shift > 0 ? 12 : 0;
+    for (double at = start; at < end - kEpsilon;) {
+        const double chord_end = std::round(64.0 * (at + context.harmony.beats_left(at + kEpsilon))) / 64.0;
+        const double until = std::min(end, std::max(at + kEpsilon, chord_end));
+        const Chord& chord = context.harmony.chord_at(at + kEpsilon);
+        const int bass = range.low + mod12(bass_pc(chord) - range.low) + octave;
+        const int midi = colour && !on_the_bass(context.harmony, at) ? above_bass(chord, context.part.gesture.tone, bass) : bass;
+        const double gap = until >= chord_end - kEpsilon ? kReleaseSeconds * context.beats_per_second : kLegato;
+        push({at, std::max(0.5 * (until - at), until - at - gap), midi, velocity * bass_level(midi)});
+        at = until;
+    }
+}
+
+void LayerBreath::write_bass_motif(const Context& context, double cycle) noexcept {
+    // Los de un compás, de liso a movido; los cortos, según dure el ciclo.
+    constexpr Cell kBars[] = {{2, {0.0, 3.0}, {3.0, 1.0}}, {2, {0.0, 2.5}, {2.5, 1.5}}, {3, {0.0, 1.5, 3.0}, {1.5, 1.5, 1.0}}, {3, {0.0, 2.0, 3.0}, {2.0, 1.0, 1.0}}};
+    constexpr Cell kPairs[] = {{1, {0.0}, {2.0}}, {2, {0.0, 1.5}, {1.5, 0.5}}, {2, {0.0, 1.0}, {1.0, 1.0}}};
+    constexpr Cell kPulses[] = {{1, {0.0}, {1.0}}, {2, {0.0, 0.5}, {0.5, 0.5}}};
+    const bool spare = spare_of(context.part) > 0.5f, tinted = context.part.gesture.tone != Tone::Natural;
+    const bool fifths = fixed(kPitch) < 0.6f; // Con las tierras, la quinta se turna con la fundamental
+    int previous = -1;
+    for (double bar = 0.0; bar < cycle - kEpsilon; bar += kBeatsPerBar) {
+        const float choice = fixed(kCells + static_cast<std::uint32_t>(bar));
+        const Cell* cell = nullptr;
+        if (cycle < 2.0) {
+            cell = &kPulses[tinted ? 1 : 0];
+        } else if (cycle < kBeatsPerBar) {
+            cell = &kPairs[spare && !tinted ? 0 : choice < 0.5f ? 1 : 2];
+        } else {
+            int index = spare ? 0 : static_cast<int>(choice * static_cast<float>(std::size(kBars)));
+            if (index == previous) index = (index + 1) % static_cast<int>(std::size(kBars));
+            previous = index;
+            cell = &kBars[index];
+        }
+        for (int i = 0; i < cell->count; ++i) {
+            const double at = window_start_ + bar + cell->start[i];
+            add_bow(context, at, at + cell->length[i], i > 0 && (tinted || fifths), i == 0 ? 0.85f : 0.68f);
+        }
+    }
+    split_long_notes(context);
+    write_sustained(context);
+}
+
+void LayerBreath::write_harp_motif(const Context& context, double cycle) noexcept {
+    constexpr int kShapes[][8] = {{0, 1, 2, 1, 3, 2, 1, 2}, {0, 2, 1, 2, 3, 2, 1, 2}, {2, 1, 0, 1, 3, 1, 2, 1}, {0, 1, 2, 3, 2, 3, 1, 2}};
+    constexpr double kStep = 0.5;
+    const float spare = spare_of(context.part), extra = extra_of(context.part);
+    const PitchRange range = gesture_range(Instrument::Harp);
+    const int lift = static_cast<int>(std::lround(context.part.gesture.register_shift * 12.0 / kMaxRegisterShift));
+    const int floor = std::clamp(57 + lift, range.low, range.high - 18);
+    const float gain = (0.86f + 0.22f * roll(kGain)) * softness_of(context.part);
+    const bool fresh = window_start_ < fresh_until_;
+    const bool can_split = extra > 0.0f && 0.25 >= kShortestSplitSeconds * context.beats_per_second;
+    const auto pitch = [&](double at, int rank) {
+        const Chord& chord = context.harmony.chord_at(at + kEpsilon);
+        const Colour colour = colour_of(chord, context.part.gesture.tone);
+        int midi = rung(chord, colour, floor + (colour.higher ? 12 : 0), rank);
+        while (midi > range.high) midi -= 12;
+        return midi;
+    };
+    const auto steps = static_cast<std::uint32_t>(std::lround(cycle / kStep));
+    int shape = 0, previous = -1;
+    for (std::uint32_t step = 0; step < steps; ++step) {
+        if (step % 8 == 0) {
+            shape = static_cast<int>(fixed(kCells + step) * static_cast<float>(std::size(kShapes)));
+            if (shape == previous) shape = (shape + 1) % static_cast<int>(std::size(kShapes));
+            previous = shape;
+        }
+        const bool strong = step % 4 == 0;
+        float chance = kMotifHarp * (1.0f - spare * (step % 2 ? kHarpSpareWeak : kHarpSpareStrong));
+        chance += kHarpFill * extra * (1.0f - chance);
+        if (!strong && fixed(kPerNote + step) >= chance) continue;
+        if (!strong && !fresh && roll(kPerNote + step) < kMotifSkip) continue;
+        const double at = window_start_ + kStep * step;
+        const int rank = kShapes[shape][step % 8];
+        const float velocity = (strong ? 0.62f : 0.48f) * gain * (1.0f + 0.07f * (2.0f * roll(kPerVelocity + step) - 1.0f));
+        push({at, 0.44, pitch(at, rank), velocity});
+        if (can_split && fixed(kOrnament + step) < kHarpSplit * extra) push({at + 0.25, 0.22, pitch(at + 0.25, rank + 1), 0.80f * velocity});
+    }
+    // Cada nota vibra hasta la siguiente, sin pasar del acorde.
+    for (std::size_t i = 0; i < count_; ++i) {
+        const double chord_end = notes_[i].start + context.harmony.beats_left(notes_[i].start + kEpsilon);
+        const double next = i + 1 < count_ ? notes_[i + 1].start : window_end_;
+        notes_[i].duration = std::max(0.15, std::min(chord_end, next) - 0.06 - notes_[i].start);
+    }
+}
+
+// Las mismas células y contornos que en las frases, siempre iguales dentro del capítulo: solo la
+// línea se adapta a cada acorde.
+void LayerBreath::write_song_motif(const Context& context, double cycle) noexcept {
+    constexpr Cell kPairs[] = {{3, {0.0, 1.0, 1.5}, {1.0, 0.5, 0.5}}, {3, {0.0, 0.5, 1.0}, {0.5, 0.5, 1.0}}, {2, {0.0, 1.5}, {1.5, 0.5}}, {3, {0.5, 1.0, 1.5}, {0.5, 0.5, 0.5}}};
+    constexpr Cell kPulses[] = {{2, {0.0, 0.5}, {0.5, 0.5}}, {2, {0.0, 0.75}, {0.75, 0.25}}};
+    sung_ += cycle;
+    const std::uint32_t live = turn_;
+    turn_ = kChapterKey | static_cast<std::uint32_t>(window_start_ / kChapterBeats + kEpsilon);
+    contour_ = pick(static_cast<int>(std::size(kContours)), -1, kContour);
+    Slots slots;
+    std::size_t count = 0;
+    if (cycle >= kBeatsPerBar) {
+        count = write_rhythm(context, window_start_, static_cast<int>(cycle / kBeatsPerBar), 0, slots);
+    } else {
+        const Cell& cell = cycle < 2.0 ? kPulses[pick(static_cast<int>(std::size(kPulses)), -1, kCells)] : kPairs[pick(static_cast<int>(std::size(kPairs)), -1, kCells)];
+        for (int i = 0; i < cell.count; ++i) {
+            const double at = window_start_ + cell.start[i], end = at + cell.length[i];
+            const double left = kEpsilon + context.harmony.beats_left(at + kEpsilon);
+            slots[count++] = {at, std::min(end - at, left), false, &context.harmony.chord_at(at + kEpsilon)};
+            if (left < end - at - kEpsilon) slots[count++] = {at + left, end - at - left, true, &context.harmony.chord_at(at + left + kEpsilon)};
+        }
+    }
+    write_melody(context, slots, count, 0);
+    turn_ = live;
+    for (std::size_t i = 0; i < count_; ++i) notes_[i].velocity *= 0.90f + 0.16f * roll(kPerVelocity + static_cast<std::uint32_t>(i));
+}
+
+void LayerBreath::write_sparkle_motif(const Context& context, double cycle, float agitation) noexcept {
+    constexpr double kSpots[] = {0.0, 0.75, 1.5, 2.0, 2.75, 3.5};
+    const float spare = spare_of(context.part), extra = extra_of(context.part);
+    float chance = kMotifSparkle * (1.0f - kSparkleSpare * spare);
+    chance += (kSparkleExtra * extra + kSparkleAgitated * agitation) * (1.0f - chance);
+    if (window_start_ < fresh_until_) chance = std::max(chance, kSparkleFresh);
+    const double release = kReleaseSeconds * context.beats_per_second, shortest = kShortestSeconds * context.beats_per_second;
+    std::uint32_t item = 0;
+    const std::uint32_t live = turn_;
+    for (double bar = 0.0; bar < cycle - kEpsilon; bar += kBeatsPerBar) {
+        for (std::size_t s = 0; s < std::size(kSpots); ++s, ++item) {
+            const double at = window_start_ + bar + kSpots[s];
+            if (at >= window_end_ - kEpsilon) break;
+            // El dibujo: la primera siempre, y de las demás, unas pocas que no cambian.
+            if (item > 0 && fixed(kPerNote + item) >= 0.40f + 0.45f * extra - 0.20f * spare) continue;
+            if (!(owed_ && item == 0) && roll(kPerNote + item) >= chance) continue;
+            const double room = std::max(kEpsilon, context.harmony.beats_left(at + kEpsilon)) - release;
+            if (room < shortest) continue;
+            owed_ = false;
+            // La misma altura en cada vuelta sobre el mismo acorde: sin mirar la nota anterior.
+            const bool had_last = has_last_;
+            has_last_ = false;
+            turn_ = kChapterKey | static_cast<std::uint32_t>(window_start_ / kChapterBeats + kEpsilon);
+            const int midi = sparkle_pitch(context, context.harmony.chord_at(at + kEpsilon), kPerPitch + item);
+            turn_ = live;
+            has_last_ = had_last;
+            push({at, std::min(0.9, room), midi, (0.46f + 0.18f * roll(kPerVelocity + item)) * softness_of(context.part)});
+        }
+    }
 }
 
 // --- Nota pedal ---------------------------------------------------------------------------
@@ -577,7 +971,8 @@ void LayerBreath::write_harp(const Context& context) noexcept {
             if (!can_split || turn.start > chord_end - 0.1 || roll(kOrnament + item) >= kHarpSplit * extra) continue;
             const Chord& chord = context.harmony.chord_at(note.start);
             const PitchRange range = gesture_range(Instrument::Harp);
-            const int above = climb(chord, note.midi, 1), below = climb(chord, note.midi, -1);
+            const Colour colour = colour_of(chord, context.part.gesture.tone);
+            const int above = lowest_in(chord, colour, note.midi + 1), below = highest_in(chord, colour, note.midi - 1);
             turn.midi = (roll(kOrnamentPitch + item) < 0.6f && above <= range.high) || below < range.low ? above : below;
             turn.duration = 0.22 / scale;
             turn.velocity *= 0.80f;
@@ -596,10 +991,14 @@ int LayerBreath::sparkle_pitch(const Context& context, const Chord& chord, std::
     const int lift = lift_of(context.part, kSparkleLow, kSparkleHigh);
     const int low = kSparkleLow + lift, high = kSparkleHigh + lift;
     const bool triad = chord.tone_count == 3 && (has_interval(chord, 3) || has_interval(chord, 4));
+    const Tone tone = context.part.gesture.tone;
+    const Colour colour = colour_of(chord, tone);
     const auto weight = [&](int midi) {
         const int interval = mod12(midi - chord.root_pc);
         double w = 0.0;
-        if (has_interval(chord, interval)) {
+        if (tone != Tone::Natural) {
+            w = in_colour(chord, colour, midi) ? 1.0 : 0.0;
+        } else if (has_interval(chord, interval)) {
             w = colour_weight(chord, interval);
         } else if (triad && (interval == 2 || interval >= 10) &&
                    std::find(chord.scale.begin(), chord.scale.end(), interval) != chord.scale.end()) {
@@ -773,7 +1172,11 @@ std::size_t LayerBreath::write_rhythm(const Context& context, double beat, int b
 // el canto del arreglador: notas del acorde en las largas, de paso por grados en las cortas.
 void LayerBreath::write_melody(const Context& context, const Slots& slots, std::size_t count, std::uint32_t salt) noexcept {
     if (count == 0) return;
-    const int lift_by = lift_of(context.part, kSongLow, kSongHigh), lowest_note = kSongLow + lift_by;
+    const Tone tone = context.part.gesture.tone;
+    // Las luces cantan algo más arriba, hasta donde llegue el instrumento.
+    const int room = std::max(0, gesture_range(context.part.instrument).high - kSongHigh);
+    const int shifted = lift_of(context.part, kSongLow, kSongHigh);
+    const int lift_by = tone == Tone::Light ? std::min(shifted + 5, room) : shifted, lowest_note = kSongLow + lift_by;
     // Nota larga: la que ya se oye como apoyo y tiene que ser del acorde.
     const double long_note = std::min(1.0, 1.0 / context.part.gesture.time_scale);
     constexpr double kNever = std::numeric_limits<double>::infinity();
@@ -787,6 +1190,7 @@ void LayerBreath::write_melody(const Context& context, const Slots& slots, std::
         const Chord& chord = *slot.chord;
         const bool strong = slot.length >= long_note || slot.tied || n + 1 == count || n == 0;
         const double target = lift_by + lift + contour_at(contour_, span > 0.0 ? (slot.start - from) / span : 0.0);
+        const Colour colour = colour_of(chord, tone);
         for (std::size_t p = 0; p < kSongPitches; ++p) {
             const int midi = lowest_note + static_cast<int>(p);
             const int interval = mod12(midi - chord.root_pc);
@@ -809,6 +1213,7 @@ void LayerBreath::write_melody(const Context& context, const Slots& slots, std::
             const auto item = salt | (kPerPitch + static_cast<std::uint32_t>(32 * n + p));
             cost[p] = lowest + 0.35 * std::abs(midi - target) + (mod12(midi) == bass_pc(chord) ? 0.8 : 0.0) +
                       (interval == 7 ? 0.3 : 0.0) + 0.6 * roll(item);
+            if (tone != Tone::Natural && strong && !in_colour(chord, colour, midi)) cost[p] += kOffColour;
         }
         before = cost;
         was_passing = passing;
@@ -858,6 +1263,48 @@ void LayerBreath::retake(const Context& context, double beat) noexcept {
     count_ = kept;
 }
 
+void LayerBreath::resume(const Context& context, double beat) noexcept {
+    if (!sustains(context.part.instrument)) return; // Lo que se pulsó ya no vuelve
+    const double shortest = kShortestSeconds * context.beats_per_second;
+    const double release = kReleaseSeconds * context.beats_per_second;
+    const auto chord_end = [&](double at) {
+        return std::max(at + kEpsilon, std::round(64.0 * (at + context.harmony.beats_left(at + kEpsilon))) / 64.0);
+    };
+    const auto enter = [&](double end, int midi, float velocity) {
+        const double seconds = (end - beat) / context.beats_per_second;
+        insert({beat, end - beat, midi, velocity, static_cast<float>(std::min(kReentrySeconds, 0.4 * seconds))});
+    };
+    for (BreathNote& note : recent_) {
+        if (!(note.duration > 0.0) || note.start > beat || note.end() < beat + shortest) continue;
+        const BreathNote whole = note;
+        note.duration = 0.0; // Desde aquí cuentan las que se escriben ahora
+        const Chord& now = context.harmony.chord_at(beat + kEpsilon);
+        if (in_chord(now, whole.midi)) {
+            double end = std::min(whole.end(), chord_end(beat));
+            while (end < whole.end() - kEpsilon && (context.part.gesture.held || in_chord(context.harmony.chord_at(end + kEpsilon), whole.midi))) {
+                end = std::min(whole.end(), chord_end(end));
+            }
+            enter(end, whole.midi, whole.velocity);
+            continue;
+        }
+        // El acorde ha cambiado durante el silencio, o era una nota de paso.
+        const int midi = nearest_tone(now, whole.midi);
+        double until = std::min(whole.end(), chord_end(beat));
+        if (!context.part.gesture.held) {
+            enter(std::max(beat + 0.5 * shortest, until - (until < whole.end() ? release : 0.0)), midi, whole.velocity);
+            continue;
+        }
+        // La pedal entra por el acorde de este instante y vuelve a su nota en cuanto esta sea del
+        // acorde o la prestada deje de serlo.
+        while (until < whole.end() - kEpsilon && !in_chord(context.harmony.chord_at(until + kEpsilon), whole.midi) &&
+               in_chord(context.harmony.chord_at(until + kEpsilon), midi)) {
+            until = std::min(whole.end(), chord_end(until));
+        }
+        enter(until - (until < whole.end() - kEpsilon ? kLegato : 0.0), midi, whole.velocity);
+        if (until < whole.end() - shortest) insert({until, whole.end() - until, whole.midi, whole.velocity});
+    }
+}
+
 // Si nada suena ni está a punto de sonar, inserta una nota de la armonía de este instante.
 void LayerBreath::sound_now(const Context& context, double beat) noexcept {
     const double shortest = kShortestSeconds * context.beats_per_second;
@@ -888,7 +1335,12 @@ void LayerBreath::sound_now(const Context& context, double beat) noexcept {
         note.midi = nearest_tone(chord, has_last_ ? last_.midi : resolve_note(event.note, chord, context.part.register_base));
         if (!has_last_ && context.part.gesture.register_shift != 0) note.midi = climb(chord, note.midi, ladder_steps(context.part, chord, note.midi, note.midi));
     }
-    if (context.part.gesture.register_shift != 0) { // La nota más próxima del acorde pudo quedar fuera
+    if (context.part.gesture.tone != Tone::Natural && context.part.instrument != Instrument::Cello && context.part.instrument != Instrument::Celesta) {
+        const Colour colour = colour_of(chord, context.part.gesture.tone);
+        const int up = lowest_in(chord, colour, note.midi), down = highest_in(chord, colour, note.midi);
+        note.midi = (up - note.midi < note.midi - down ? up : down) + (colour.higher ? 12 : 0);
+    }
+    if (context.part.gesture.register_shift != 0 || context.part.gesture.tone != Tone::Natural) { // La nota más próxima del acorde pudo quedar fuera
         const PitchRange range = gesture_range(context.part.instrument);
         while (note.midi < range.low) note.midi += 12;
         while (note.midi > range.high) note.midi -= 12;

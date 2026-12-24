@@ -1,6 +1,6 @@
 extends Node2D
 ## Lienzo: muchos trazos que se deforman con el lápiz o con remolinos anclados, en papel o de noche.
-## Los cercanos del mismo color comparten una de las 12 capas de audio (layer_pool.gd). Debajo va el
+## Los cercanos de la misma herramienta comparten una de las 12 capas de audio (layer_pool.gd). Debajo va el
 ## paisaje (landscape.gd), que se pinta con las mismas manos pero no suena.
 
 const StylusInput := preload("res://scripts/stylus_input.gd")
@@ -22,6 +22,8 @@ const Papers := preload("res://scripts/papers.gd")
 const Landscape := preload("res://scripts/landscape.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
 const PaperPicker := preload("res://ui/paper_picker.gd")
+const PaintBox := preload("res://ui/paint_box.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 const Hint := preload("res://ui/hint.gd")
 const Mode := Toolbar.Mode
 
@@ -63,10 +65,12 @@ var _drawing: MusicalStroke
 # Lo que puede revertir Deshacer: trazos, formas, remolinos y pasadas de la goma. Un trazo borrado
 # conserva su sitio, porque la pasada que lo recupera está siempre después.
 var _history := []
-var _pattern_id := 0
+var _brush := Brushes.CHARCOAL
+var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El que recuerda cada herramienta
 var _on_land := false # Se pinta el paisaje y no la música
 var _tool := LandShape.Tool.BLOT
-var _drop := 0 # Cuál de sus cuatro colores
+var _land_pigments: Array[int] = LandShape.NATURAL_COLOR.duplicate() # El que recuerda cada una
+var _muted := false
 var _playing := true
 var _waiting := false # La música no ha empezado: espera a Play o al primer trazo
 var _woken_by: MusicalStroke # El trazo en curso que la ha puesto en marcha
@@ -91,7 +95,8 @@ var _was_down := false
 var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
 var _pool := LayerPool.new()
-var _sent_density := {} # layer_id -> lo último que conoce el motor: densidad y si es una nota pedal
+var _sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
+var _sent_masks := {} # Y de su máscara; las que faltan están enteras
 var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
 
@@ -107,6 +112,7 @@ var _scene := 0 # La que suena
 @onready var _toolbar: Toolbar = %Toolbar
 @onready var _strip: SceneStrip = %SceneStrip
 @onready var _picker: PaperPicker = %PaperPicker
+@onready var _paints: PaintBox = %PaintBox
 @onready var _welcome: Welcome = %Welcome
 @onready var _hint: Hint = %Hint
 
@@ -120,7 +126,13 @@ func _ready() -> void:
 	_vortices.added.connect(_on_vortex_added)
 	_vortices.removed.connect(_on_vortex_removed)
 	_vortices.rejected.connect(func() -> void: _toolbar.flash_count())
-	_toolbar.pattern_selected.connect(_on_pattern_selected)
+	_toolbar.brush_selected.connect(_on_brush_selected)
+	_toolbar.pigment_pressed.connect(func() -> void:
+			_strip.fold()
+			_picker.fold()
+			_paints.toggle())
+	_paints.toggled.connect(_toolbar.show_paints_open)
+	_paints.pigment_chosen.connect(_on_pigment_chosen)
 	_toolbar.mode_pressed.connect(func() -> void:
 			_set_mode(Mode.DEFORM if _mode == Mode.PAINT else Mode.PAINT))
 	_toolbar.vortex_pressed.connect(func() -> void:
@@ -133,18 +145,19 @@ func _ready() -> void:
 	_toolbar.touch_start_toggled.connect(func(on: bool) -> void: _sound_on_touch = on)
 	_toolbar.scenes_pressed.connect(func() -> void:
 			_picker.fold()
+			_paints.fold()
 			_strip.toggle())
 	_toolbar.paper_pressed.connect(func() -> void:
 			_strip.fold()
+			_paints.fold()
 			_picker.toggle())
 	_toolbar.land_pressed.connect(func() -> void: _set_land(not _on_land))
 	_toolbar.tool_selected.connect(func(tool: int) -> void:
 			_tool = tool as LandShape.Tool
-			_drop = LandShape.NATURAL_COLOR[tool]
+			_show_brush()
 			_back_to_paint())
-	_toolbar.drop_selected.connect(func(color: int) -> void:
-			_drop = color
-			_back_to_paint())
+	_toolbar.sound_pressed.connect(_toggle_sound)
+	_welcome.sound_pressed.connect(_toggle_sound)
 	_toolbar.announced.connect(_hint.tell.bind(_toolbar))
 	_picker.toggled.connect(_toolbar.show_papers_open)
 	_picker.paper_chosen.connect(func(id: int) -> void: _change_paper(id, _background.tint, _picker.center_of(id)))
@@ -167,6 +180,7 @@ func _ready() -> void:
 	if not show_welcome: # Con ella, el lienzo está a oscuras hasta que se elija
 		_show_biome(_biomes[_scene], Vector2.ZERO, true)
 	_show_skin()
+	_show_brush()
 	_show_count()
 
 
@@ -197,6 +211,7 @@ func _process(delta: float) -> void:
 			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos, _erasing)
 	_hint.update(delta, _toolbar, _stylus.can_hover and not pen.is_down)
 	_picker.update(delta)
+	_paints.update(delta, _toolbar.pigment_button_center().x)
 	_update_visuals(delta)
 
 
@@ -278,10 +293,28 @@ func _set_mode(mode: Mode) -> void:
 	_show_count()
 
 
-## Elegir un color con los remolinos o la goma activos es querer volver a pintar.
-func _on_pattern_selected(id: int) -> void:
-	_pattern_id = id
+## Elegir herramienta o color con los remolinos o la goma activos es querer volver a pintar.
+func _on_brush_selected(brush: int) -> void:
+	_brush = brush
+	_show_brush()
 	_back_to_paint()
+
+
+func _on_pigment_chosen(pigment: int) -> void:
+	if _on_land:
+		_land_pigments[_tool] = pigment
+	else:
+		_pigments[_brush] = pigment
+	_show_brush()
+	_back_to_paint()
+
+
+func _show_brush() -> void:
+	if _on_land:
+		_toolbar.show_tool(_tool, _land_pigments[_tool])
+	else:
+		_toolbar.show_brush(_brush, _pigments)
+	_paints.show_pigment(_land_pigments[_tool] if _on_land else _pigments[_brush])
 
 
 func _back_to_paint() -> void:
@@ -293,9 +326,9 @@ func _back_to_paint() -> void:
 func _set_land(on: bool) -> void:
 	_finish_drawing()
 	_on_land = on
+	_paints.fold()
 	_toolbar.show_land(on)
-	if on and _tool != LandShape.Tool.BLOT:
-		_toolbar.show_drop(_drop)
+	_show_brush()
 	_set_mode(Mode.PAINT)
 
 
@@ -318,6 +351,7 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	if began:
 		_strip.fold()
 		_picker.fold()
+		_paints.fold()
 	if sample.eraser and _shown_mode != Mode.ERASE:
 		# Se ha sabido con el lápiz ya apoyado: lo que empezó no era un trazo.
 		began = sample.is_down
@@ -359,7 +393,7 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	elif _drawing == null:
 		if began and _active_mode() == Mode.PAINT:
 			if _on_land:
-				if not _landscape.begin(_tool, _drop, sample.pos, sample.pressure):
+				if not _landscape.begin(_tool, _land_pigments[_tool], sample.pos, sample.pressure):
 					_toolbar.flash_count()
 			else:
 				_begin_drawing(sample)
@@ -384,6 +418,14 @@ func _set_playing(playing: bool) -> void:
 	_playing = playing
 	_audio.set_playing(playing)
 	_toolbar.show_playing(playing, _waiting)
+
+
+## Calla o devuelve el sonido, sin tocar nada más: ni la música se para ni el dibujo se apaga.
+func _toggle_sound() -> void:
+	_muted = not _muted
+	_audio.set_muted(_muted)
+	_toolbar.show_muted(_muted)
+	_welcome.show_muted(_muted)
 
 
 ## Prepara el bioma en silencio: la música empezará con Play o con el primer trazo.
@@ -457,7 +499,8 @@ func _clear_music() -> void:
 			entry.vortices.clear()
 	_strokes.clear()
 	_pool.layers.clear()
-	_sent_density.clear()
+	_sent_shapes.clear()
+	_sent_masks.clear()
 	_vortices.clear()
 	_history = _history.filter(func(entry: Object) -> bool:
 			return entry is LandShape or entry is Erasure and not entry.shapes.is_empty())
@@ -484,7 +527,7 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 	_drawing = MusicalStroke.new()
 	_drawing.setup([stroke_material, dry_material, water_material], CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
 	$Strokes.add_child(_drawing)
-	_drawing.set_pattern(_pattern_id, _dressed().palette, _dressed().ink)
+	_drawing.set_brush(_brush, _pigments[_brush], _dressed().palette, _dressed().ink)
 	_drawing.begin(sample.pos, sample.pressure)
 	if _waiting:
 		_waiting = false
@@ -525,10 +568,10 @@ func _finish_drawing() -> void:
 	_show_count()
 
 
-## Une el trazo a la capa cercana de su color o le abre una nueva. Decide el punto donde
+## Une el trazo a la capa cercana de su papel o le abre una nueva. Decide el punto donde
 ## empezó, lo único que se sabe al apoyar el lápiz.
 func _start_sound(stroke: MusicalStroke) -> void:
-	var role := stroke.pattern_id
+	var role := stroke.role
 	var reach := JOIN_DISTANCE * get_viewport_rect().size.x
 	var layer := _pool.find(role, stroke.points[0], reach)
 	if layer != null:
@@ -541,6 +584,7 @@ func _start_sound(stroke: MusicalStroke) -> void:
 			_pool.layers.erase(layer)
 			return
 		layer.start_with(stroke)
+	_send_masks() # Un trazo nuevo está entero: lo callado de su capa vuelve
 	_update_layer(layer, 0.0)
 
 
@@ -560,21 +604,30 @@ func _silence(stroke: MusicalStroke) -> void:
 		layer.strokes.erase(stroke)
 		if layer.strokes.is_empty():
 			_pool.layers.erase(layer)
-			_sent_density.erase(layer.id)
+			_sent_shapes.erase(layer.id)
+			_sent_masks.erase(layer.id)
 			_audio.remove_stroke(layer.id)
 
 
-## Manda al motor la forma de las capas que han cambiado. Registro y velocidad son siempre
-## los del ancla; la densidad depende de cuántas pinceladas la acompañan.
+## Manda al motor la forma de las capas que han cambiado y los tramos que les ha quitado la goma. Todo es del
+## ancla menos la densidad, que depende de cuántas pinceladas la acompañan.
 func _send_gestures() -> void:
 	for layer in _pool.layers:
 		if layer.gesture == null:
 			continue
-		var now := [layer.density(), layer.is_held()]
-		if _sent_density.get(layer.id) == now:
-			continue
-		_sent_density[layer.id] = now
-		_audio.set_layer_gesture(layer.id, layer.gesture.register_shift, layer.gesture.time_scale, now[0], now[1])
+		var shape := layer.shape()
+		if _sent_shapes.get(layer.id) != shape:
+			_sent_shapes[layer.id] = shape
+			_audio.callv("set_layer_gesture", [layer.id] + shape)
+	_send_masks()
+
+
+func _send_masks() -> void:
+	for layer in _pool.layers:
+		var mask := layer.mask()
+		if _sent_masks.get(layer.id, AudioLayer.WHOLE) != mask:
+			_sent_masks[layer.id] = mask
+			_audio.set_layer_mask(layer.id, mask)
 
 
 # --- Goma ------------------------------------------------------------------------
@@ -853,6 +906,7 @@ func _dress(biome: SceneLibrary.Biome, origin: Vector2) -> void:
 func _show_biome(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -> void:
 	_background.show_biome(biome, origin, at_once)
 	_toolbar.show_palette(biome.palette, biome.ink)
+	_paints.show_palette(biome.palette, biome.ink)
 	_picker.show_paper(biome.paper, _background.tint, biome)
 
 
@@ -906,11 +960,13 @@ func _update_visuals(delta: float) -> void:
 func _show_skin() -> void:
 	var night := _background.darkness()
 	_eraser_cursor.night = night
-	var mute := Papers.at(maxi(_background.paper, 0)).mute
-	_toolbar.show_night(night, mute)
-	if _strip.night != night or _picker.night != night:
+	var land := Papers.at(maxi(_background.paper, 0)).land
+	_toolbar.show_night(night, land)
+	_paints.show_land(_on_land, land)
+	if _strip.night != night or _picker.night != night or _paints.night != night:
 		_strip.night = night
 		_picker.night = night
+		_paints.night = night
 		_hint.show_night(night)
 
 

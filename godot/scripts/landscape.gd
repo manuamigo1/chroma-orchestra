@@ -220,7 +220,7 @@ func _dress_view(view: ColorRect, shape: LandShape, paper_id: int, mask: Texture
 	paint.set_shader_parameter("box", Vector4(box.position.x, box.position.y, box.size.x, box.size.y))
 	paint.set_shader_parameter("area", Vector4(area.position.x, area.position.y, area.size.x, area.size.y))
 	paint.set_shader_parameter("kind", shape.tool)
-	paint.set_shader_parameter("pigment", Papers.raw(paper.mute[shape.color]))
+	paint.set_shader_parameter("pigment", Papers.raw(paper.land[shape.color]))
 	paint.set_shader_parameter("seed", shape.seed_value)
 	paint.set_shader_parameter("night", 1.0 if paper.night else 0.0)
 

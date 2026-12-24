@@ -11,7 +11,11 @@ class Layer:
 	var tremolo := -1.0
 	var wobble := -1.0
 	var register_shift := 0
-	var time_scale := 1.0
+	var cycle := 0.0
+	var tone := 0
+	var voicing := 0
+	var mask := 0xFFFFFFFF
+	var masks := 0 # Veces que ha cambiado
 	var density := 0.5
 	var held := false
 	var gestures := 0 # Veces que ha recibido uno
@@ -22,6 +26,7 @@ var removed := 0
 var touched := 0
 var errors := 0
 var playing := false
+var muted := false
 var beat := 0.0: ## Al cruzar un compás entra la escena en cola, como en el motor
 	set(value):
 		if floorf(value / 4.0) > floorf(beat / 4.0):
@@ -50,6 +55,10 @@ func set_playing(value: bool) -> void:
 		_enter_scene()
 
 
+func set_muted(value: bool) -> void:
+	muted = value
+
+
 func add_stroke(id: int, pattern: int, pan: float) -> bool:
 	if id < 0 or id >= 12 or layers.has(id) or pattern < 0 or pattern >= 5 or absf(pan) > 1.0:
 		errors += 1
@@ -74,17 +83,28 @@ func touch_layer(id: int) -> void:
 	touched += 1
 
 
-func set_layer_gesture(id: int, register_shift: int, time_scale: float, density: float, held := false) -> void:
-	if (not layers.has(id) or absi(register_shift) > 7 or time_scale not in [0.5, 1.0, 2.0]
-			or density < 0.0 or density > 1.0):
+func set_layer_gesture(id: int, register_shift: int, density: float, held := false, cycle := 0.0, tone := 0, voicing := 0) -> void:
+	if (not layers.has(id) or absi(register_shift) > 7 or cycle not in [0.0, 1.0, 2.0, 4.0, 8.0]
+			or density < 0.0 or density > 1.0 or tone not in range(4) or voicing not in range(4)):
 		errors += 1
 		return
 	var layer: Layer = layers[id]
 	layer.register_shift = register_shift
-	layer.time_scale = time_scale
+	layer.cycle = cycle
+	layer.tone = tone
+	layer.voicing = voicing
 	layer.density = density
 	layer.held = held
 	layer.gestures += 1
+
+
+## Una máscara a cero sería una capa sin trazos: el lienzo tiene que haberla quitado antes.
+func set_layer_mask(id: int, mask: int) -> void:
+	if not layers.has(id) or mask <= 0 or mask > 0xFFFFFFFF:
+		errors += 1
+		return
+	layers[id].mask = mask
+	layers[id].masks += 1
 
 
 func clear_strokes() -> void:

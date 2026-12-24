@@ -272,6 +272,73 @@ void test_gesture() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al aplicar gestos en render()");
 }
 
+// La máscara de lo borrado, por el mismo camino.
+void test_mask() {
+    AudioDevice audio;
+    audio.set_variation(true, 7);
+    check(!audio.set_layer_mask(0, 1) && !audio.set_layer_mask(-1, 1) && !audio.set_layer_mask(0, 0), "Mascara: rechaza una capa que no existe");
+    audio.add_stroke(0, role_layer(1), 0.0f);
+    audio.set_playing(true); // 120 BPM y 16 beats por vuelta: cada mitad dura 4 s
+    pump(audio, 48000);
+    const bool sent = audio.set_layer_mask(0, 0xFFFF0000u);
+    for (int i = 0; i < 20; ++i) pump(audio, 4800);
+    const int muted = audio.feedback().active_voices.load();
+    const double at = beat(audio);
+    audio.set_layer_mask(0, 0xFFFFFFFFu);
+    pump(audio, 64);
+    check(sent && muted == 0 && audio.feedback().active_voices.load() == 2 && std::abs(beat(audio) - at) < 0.01, "Mascara: calla el tramo borrado y, al deshacer, vuelve en el bloque siguiente");
+    bool kept = true;
+    for (int i = 1; i <= 300; ++i) { // La goma, un cambio por fotograma
+        kept &= audio.set_layer_mask(0, 0xFFFFFFFFu << (i % 31));
+        pump(audio, 800);
+    }
+    check(kept, "Mascara: 300 cambios seguidos sin llenar la cola");
+    check(audio.set_layer_mask(0, 0) && !audio.modulation(0) && audio.add_stroke(0, role_layer(0), 0.0f), "Mascara: a cero deja la capa libre");
+    pump(audio, 24000);
+    check(audio.feedback().active_voices.load() >= 1, "  y la que ocupa su sitio nace entera");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al aplicar mascaras en render()");
+}
+
+void test_mute() {
+    AudioDevice audio, twin; // Iguales; solo uno se calla
+    for (AudioDevice* each : {&audio, &twin}) {
+        each->set_variation(true, 7);
+        each->add_stroke(0, role_layer(1), 0.0f);
+        each->set_playing(true);
+    }
+    std::vector<float> a(2 * 480), b(2 * 480);
+    const auto render = [](AudioDevice& device, std::vector<float>& out) {
+        g_count_memory = true;
+        device.render(out.data(), 480);
+        g_count_memory = false;
+    };
+    float widest = 0.0f; // Mayor cambio de ganancia entre dos muestras
+    float last = 1.0f;
+    bool same = true;
+    double silence = 0.0;
+    for (int i = 0; i < 400; ++i) { // 4 s: callado del segundo 1 al 2,5
+        if (i == 100) audio.set_muted(true);
+        if (i == 250) audio.set_muted(false);
+        render(audio, a);
+        render(twin, b);
+        for (std::size_t n = 0; n < a.size(); ++n) {
+            if (i < 100 || i >= 254) same &= a[n] == b[n];
+            if (i >= 104 && i < 250) silence = std::max(silence, static_cast<double>(std::abs(a[n])));
+            if (std::abs(b[n]) > 0.01f) {
+                const float gain = a[n] / b[n];
+                if (n > 0 && std::abs(b[n - 1]) > 0.01f) widest = std::max(widest, std::abs(gain - last));
+                last = gain;
+            }
+        }
+    }
+    check(silence == 0.0 && same, "Silencio: calla del todo y, al volver, la musica va por donde iria");
+    check(widest < 0.002f, "  entrando y saliendo en rampa, sin clicks");
+    audio.set_muted(true);
+    for (int i = 0; i < 20; ++i) render(audio, a);
+    check(audio.feedback().layer_level[0].load() > 0.0f && beat(audio) > 8.0, "  y el lienzo sigue sabiendo lo que suena cada capa");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al callar en render()");
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     if (!audio.start(backend)) {
@@ -316,6 +383,8 @@ int main(int argc, char** argv) {
     test_scene_tag();
     test_touch();
     test_gesture();
+    test_mask();
+    test_mute();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

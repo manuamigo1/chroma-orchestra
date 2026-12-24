@@ -82,6 +82,10 @@ public:
         envelope_.start(0.008, 0.045, gate_samples);
     }
 
+    void soften(double attack_s) noexcept override {
+        envelope_.set_attack(attack_s);
+        puff_ = 0.0f;
+    }
     void release() noexcept override { envelope_.release(); }
     void steal() noexcept override { envelope_.steal(); }
     void kill() noexcept override { envelope_.kill(); }

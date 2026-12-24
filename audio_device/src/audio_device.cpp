@@ -17,16 +17,18 @@ constexpr std::uint32_t kPreferredSampleRate = 48000;
 // Por encima, la convolución de la caja se dispara sin ganancia audible.
 constexpr std::uint32_t kMaxSampleRate = 96000;
 constexpr double kFadeOutSeconds = 0.005;
+constexpr double kMuteSeconds = 0.03;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, ClearStrokes, SetBpm, SetScene };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene };
 
 struct Command {
     CommandType type = CommandType::Stop;
     std::uint8_t layer = 0;
     std::uint8_t slot = 0; // Posición en stroke_slots o, en SetScene, en scene_slots
     double bpm = 0.0;
-    LayerGesture gesture; // Tres números: viajan en la propia cola
+    LayerGesture gesture; // Unos pocos números: viajan en la propia cola
+    std::uint32_t mask = 0;
 };
 
 // Los datos de un trazo o de una escena no viajan por la cola: el hilo de control rellena
@@ -80,6 +82,10 @@ struct AudioDevice::Impl {
     float fade_gain = 1.0f; // Solo del hilo de audio
     float fade_step = 0.0f;
 
+    std::atomic<bool> muted{false};
+    float mute_gain = 1.0f; // Solo del hilo de audio
+    float mute_step = static_cast<float>(1.0 / (kMuteSeconds * kPreferredSampleRate));
+
     // Sin preparar, el motor no tiene líneas de retardo y no se puede procesar.
     Impl() {
         engine.set_variation(true, std::random_device{}());
@@ -102,6 +108,7 @@ struct AudioDevice::Impl {
                 case CommandType::RemoveStroke: engine.clear_layer(command.layer); break;
                 case CommandType::TouchLayer: engine.touch_layer(command.layer); break;
                 case CommandType::SetGesture: engine.set_gesture(command.layer, command.gesture); break;
+                case CommandType::SetMask: engine.set_phase_mask(command.layer, command.mask); break;
                 case CommandType::ClearStrokes:
                     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
                     break;
@@ -193,6 +200,8 @@ bool AudioDevice::start(AudioBackend backend) {
     s.silent.store(false, std::memory_order_relaxed);
     s.fade_gain = 1.0f;
     s.fade_step = static_cast<float>(1.0 / (kFadeOutSeconds * s.device.sampleRate));
+    s.mute_gain = s.muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+    s.mute_step = static_cast<float>(1.0 / (kMuteSeconds * s.device.sampleRate));
     s.open = true;
 
     result = ma_device_start(&s.device);
@@ -233,6 +242,8 @@ bool AudioDevice::set_bpm(double bpm) {
     impl_->bpm = bpm;
     return true;
 }
+
+void AudioDevice::set_muted(bool muted) { impl_->muted.store(muted, std::memory_order_relaxed); }
 
 bool AudioDevice::set_scene(const Scene& scene) {
     Impl& s = *impl_;
@@ -311,6 +322,12 @@ bool AudioDevice::set_layer_gesture(int layer, const LayerGesture& gesture) {
            impl_->send({.type = CommandType::SetGesture, .layer = static_cast<std::uint8_t>(layer), .gesture = gesture});
 }
 
+bool AudioDevice::set_layer_mask(int layer, std::uint32_t mask) {
+    if (mask == 0) return remove_stroke(layer);
+    return modulation(layer) &&
+           impl_->send({.type = CommandType::SetMask, .layer = static_cast<std::uint8_t>(layer), .mask = mask});
+}
+
 bool AudioDevice::clear_strokes() {
     if (!impl_->send({.type = CommandType::ClearStrokes})) return false;
     impl_->layer_used.fill(false);
@@ -329,6 +346,16 @@ void AudioDevice::render(float* interleaved_stereo, std::uint32_t frames) noexce
     Impl& s = *impl_;
     s.apply_commands();
     s.engine.process(interleaved_stereo, frames);
+
+    const bool muted = s.muted.load(std::memory_order_relaxed);
+    if (muted || s.mute_gain < 1.0f) {
+        const float step = muted ? -s.mute_step : s.mute_step;
+        for (std::uint32_t n = 0; n < frames; ++n) {
+            s.mute_gain = std::clamp(s.mute_gain + step, 0.0f, 1.0f);
+            interleaved_stereo[2 * n] *= s.mute_gain;
+            interleaved_stereo[2 * n + 1] *= s.mute_gain;
+        }
+    }
 
     if (!s.fade_requested.load(std::memory_order_acquire)) return;
     for (std::uint32_t n = 0; n < frames; ++n) {

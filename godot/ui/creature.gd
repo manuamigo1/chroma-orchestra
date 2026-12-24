@@ -25,6 +25,13 @@ const FACES := {
 	"flower": [Vector2(0.0, -0.08), Vector2(0.0, -0.08), 0.12, 0.85, true],
 }
 
+# El centro de su dibujo despierta, medido en las viñetas y sin contar lo que revolotea a los lados.
+const MIDDLES := {
+	"cloud": Vector2(0.02, 0.18), "sun": Vector2(0.03, 0.14), "snail": Vector2(0.08, 0.13),
+	"popcorn": Vector2(0.03, 0.04), "jelly": Vector2(0.0, 0.25), "flame": Vector2(0.0, -0.04),
+	"cat": Vector2(0.20, 0.17), "star": Vector2(0.02, 0.16), "flower": Vector2(-0.01, 0.15),
+}
+
 static var _blush: GradientTexture2D
 
 var biome: SceneLibrary.Biome
@@ -57,6 +64,11 @@ func setup(shown: SceneLibrary.Biome, size: float) -> void:
 		_blush.fill = GradientTexture2D.FILL_RADIAL
 		_blush.fill_from = Vector2(0.5, 0.5)
 		_blush.fill_to = Vector2(1.0, 0.5)
+
+
+## Dónde ponerla para que su dibujo quede centrado en `at`.
+func centred(at: Vector2) -> Vector2:
+	return at - MIDDLES[biome.creature] * unit
 
 
 ## El tiempo en el que va, para que otra siga donde esta lo deja.

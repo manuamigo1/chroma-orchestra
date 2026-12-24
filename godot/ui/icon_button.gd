@@ -5,18 +5,18 @@ extends Button
 
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 
-enum Icon { PLAY, PAUSE, LAND, PAPER, ERASER, UNDO, CLEAR, BLOT, SKY, HILL, GRASS, FIGURE, BOOK, DEFORM, VORTEX, TOUCH, NONE }
+enum Icon { PLAY, PAUSE, LAND, PAPER, ERASER, UNDO, CLEAR, BLOT, SKY, HILL, GRASS, FIGURE, BOOK, DEFORM, VORTEX, TOUCH, NONE, SOUND, MUTED }
 
 const ICONS := preload("res://art/ui/icons.png")
 const MARKS := preload("res://art/ui/marks.png")
 const ICON_COLUMNS := 8
-const DROP := 5 # La marca de los colores del paisaje
 
 @export var icon_kind := Icon.NONE:
 	set(value):
 		icon_kind = value
 		queue_redraw()
 @export var icon_size := 26.0
+var icon_shift := 0.0 ## px: a un lado, para dejar sitio a un nombre
 ## La marca de un instrumento, de 0 a 4, o una gota; con ella no hay icono.
 @export var mark := -1
 @export var tint := Color.WHITE: ## El color de la marca
@@ -65,7 +65,7 @@ func _draw() -> void:
 			PaperSheet.paint(self, Rect2(Vector2.ZERO, size).grow(-1.0), 13.0, float(icon_kind), night, PaperSheet.shade(PaperSheet.PICKED, night))
 		if icon_kind != Icon.NONE:
 			var cell := ICONS.get_width() / float(ICON_COLUMNS)
-			draw_texture_rect_region(ICONS, Rect2(middle - Vector2.ONE * icon_size * 0.5, Vector2.ONE * icon_size),
+			draw_texture_rect_region(ICONS, Rect2(middle + Vector2(icon_shift, 0.0) - Vector2.ONE * icon_size * 0.5, Vector2.ONE * icon_size),
 					Rect2(Vector2(icon_kind % ICON_COLUMNS, icon_kind / ICON_COLUMNS) * cell, Vector2.ONE * cell),
 					Color(ink, 0.28 if disabled else (1.0 if lively or button_pressed else 0.86)))
 	if badge.a > 0.0:

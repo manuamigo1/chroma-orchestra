@@ -28,7 +28,8 @@ func _check_bridge() -> void:
 	for id in 12: # Todas las capas, con los cinco patrones
 		_check(audio.add_stroke(id, id % 5, id / 5.5 - 1.0), "add_stroke %d" % id)
 		audio.touch_layer(id)
-		audio.set_layer_gesture(id, id - 5, [0.5, 1.0, 2.0][id % 3], id / 11.0, id % 4 == 0)
+		audio.set_layer_gesture(id, id - 5, id / 11.0, id % 4 == 0, [0.0, 1.0, 2.0, 4.0, 8.0][id % 5], id % 4, id % 3)
+		audio.set_layer_mask(id, 0xFFFF0000 if id != 1 else 0xFFFFFFFF)
 		audio.set_layer_pan(id, 0.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
 	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, casi inaudible
@@ -90,6 +91,8 @@ func _check_scenes(audio: Node) -> void:
 		await process_frame
 	var late: float = audio.get_clock_beat() - bar
 	_check(audio.get_active_scene() == 5 and late >= 0.0 and late < 0.25, "Entra en la frontera de compás (+%.2f beats)" % late)
+	audio.set_muted(true) # Existe y no para nada
+	audio.set_muted(false)
 	audio.set_playing(false)
 	audio.set_scene(2)
 	await create_timer(0.1).timeout

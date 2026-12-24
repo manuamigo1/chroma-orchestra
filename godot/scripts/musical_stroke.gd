@@ -1,11 +1,13 @@
 extends Node2D
 ## Trazo vectorial vinculado a una capa de audio, que puede compartir con otros. Se dibuja de dos maneras: como
 ## luz en la hoja de noche (stroke_deform.gdshader) y como pigmento en el papel (shaders/strokes/). Son dos
-## cintas de triángulos sobre la misma spline, y los campos las deforman igual.
+## cintas de triángulos sobre la misma spline, y los campos las deforman igual. El sonido no sabe cuántos dibujos
+## hay: la capa (`layer_id`) es del trazo, y una copia visual no abriría otra.
 
 const Palette := preload("res://scripts/stroke_palette.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -42,6 +44,7 @@ const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0]
 const OVERFLOW := 200.0 # px que un campo puede sacar la cinta de su caja
 const BODY := 0.7 # Del medio ancho, lo que está claramente pintado
 const MIN_PIECE := 3 # Puntos: lo menos que deja la goma
+const SPANS := 32 # En los que se reparte el recorrido para callar lo borrado: un bit cada uno
 const CUT_TIP := 3.0 # Puntos en los que se cierra la cinta junto a un corte
 const DRY_TIME := 0.9 # Constante de tiempo: la tinta se seca al levantar el lápiz
 
@@ -63,7 +66,9 @@ const PAN_TIME := 0.08
 const SETTLE_TIME := 0.35
 
 var layer_id := -1 ## Capa del motor en la que suena; -1 = ninguna
-var pattern_id := 0
+var role := 0 ## El instrumento, en el orden de role_layers.h
+var medium := 0 ## El material con el que se dibuja en papel
+var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
@@ -155,12 +160,43 @@ func start_from_rest() -> void:
 	expression = REST_EXPRESSION
 
 
-## El instrumento: decide el color de la cinta y, en papel, el material.
-func set_pattern(id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
-	pattern_id = id
-	_ink.material = _materials[2 if id == WATERCOLOR else 1]
-	_ink.set_instance_shader_parameter(&"medium", float(id))
-	_show_colors(palette[id], Palette.edge(palette, id), ink[id])
+## La herramienta decide el instrumento y el material; el pigmento, el color y sus notas.
+func set_brush(brush: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
+	role = Brushes.role_of(brush, pigment_id)
+	medium = Brushes.MEDIUM[brush]
+	pigment = pigment_id
+	_ink.material = _materials[2 if medium == WATERCOLOR else 1]
+	_ink.set_instance_shader_parameter(&"medium", float(medium))
+	_wear(palette, ink)
+
+
+func _wear(palette: PackedColorArray, ink: PackedColorArray) -> void:
+	_show_colors(palette[pigment], Palette.edge(palette, pigment), ink[pigment])
+
+
+## Qué notas prefiere su color: 1 tierras, 2 cuerpo, 3 luces (Tone, en gesture.h).
+func tone() -> int:
+	return Palette.row_of(pigment) + 1
+
+
+## Qué tramos de su recorrido siguen pintados, uno por bit y en el sentido en que se dibujó. Un tramo calla
+## cuando no queda ni un punto suyo.
+func mask() -> int:
+	if not _finished or not gone.has(1):
+		return 0xFFFFFFFF
+	var bits := 0
+	var last := points.size() - 1
+	for span in SPANS:
+		var from := ceili(float(span * last) / SPANS)
+		var to := floori(float((span + 1) * last) / SPANS)
+		if from > to: # Un trazo corto tiene menos puntos que tramos: cuenta el más próximo
+			from = roundi((span + 0.5) * last / SPANS)
+			to = from
+		for i in range(from, to + 1):
+			if not gone[i]:
+				bits |= 1 << span
+				break
+	return bits
 
 
 ## Pasa poco a poco a los colores de otra escena, tras `delay` segundos.
@@ -170,11 +206,11 @@ func recolor(palette: PackedColorArray, ink: PackedColorArray, delay: float) -> 
 	var from_flame := _flame
 	var from_edge := _edge
 	var from_pigment := _pigment
-	var to_flame := palette[pattern_id]
-	var to_edge := Palette.edge(palette, pattern_id)
+	var to_flame := palette[pigment]
+	var to_edge := Palette.edge(palette, pigment)
 	_recolor = create_tween()
 	_recolor.tween_method(func(t: float) -> void:
-			_show_colors(from_flame.lerp(to_flame, t), from_edge.lerp(to_edge, t), from_pigment.lerp(ink[pattern_id], t)),
+			_show_colors(from_flame.lerp(to_flame, t), from_edge.lerp(to_edge, t), from_pigment.lerp(ink[pigment], t)),
 			0.0, 1.0, RECOLOR_TIME).set_delay(delay).set_trans(Tween.TRANS_SINE)
 
 
@@ -232,7 +268,7 @@ func erase() -> void:
 func restore(palette: PackedColorArray, ink: PackedColorArray) -> void:
 	if _recolor != null:
 		_recolor.kill()
-	set_pattern(pattern_id, palette, ink)
+	_wear(palette, ink)
 	show()
 	_fade_to(1.0, RETURN_TIME)
 
@@ -323,7 +359,7 @@ func distance_to_field(slot: int, pos: Vector2, reach: float) -> float:
 ## Borra el trozo de trazo que toca la goma en `pos`, de lado a lado: cuenta la cinta que se ve, no solo su eje.
 ## Devuelve si ha quitado algo. Lo borrado es una marca por punto: el trazo conserva su sitio y su capa.
 func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
-	var widest := INK_HALF_WIDTH[pattern_id].y if in_ink else LIGHT_HALF_WIDTH.y
+	var widest := INK_HALF_WIDTH[medium].y if in_ink else LIGHT_HALF_WIDTH.y
 	if points.size() < 2 or not _bounds.grow(1.2 * widest + radius).has_point(pos):
 		return false
 	var left: PackedByteArray # Una copia: quien guardó la anterior para Deshacer la conserva intacta
@@ -407,13 +443,13 @@ func _tell(parameter: StringName, value: float) -> void:
 	_ink.set_instance_shader_parameter(parameter, value)
 
 
-func _show_colors(flame: Color, edge: Color, pigment: Color) -> void:
+func _show_colors(flame: Color, edge: Color, ink: Color) -> void:
 	_flame = flame
 	_edge = edge
-	_pigment = pigment
+	_pigment = ink
 	_light.set_instance_shader_parameter(&"flame_color", flame)
 	_light.set_instance_shader_parameter(&"edge_color", edge)
-	_ink.set_instance_shader_parameter(&"pigment", pigment)
+	_ink.set_instance_shader_parameter(&"pigment", ink)
 
 
 func _pan_at(x: float) -> float:
@@ -464,7 +500,7 @@ func _rebuild() -> void:
 		var width := minf(pressures[i] / FULL_PRESSURE, 1.0) * hand * end
 		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta
 		var half_width := maxf(LIGHT_HALF_WIDTH.x * tip + (LIGHT_HALF_WIDTH.y - LIGHT_HALF_WIDTH.x) * width, TIP_HALF_WIDTH)
-		var ink := INK_HALF_WIDTH[pattern_id]
+		var ink := INK_HALF_WIDTH[medium]
 		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
 		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
 		# Cerca de una curva cerrada la cinta solo cabe si se estrecha poco a poco.
@@ -530,7 +566,7 @@ func _rebuild_ink(first: int) -> void:
 	for i in range(first, count):
 		var before := _headings[maxi(i - 1, 0)]
 		var turn := _headings[mini(i, count - 2)] - before
-		var extra := FAN_TRAVEL * INK_HALF_WIDTH[pattern_id].y * absf(turn)
+		var extra := FAN_TRAVEL * INK_HALF_WIDTH[medium].y * absf(turn)
 		_sections[i] = 0 if i == 0 else _ink_axis.size() >> 1
 		_travel[i] = 0.0 if i == 0 else _travel[i - 1] + SPACING
 		if absf(turn) <= FAN_STEP:
@@ -545,7 +581,7 @@ func _rebuild_ink(first: int) -> void:
 		var side := -1.0 if inner == 0 else 1.0
 		var toward := Vector2.from_angle(before + 0.5 * turn).orthogonal() * side
 		var corner := maxf(cos(0.5 * turn), 0.001)
-		var room := minf(_reach_at(i, toward, INF), (1.45 * _ink_widths[i] + INK_PAD[pattern_id]) / corner)
+		var room := minf(_reach_at(i, toward, INF), (1.45 * _ink_widths[i] + INK_PAD[medium]) / corner)
 		var steps := ceili(absf(turn) / FAN_STEP)
 		for step in steps + 1:
 			var t := float(step) / steps
@@ -687,7 +723,7 @@ func _ink_edge(section: int, edge: int) -> Vector2:
 
 func _ink_reach(vertex: int) -> float:
 	var reach := _ink_custom[4 * vertex + 2]
-	return reach if _ink_out[4 * vertex + 3] > 0.0 else minf(1.45 * _ink_custom[4 * vertex] + INK_PAD[pattern_id], reach)
+	return reach if _ink_out[4 * vertex + 3] > 0.0 else minf(1.45 * _ink_custom[4 * vertex] + INK_PAD[medium], reach)
 
 
 func _radius_at(i: int) -> float:

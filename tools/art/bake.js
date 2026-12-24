@@ -88,7 +88,10 @@ const ICON = {
 Object.assign(ICON, { deform: '<path d="M2.800 9.200c4.300-.4 5.200 8.900 9.300 8.900 4 0 4.900-9.100 9.100-8.900"/><path d="M12 3.200c.2 3.300.1 6.300 0 9.700M8.900 10c1.200 1 2.200 2 3.100 3.200 1-1.300 2-2.300 3.200-3.200"/>',
   vortex: '<path d="M12.200 12.300c-1-.7.100-2 1.300-1.600 1.800.6 1.700 3-.1 3.900-2.300 1.100-4.900-.6-4.900-3.200.1-3.200 3.300-5.200 6.400-4.300 3.700 1.100 5.200 5.300 3.400 8.700-2 3.900-7 5-10.700 2.700-2.300-1.500-3.700-3.900-3.900-6.600"/>',
   touch: '<path d="M15.300 3.300c-2.600 3.100-4.900 6.300-6.900 9.900l-.4 4.300 3.700-2.300c2.400-3.300 4.700-6.500 6.800-10z"/><path d="M4.300 15.200c-1 2.700.4 5 3.200 5.500M12.200 20.500c2.300.1 4-.8 5-2.700"/>' });
-const ICONS = ["play", "pause", "land", "paper", "eraser", "undo", "clear", "mancha", "cielo", "colina", "hierba", "silueta", "book", "deform", "vortex", "touch"];
+const SPEAKER = '<path d="M3.2 9.6c1.2 -.2 2.4 -.2 3.6 -.1 1.6 -1.5 3.2 -2.9 5 -4.1 .2 4.4 .2 8.8 0 13.2 -1.8 -1.2 -3.4 -2.6 -5 -4.1 -1.2 .1 -2.4 .1 -3.6 -.1 -.2 -1.6 -.2 -3.2 0 -4.8z" fill="currentColor" fill-opacity=".32"/>';
+Object.assign(ICON, { none: '', sound: SPEAKER + '<path d="M14.6 9c1.7 1.7 1.8 4.3 .1 6.2M17.3 6.3c3.3 3.2 3.4 8.3 .2 11.7"/>',
+  muted: SPEAKER + '<path d="M15.2 9.3c1.8 1.7 3.5 3.5 5.3 5.5M20.6 9.2c-1.9 1.8 -3.6 3.7 -5.4 5.7"/>' });
+const ICONS = ["play", "pause", "land", "paper", "eraser", "undo", "clear", "mancha", "cielo", "colina", "hierba", "silueta", "book", "deform", "vortex", "touch", "none", "sound", "muted"];
 function drawIcon(c, name) {
   c.strokeStyle = c.fillStyle = "#fff"; c.lineWidth = 1.9; c.lineCap = c.lineJoin = "round";
   for (const [, attrs] of ICON[name].matchAll(/<path ([^>]*)\/>/g)) { const get = k => attrs.match(new RegExp(` ${k}="([^"]*)"`))?.[1], P = new Path2D(attrs.match(/d="([^"]*)"/)[1]);

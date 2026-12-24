@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://scripts/canvas_background.gd" id="10"]
 [ext_resource type="PackedScene" path="res://ui/hint.tscn" id="11"]
 [ext_resource type="PackedScene" path="res://ui/paper_picker.tscn" id="12"]
+[ext_resource type="PackedScene" path="res://ui/paint_box.tscn" id="16"]
 [ext_resource type="Shader" path="res://shaders/vortex_ink.gdshader" id="13"]
 [ext_resource type="Shader" path="res://shaders/strokes/dry.gdshader" id="14"]
 [ext_resource type="Shader" path="res://shaders/strokes/water.gdshader" id="15"]
@@ -119,6 +120,9 @@ unique_name_in_owner = true
 unique_name_in_owner = true
 
 [node name="PaperPicker" parent="UI" instance=ExtResource("12")]
+unique_name_in_owner = true
+
+[node name="PaintBox" parent="UI" instance=ExtResource("16")]
 unique_name_in_owner = true
 
 [node name="Toolbar" parent="UI" instance=ExtResource("4")]

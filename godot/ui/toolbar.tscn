@@ -47,6 +47,14 @@ layout_mode = 2
 script = ExtResource("2")
 icon_kind = 0
 
+[node name="SoundButton" type="Button" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(42, 42)
+layout_mode = 2
+toggle_mode = true
+script = ExtResource("2")
+icon_kind = 17
+
 [node name="Separator1" type="Control" parent="Row"]
 custom_minimum_size = Vector2(13, 26)
 layout_mode = 2
@@ -71,11 +79,13 @@ visible = false
 layout_mode = 2
 theme_override_constants/separation = 0
 
-[node name="Drops" type="HBoxContainer" parent="Row"]
+[node name="PigmentButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-visible = false
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
-theme_override_constants/separation = 0
+toggle_mode = true
+script = ExtResource("2")
+mark = 5
 
 [node name="InstrumentLabel" type="Label" parent="Row"]
 unique_name_in_owner = true

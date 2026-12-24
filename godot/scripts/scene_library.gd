@@ -25,7 +25,7 @@ class Biome:
 	var shade: Color ## Los tonos del fondo «Pétalos»; los demás fondos no los usan
 	var sky_top: Color
 	var sky_bottom: Color
-	var palette: PackedColorArray ## Los trazos, de noche
+	var palette: PackedColorArray ## Los 15 pigmentos de los trazos, de noche
 	var ink: PackedColorArray ## Y en papel
 	var paper := 0 ## El fondo que propone: un id de papers.gd
 	## La materia de los trazos, en [0, 1]: borde difuso, aspereza, chispas y nitidez.
@@ -180,8 +180,8 @@ static func _biome_of(genre: String) -> Biome:
 	var random := RandomNumberGenerator.new()
 	random.seed = genre.hash()
 	var hue := random.randf()
-	biome.palette = Palette.generated(hue)
-	biome.ink = Palette.generated(hue, true)
+	biome.palette = Palette.box(Palette.generated(hue))
+	biome.ink = Palette.box(Palette.generated(hue, true), true)
 	biome.creature = FLOWER
 	biome.paper = Papers.PETALS
 	biome.body = Color.from_ok_hsl(hue, 0.95, 0.76)
@@ -193,8 +193,8 @@ static func _biome_of(genre: String) -> Biome:
 
 
 static func _dress(biome: Biome, look: Array, light: PackedColorArray, ink: PackedColorArray) -> void:
-	biome.palette = light
-	biome.ink = ink
+	biome.palette = Palette.box(light)
+	biome.ink = Palette.box(ink, true)
 	biome.creature = look[0]
 	biome.body = Color(look[1])
 	biome.paper = look[2]

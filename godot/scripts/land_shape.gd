@@ -6,7 +6,7 @@ extends RefCounted
 enum Tool { BLOT, SKY, HILL, GRASS, FIGURE }
 
 const TITLES: Array[String] = ["Mancha", "Cielo", "Colina", "Hierba", "Silueta"]
-const NATURAL_COLOR: Array[int] = [0, 0, 1, 2, 3] # Cuál de los cuatro pigmentos le va de entrada
+const NATURAL_COLOR: Array[int] = [5, 5, 6, 7, 8] # El de la caja que le va de entrada: uno de los del fondo
 
 const MIN_STEP := 4.0 # px entre dos puntos
 const CLOSED_STEP := 6.0 # Lo mismo en las formas que se rellenan
@@ -23,7 +23,7 @@ const ROOM := 26.0 # px de aire: el borde se corre al pintarlo
 const FLANK := 0.34 # Lo que se abre la falda de una colina, por px de altura
 
 var tool := Tool.BLOT
-var color := 0 ## De los cuatro pigmentos del fondo
+var color := 0 ## Su sitio en la caja del paisaje (Papers.Paper.land)
 var seed_value := randf() * 50.0
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()

@@ -177,6 +177,7 @@ void Engine::prepare(double sample_rate, double bpm) {
         }
         layer.has_pending = false;
         layer.join = false;
+        layer.muted = layer.replaces = false;
         layer.fade_left = 0;
         layer.body.prepare(body_irs_[static_cast<std::size_t>(Instrument::Viola)]);
         configure_body(layer);
@@ -253,6 +254,7 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     adopt_part(layer.config);
     layer.state = LayerState::On;
     layer.join = true;
+    layer.muted = layer.replaces = false;
     layer.fade_length = fade_in_samples_;
     layer.fade_left = was_playing_ ? fade_in_samples_ : 0;
     read_modulation(index, true);
@@ -279,7 +281,12 @@ bool Engine::breathes(const Layer& layer) const noexcept {
 }
 
 LayerBreath::Context Engine::breath_context(const Layer& layer) const noexcept {
-    return {layer.config, harmony_, sample_rate_ / clock_.samples_per_beat()};
+    // Un acorde completo a cuatro voces o, si hay más de uno, a tres cada uno: así caben con el
+    // resto de la orquesta en las 24.
+    const auto full = std::count_if(layers_.begin(), layers_.end(), [](const Layer& other) {
+        return other.state == LayerState::On && other.config.gesture.voicing == Voicing::Full;
+    });
+    return {layer.config, harmony_, sample_rate_ / clock_.samples_per_beat(), full > 1 ? 3 : 4};
 }
 
 void Engine::touch_layer(std::size_t index) noexcept {
@@ -302,18 +309,67 @@ void Engine::set_gesture(std::size_t index, const LayerGesture& gesture) noexcep
     const LayerGesture before = layer.config.gesture;
     const LayerGesture now = limit_gesture(gesture, layer.config.instrument);
     layer.config.gesture = now;
-    if (before.register_shift == now.register_shift && before.time_scale == now.time_scale && before.held == now.held) return;
+    const bool same_figure = before.cycle_beats == now.cycle_beats && before.tone == now.tone && before.voicing == now.voicing;
+    if (same_figure && before.register_shift == now.register_shift && before.time_scale == now.time_scale && before.held == now.held) return;
     // Si aún no ha empezado (o está en pausa), lo hará ya con el gesto.
     if (layer.join || !was_playing_ || !breathes(layer)) return;
-    if (before.held != now.held) { // Una nota pedal no se mezcla con las que se mueven, ni al revés
-        for (auto& voice : voices_) {
-            if (voice.layer == index) voice.synth->release();
-        }
-    }
-    // Las notas que suenan siguen hasta que las sustituyan las nuevas.
+    if (before.held != now.held) release_held(index); // Una nota pedal no se mezcla con las que se mueven, ni al revés
+    // Las notas que suenan siguen hasta que las sustituyan las nuevas; si es otro acorde u otra
+    // figura, se van todas al llegar la primera.
+    layer.replaces = !same_figure;
     const double beat = std::max(0.0, clock_.beats() - origin_);
     layer.breath.begin(breath_context(layer), kGestureGrid * std::ceil(beat / kGestureGrid), true);
     schedule(layer);
+}
+
+void Engine::set_phase_mask(std::size_t index, std::uint32_t mask) noexcept {
+    if (index >= kMaxLayers) return;
+    Layer& layer = layers_[index];
+    if (mask == 0) {
+        clear_layer(index);
+    } else if (layer.has_pending) {
+        layer.pending.phase_mask = mask;
+    } else if (layer.state == LayerState::On) {
+        layer.config.phase_mask = mask; // follow_mask() se entera antes de la próxima muestra
+    }
+}
+
+void Engine::release_held(std::size_t layer_index) noexcept {
+    for (auto& voice : voices_) {
+        if (voice.layer == layer_index) voice.synth->release();
+    }
+}
+
+// Abre o cierra la capa según el tramo del ciclo en el que está el reloj. Devuelve la muestra en
+// la que puede volver a cambiar.
+std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
+    constexpr std::uint64_t kBits = 32;
+    Layer& layer = layers_[layer_index];
+    const std::uint32_t mask = layer.config.phase_mask;
+    bool open = true;
+    std::uint64_t change = ~std::uint64_t{0};
+    if (mask != 0xFFFFFFFFu) {
+        const LayerGesture& gesture = layer.config.gesture;
+        const double cycle = !breathes(layer)          ? layer.config.pattern.length_beats()
+                             : gesture.cycle_beats > 0 ? static_cast<double>(gesture.cycle_beats)
+                                                       : harmony_.length_beats();
+        const double length = cycle / static_cast<double>(kBits);
+        auto bit = static_cast<std::uint64_t>(std::max(0.0, clock_.beats() - origin_) / length);
+        const auto end_of = [&](std::uint64_t at) { return clock_.sample_at(origin_ + static_cast<double>(at + 1) * length); };
+        while (end_of(bit) <= clock_.position()) ++bit; // La frontera cae en una muestra entera
+        open = (mask >> (bit % kBits)) & 1u;
+        for (std::uint64_t i = 0; i < kBits && ((mask >> (bit % kBits)) & 1u) == static_cast<std::uint32_t>(open); ++i) ++bit;
+        change = end_of(bit - 1);
+    }
+    if (open != layer.muted) return change;
+    layer.muted = !open;
+    const bool sustains = layer.config.instrument != Instrument::Harp && layer.config.instrument != Instrument::Celesta;
+    if (!open && sustains) release_held(layer_index);
+    if (open && breathes(layer)) {
+        layer.breath.resume(breath_context(layer), std::max(0.0, clock_.beats() - origin_));
+        schedule(layer);
+    }
+    return change;
 }
 
 // Se mide en la rejilla de control, así que no depende del tamaño de bloque.
@@ -419,6 +475,7 @@ void Engine::finish_fade(std::size_t index) noexcept {
         if (voice.layer == index) voice.synth->kill();
     }
     layer.state = LayerState::Off;
+    layer.muted = false;
     layer.level = 0.0f;
     layer.body.clear();
     layer.filter.reset();
@@ -474,8 +531,12 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
         while (layer.next_sample <= clock_.position()) {
             if (const BreathNote* const note = layer.breath.next()) {
                 const std::uint64_t end = clock_.sample_at(origin_ + note->end());
-                start_note(layer_index, fold_into_range(note->midi, layer.config), note->velocity,
-                           end > layer.next_sample ? end - layer.next_sample : 1);
+                if (!layer.muted) {
+                    if (layer.replaces) release_held(layer_index);
+                    layer.replaces = false;
+                    start_note(layer_index, fold_into_range(note->midi, layer.config), note->velocity,
+                               end > layer.next_sample ? end - layer.next_sample : 1, note->ramp);
+                }
                 layer.breath.pop();
             } else {
                 layer.breath.advance(breath_context(layer), layer.agitation);
@@ -492,7 +553,7 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
             clock_.sample_at(start + event.duration_beat) - layer.next_sample;
         const int midi =
             resolve_note(event.note, harmony_.chord_at(start - origin_), layer.config.register_base);
-        start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
+        if (!layer.muted) start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
 
         if (++layer.next_event == pattern.size()) {
             layer.next_event = 0;
@@ -552,8 +613,9 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
 }
 
 void Engine::start_note(std::size_t layer_index, int midi, float velocity,
-                        std::uint64_t gate) noexcept {
+                        std::uint64_t gate, float ramp) noexcept {
     const LayerConfig& config = layers_[layer_index].config;
+    const int polyphony = config.gesture.voicing == Voicing::Full ? std::max(config.max_polyphony, 4) : config.max_polyphony;
 
     int held = 0;
     std::size_t sounding = 0;
@@ -584,7 +646,7 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     // Sin slot libre solo cabría cortar de golpe: se descarta la nota nueva.
     if (free_slot == voices_.end()) return;
 
-    if (held >= config.max_polyphony) oldest_in_layer->synth->release();
+    if (held >= polyphony) oldest_in_layer->synth->release();
     if (sounding >= kMaxVoices) {
         (quietest_releasing ? quietest_releasing : oldest)->synth->steal();
     }
@@ -596,6 +658,7 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     free_slot->synth = &free_slot->of(config.instrument);
     free_slot->synth->start(midi, velocity, gate,
                            static_cast<std::uint32_t>(note_counter_));
+    if (ramp > 0.0f) free_slot->synth->soften(ramp);
 }
 
 void Engine::update_filter(Layer& layer) const noexcept {
@@ -707,9 +770,11 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
             // El final de un fundido coincide siempre con el de un segmento.
             if (layer.fade_left > 0) segment = std::min(segment, layer.fade_left);
             if (!playing || layer.state != LayerState::On) continue;
-            if (layer.join) join_pattern(i);
+            const std::uint64_t mask_change = follow_mask(i);
+            if (layer.join && (!layer.muted || breathes(layer))) join_pattern(i); // En un hueco decide sus notas, aunque no suenen
             layer.join = false;
             trigger_due_events(i);
+            segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, mask_change - clock_.position()));
             const std::uint64_t until_next = layer.next_sample - clock_.position();
             segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, until_next));
         }

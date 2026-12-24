@@ -1,9 +1,12 @@
 extends RefCounted
-## Capa del motor compartida por una o más pinceladas cercanas del mismo instrumento.
+## Capa del motor compartida por una o más pinceladas cercanas de la misma herramienta.
 ## Con una sola pincelada suena exactamente como ella.
 ##
-## La primera es el ancla: su forma fija el registro y la velocidad de la capa. Las que se
+## La primera es el ancla: su forma y su color fijan el registro, el motivo y las notas de la capa. Las que se
 ## unen no los tocan; solo la hacen florecer, subiendo su densidad.
+##
+## Lo que la goma se lleva se calla: cada pincelada dice qué tramos de su recorrido conserva, y la capa toca los
+## que conserve alguna de ellas.
 
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
@@ -15,7 +18,6 @@ const ACCENT := 0.15 # Al unirse una; decae solo
 const ACCENT_TIME := 0.35 # Constantes de tiempo, en segundos
 const MAX_PRESENCE := 0.10 # Límite al que tiende con muchas pinceladas
 const PRESENCE_TIME := 0.35
-const WORN := 0.35 # Parte de la densidad que conserva una capa casi borrada
 const BLOOM := 0.14 # De la densidad que falta, lo que añade cada pincelada unida
 # La imagen de lo que suena. Nivel del motor con el que cada instrumento se ve del todo
 # encendido: a la misma sonoridad, sus picos son muy distintos.
@@ -27,6 +29,8 @@ const CALM_TIME := Vector2(0.30, 1.10) # En papel, al subir y al bajar: sin parp
 const SPARK: Array[float] = [0.0, 0.0, 0.5, 0.0, 1.3] # Arpa y celesta chispean al atacar
 const SPARK_TIME := 0.28
 const SPARK_PAUSE := 0.07 # s entre dos chispazos
+const WHOLE := 0xFFFFFFFF # Ningún tramo callado
+const VIOLA := 1 # El único papel que toca acordes
 const STRIKES := 97 # Repartos de chispas distintos antes de repetir
 const GROUP_PAN_TIME := 0.25 # Hacia el centroide; una pincelada sola usa PAN_TIME
 
@@ -35,6 +39,7 @@ var role := 0
 var strokes: Array[MusicalStroke] = []
 var pan := 0.0 ## [-1, 1]
 var gesture: StrokeGesture ## La del ancla; null mientras se dibuja
+var tone := 0 ## El de su pigmento (MusicalStroke.tone)
 var modulation := LayerModulation.new() ## La del grupo: el pico de cada parámetro
 
 var _one := LayerModulation.new() # La de una pincelada
@@ -63,22 +68,30 @@ func join(stroke: MusicalStroke) -> void:
 
 
 ## Una de sus pinceladas ya tiene forma. Solo cuenta la primera: aunque luego se borre, la
-## capa conserva su registro y su velocidad.
+## capa conserva lo que fijó.
 func settle(stroke: MusicalStroke) -> void:
 	if gesture == null:
 		gesture = stroke.gesture
+		tone = stroke.tone()
 
 
-## Cada pincelada unida acerca la densidad al máximo; al borrarla, vuelve atrás. Lo que la goma se lleva de
-## ellas también la aligera.
+## Cada pincelada unida acerca la densidad al máximo; al borrarla, vuelve atrás.
 func density() -> float:
-	var full := 1.0 - (1.0 - gesture.density) * (1.0 - BLOOM) ** (strokes.size() - 1)
-	var left := 0
-	var drawn := 0
+	return 1.0 - (1.0 - gesture.density) * (1.0 - BLOOM) ** (strokes.size() - 1)
+
+
+## Lo que se manda al motor, en el orden de AudioBridge.set_layer_gesture().
+func shape() -> Array:
+	return [gesture.register_shift, density(), is_held(), gesture.cycle_beats, tone,
+			gesture.voicing if role == VIOLA else StrokeGesture.NATURAL]
+
+
+## Los tramos que siguen sonando, uno por bit.
+func mask() -> int:
+	var bits := 0
 	for stroke in strokes:
-		left += stroke.points_left() if stroke.gesture != null else stroke.points.size()
-		drawn += stroke.points.size()
-	return full if left == drawn else snappedf(full * lerpf(WORN, 1.0, float(left) / drawn), 0.02)
+		bits |= stroke.mask()
+	return bits
 
 
 ## Una nota pedal, que no se mueve mientras solo haya trazos largos y bajos. En cuanto se le une otro, la capa

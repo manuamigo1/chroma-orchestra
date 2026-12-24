@@ -3,18 +3,18 @@ extends RefCounted
 ## siempre queda una ranura libre por cada instrumento que aún no suena.
 
 const AudioLayer := preload("res://scripts/audio_layer.gd")
-const Palette := preload("res://scripts/stroke_palette.gd")
 
 const MAX_LAYERS := 12
 const MAX_PER_ROLE := 3
+const ROLES := 5
 
 var layers: Array[AudioLayer] = [] ## Las que suenan, sin orden
 
 
-## Capa a la que debe unirse una pincelada que empieza en `pos`: la más cercana de su color.
+## Capa a la que debe unirse una pincelada que empieza en `pos`: la más cercana de su papel.
 ## Devuelve null si le toca abrir una nueva: está a más de `reach` y el reparto lo permite.
 ## `reach` se mide desde la pincelada que abrió cada capa; desde cualquiera, los trazos se
-## encadenarían y un color acabaría entero en una sola capa.
+## encadenarían y un papel acabaría entero en una sola capa.
 func find(role: int, pos: Vector2, reach: float) -> AudioLayer:
 	var nearest: AudioLayer = null
 	var best := INF
@@ -66,7 +66,7 @@ func by_id(id: int) -> AudioLayer:
 
 func _can_open(role: int) -> bool:
 	var per_role := PackedInt32Array()
-	per_role.resize(Palette.NAMES.size())
+	per_role.resize(ROLES)
 	for layer in layers:
 		per_role[layer.role] += 1
 	if per_role[role] == 0:

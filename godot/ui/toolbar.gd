@@ -1,12 +1,13 @@
 extends PanelContainer
 ## Barra inferior: un papel recortado, claro de día y oscuro de noche. Solo muestra el estado y avisa de lo que
-## se pulsa. Lo que hace cada botón lo cuenta hint.gd con los textos de aquí. Al pintar el paisaje, los
-## materiales de la música dejan su sitio a las herramientas mudas y a sus colores.
+## se pulsa. Lo que hace cada botón lo cuenta hint.gd con los textos de aquí. La música tiene cuatro herramientas
+## y una gota con el pigmento cargado, que abre la caja de acuarelas (paint_box.gd). Al pintar el paisaje dejan su
+## sitio a las herramientas mudas; la gota sigue ahí, con los colores del paisaje.
 
-signal pattern_selected(id: int)
+signal brush_selected(brush: int)
+signal pigment_pressed
 signal land_pressed
 signal tool_selected(tool: int)
-signal drop_selected(color: int)
 signal paper_pressed
 signal mode_pressed
 signal vortex_pressed
@@ -14,6 +15,7 @@ signal erase_pressed
 signal undo_pressed
 signal clear_pressed
 signal play_pressed
+signal sound_pressed
 signal scenes_pressed
 signal touch_start_toggled(enabled: bool)
 
@@ -24,16 +26,20 @@ const MODE_NAMES: Array[String] = ["Pintar", "Deformar", "Remolino", "Borrar"]
 const IconButton := preload("res://ui/icon_button.gd")
 const BeatDot := preload("res://ui/beat_dot.gd")
 const Palette := preload("res://scripts/stroke_palette.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
+const Papers := preload("res://scripts/papers.gd")
 
 # Lo que se hace con cada cosa, en pocas palabras y sin tecnicismos.
-const INK_HINTS: Array[String] = ["carboncillo para dibujar los graves", "acuarela para dibujar un fondo cálido",
-		"plumilla para dibujar cascadas de notas", "lápiz para dibujar una melodía", "gotas para dibujar destellos"]
-const LIGHT_HINTS: Array[String] = ["arrastra para dibujar los graves", "arrastra para dibujar un fondo cálido",
-		"arrastra para dibujar cascadas de notas", "arrastra para dibujar una melodía", "arrastra para dibujar destellos"]
+const BRUSH_HINTS: Array[String] = ["los graves; uno largo y bajo lo sostiene todo",
+		"un fondo cálido: arriba, un hilo; en el centro, lleno; abajo, la raíz",
+		"una melodía; si es corta, se repite", "cascadas de notas; con un color claro, destellos"]
+const PIGMENT_HINTS: Array[String] = ["tierras, notas firmes; toca para abrir la caja", "cuerpo, notas cálidas; toca para abrir la caja",
+		"luces, notas que brillan; toca para abrir la caja"]
+const LAND_PIGMENT_HINT := "suaves, para que la música se vea; toca para abrir la caja"
 const TOOL_HINTS: Array[String] = ["una aguada libre", "pasadas anchas y suaves", "dibuja la cima y se rellena sola",
 		"arrastra y crece", "dibuja un contorno y se rellena solo"]
 const MODE_HINTS: Array[String] = ["toca y empuja con el lápiz lo que has pintado", "empuja los trazos; toca para volver a pintar",
@@ -43,6 +49,7 @@ const CREATURE_ZOOM := 0.72
 const RECOLOR_TIME := 0.5
 
 @onready var _instrument_label: Label = %InstrumentLabel
+@onready var _pigment_button: IconButton = %PigmentButton
 @onready var _land_button: IconButton = %LandButton
 @onready var _paper_button: IconButton = %PaperButton
 @onready var _mode_button: IconButton = %ModeButton
@@ -51,6 +58,7 @@ const RECOLOR_TIME := 0.5
 @onready var _undo_button: IconButton = %UndoButton
 @onready var _clear_button: IconButton = %ClearButton
 @onready var _play_button: IconButton = %PlayButton
+@onready var _sound_button: IconButton = %SoundButton
 @onready var _scenes_button: IconButton = %ScenesButton
 @onready var _beat_dot: BeatDot = %BeatDot
 @onready var _count_label: Label = %CountLabel
@@ -62,12 +70,14 @@ var announced_at: Control
 var hovered: Control ## El botón que tiene el lápiz encima, si no se acaba de pulsar
 
 var _night := 0.0
-var _light := Palette.OWN[0] # Los colores del bioma, de noche y en papel
-var _ink := Palette.OWN_INK[0]
-var _mute := PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE]) # Los del paisaje en este fondo
+var _light := Palette.box(Palette.OWN[0]) # Los pigmentos del bioma, de noche y en papel
+var _ink := Palette.box(Palette.OWN_INK[0], true)
+var _land := Papers.at(0).land # Los del paisaje en este fondo
 var _on_land := false
 var _tool := 0
-var _role := 0
+var _land_pigment := LandShape.NATURAL_COLOR[0]
+var _brush := 0
+var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El de cada herramienta
 var _alert: Tween
 var _recolor: Tween
 var _hints := {} # Control -> [nombre, qué se hace]
@@ -76,28 +86,16 @@ var _creature: SceneCard # La del bioma que suena: es el botón de la tira
 
 
 func _ready() -> void:
-	_fill(%Swatches, 5, func(swatch: IconButton, id: int) -> void:
-			swatch.mark = id
+	_fill(%Swatches, 4, func(swatch: IconButton, id: int) -> void:
+			swatch.mark = Brushes.MEDIUM[id]
 			swatch.icon_size = 34.0
-			swatch.tint = _ink[id]
-			swatch.pressed.connect(func() -> void:
-					_role = id
-					_show_name()
-					pattern_selected.emit(id)))
+			swatch.pressed.connect(brush_selected.emit.bind(id)))
+	_pigment_button.icon_size = 30.0
+	_pigment_button.pressed.connect(pigment_pressed.emit)
 	_fill(%Tools, 5, func(tool: IconButton, id: int) -> void:
 			tool.icon_kind = IconButton.Icon.BLOT + id as IconButton.Icon
 			_explain(tool, LandShape.TITLES[id], TOOL_HINTS[id])
-			tool.pressed.connect(func() -> void:
-					_tool = id
-					_show_name()
-					show_drop(LandShape.NATURAL_COLOR[id])
-					tool_selected.emit(id)))
-	_fill(%Drops, 4, func(drop: IconButton, id: int) -> void:
-			drop.mark = IconButton.DROP
-			drop.icon_size = 26.0
-			drop.custom_minimum_size.x = 32.0
-			_explain(drop, "Color", "los del paisaje son suaves, para que la música se vea")
-			drop.pressed.connect(drop_selected.emit.bind(id)))
+			tool.pressed.connect(tool_selected.emit.bind(id)))
 	_land_button.pressed.connect(land_pressed.emit)
 	_paper_button.pressed.connect(paper_pressed.emit)
 	_mode_button.pressed.connect(mode_pressed.emit)
@@ -106,6 +104,7 @@ func _ready() -> void:
 	_undo_button.pressed.connect(undo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
+	_sound_button.pressed.connect(sound_pressed.emit)
 	_scenes_button.pressed.connect(scenes_pressed.emit)
 	%TouchButton.toggled.connect(func(on: bool) -> void:
 			_explain_touch(on)
@@ -118,6 +117,7 @@ func _ready() -> void:
 	_explain_touch(true)
 	show_mode(Mode.PAINT)
 	show_land(false)
+	show_muted(false)
 	_wear()
 
 
@@ -156,7 +156,55 @@ func hint_of(control: Control) -> Array:
 
 
 func _show_name() -> void:
-	_instrument_label.text = LandShape.TITLES[_tool] if _on_land else Palette.NAMES[_role]
+	_instrument_label.text = LandShape.TITLES[_tool] if _on_land else _brush_title(_brush)
+
+
+func _brush_title(brush: int) -> String:
+	return (Brushes.NIGHT_TITLES if _night > 0.5 else Brushes.TITLES)[brush]
+
+
+## La herramienta en uso y el pigmento que recuerda cada una.
+func show_brush(brush: int, pigments: Array[int]) -> void:
+	_brush = brush
+	_pigments = pigments.duplicate()
+	_mark(%Swatches, brush)
+	_tint_brushes()
+	_show_name()
+
+
+## Lo mismo en el paisaje: la herramienta muda y su color.
+func show_tool(tool: int, pigment: int) -> void:
+	_tool = tool
+	_land_pigment = pigment
+	_mark(%Tools, tool)
+	_tint_brushes()
+	_show_name()
+
+
+## Marca uno del grupo y desmarca los demás: sin señal, el grupo no lo hace solo.
+func _mark(row: HBoxContainer, id: int) -> void:
+	for button: IconButton in row.get_children():
+		button.set_pressed_no_signal(button.get_index() == id)
+
+
+func show_paints_open(open: bool) -> void:
+	_pigment_button.set_pressed_no_signal(open)
+
+
+func pigment_button_center() -> Vector2:
+	return _pigment_button.get_global_rect().get_center()
+
+
+func _tint_brushes() -> void:
+	for id in _pigments.size():
+		%Swatches.get_child(id).tint = _color_of(_pigments[id])
+	_pigment_button.tint = _loaded_color()
+	_explain(_pigment_button, "Color", LAND_PIGMENT_HINT if _on_land else PIGMENT_HINTS[Palette.row_of(_pigments[_brush])])
+
+
+## El color de la gota: el que lleva la herramienta en uso.
+func _loaded_color() -> Color:
+	return Papers.swatch(_land[_land_pigment], _night) if _on_land else _color_of(_pigments[_brush])
 
 
 func show_mode(mode: Mode) -> void:
@@ -171,7 +219,7 @@ func show_land(on: bool) -> void:
 	_on_land = on
 	%Swatches.visible = not on
 	%Tools.visible = on
-	%Drops.visible = on
+	_tint_brushes()
 	_land_button.set_pressed_no_signal(on)
 	if on:
 		_explain(_land_button, "Volver a la música", "los trazos vuelven a sonar")
@@ -181,20 +229,16 @@ func show_land(on: bool) -> void:
 	_show_name()
 
 
-func show_drop(id: int) -> void:
-	%Drops.get_child(id).set_pressed_no_signal(true)
-
-
 func show_papers_open(open: bool) -> void:
 	_paper_button.set_pressed_no_signal(open)
 
 
-## La piel de la barra: 0 papel, 1 noche. `mute` son los colores del paisaje en el fondo actual.
-func show_night(night: float, mute: PackedColorArray) -> void:
-	if night == _night and mute == _mute:
+## La piel de la barra: 0 papel, 1 noche. `land` son los colores del paisaje en el fondo actual.
+func show_night(night: float, land: PackedColorArray) -> void:
+	if night == _night and land == _land:
 		return
 	_night = night
-	_mute = mute
+	_land = land
 	_wear()
 
 
@@ -208,16 +252,14 @@ func _wear() -> void:
 		label.add_theme_color_override("font_color", Color(ink, 0.78))
 	for i in range(1, 6):
 		get_node("Row/Separator%d/Line" % i).color = Color(ink, 0.28)
-	for id in _mute.size():
-		%Drops.get_child(id).tint = _mute[id].lightened(0.25 * _night)
-	for id in 5:
-		_explain(%Swatches.get_child(id), Palette.NAMES[id], (LIGHT_HINTS if _night > 0.5 else INK_HINTS)[id])
+	for id in BRUSH_HINTS.size():
+		_explain(%Swatches.get_child(id), _brush_title(id), BRUSH_HINTS[id])
+	_show_name()
 	if _recolor == null or not _recolor.is_running():
-		for id in 5:
-			%Swatches.get_child(id).tint = _color_of(id)
+		_tint_brushes()
 
 
-## El del instrumento en la piel actual: pigmento o luz.
+## Un pigmento en la piel actual: tinta o luz.
 func _color_of(id: int) -> Color:
 	return _ink[id].lerp(_light[id], _night)
 
@@ -229,10 +271,11 @@ func show_palette(light: PackedColorArray, ink: PackedColorArray) -> void:
 	if _recolor != null:
 		_recolor.kill() # Otra escena entró antes de terminar
 	_recolor = create_tween().set_parallel()
-	for id in light.size():
-		var swatch: IconButton = %Swatches.get_child(id)
-		var from := swatch.tint
-		_recolor.tween_method(func(t: float) -> void: swatch.tint = from.lerp(_color_of(id), t), 0.0, 1.0, RECOLOR_TIME)
+	for button: IconButton in %Swatches.get_children() + [_pigment_button]:
+		var from := button.tint
+		_recolor.tween_method(func(t: float) -> void:
+				var to := _loaded_color() if button == _pigment_button else _color_of(_pigments[button.get_index()])
+				button.tint = from.lerp(to, t), 0.0, 1.0, RECOLOR_TIME)
 
 
 func show_scenes_open(open: bool) -> void:
@@ -297,9 +340,18 @@ func show_playing(playing: bool, waiting: bool) -> void:
 		_explain(_play_button, "Reanudar", "la música sigue donde estaba")
 
 
+func show_muted(muted: bool) -> void:
+	_sound_button.icon_kind = IconButton.Icon.MUTED if muted else IconButton.Icon.SOUND
+	_sound_button.set_pressed_no_signal(muted)
+	if muted:
+		_explain(_sound_button, "En silencio", "el dibujo sigue vivo; toca para volver a oírlo")
+	else:
+		_explain(_sound_button, "Sonido", "toca para quedarte en silencio; el dibujo sigue vivo")
+
+
 func show_stroke_count(count: int, maximum: int, layers: int, max_layers: int) -> void:
 	_count_label.text = "1 trazo" if count == 1 else "%d trazos" % count
-	_explain(_count_label, "Trazos", "los cercanos del mismo color suenan juntos: %d de %d grupos. Caben %d trazos"
+	_explain(_count_label, "Trazos", "los cercanos de una herramienta suenan juntos: %d de %d grupos. Caben %d"
 			% [layers, max_layers, maximum])
 
 

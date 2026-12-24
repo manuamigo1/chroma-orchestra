@@ -2,10 +2,27 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #include "chroma/instrument_voice.h"
 
 namespace chroma {
+
+// El color del trazo: qué notas del acorde vigente prefiere su capa. Nunca sale de él.
+enum class Tone : std::uint8_t {
+    Natural, // Lo propio de cada instrumento
+    Dark,    // Tierras: fundamental y quinta
+    Middle,  // Cuerpo: la tercera y la tríada
+    Light,   // Luces: séptimas, novenas y demás tensiones; si no hay, la octava alta
+};
+
+// Cuántas notas del acorde suenan a la vez. Solo la viola, el colchón.
+enum class Voicing : std::uint8_t {
+    Natural, // Las dos o tres voces escritas
+    Air,     // Solo la más aguda
+    Full,    // El acorde completo, a 3 o 4 voces
+    Root,    // Solo la fundamental
+};
 
 // Lo que la forma de un trazo dice sobre cómo toca su capa. La interfaz lo mide una sola
 // vez, al soltar el lápiz; aquí solo llegan estos valores. Los valores por defecto son
@@ -19,6 +36,11 @@ struct LayerGesture {
     // Nota pedal: una sola, grave, que no se mueve con los acordes en varias vueltas de la
     // progresión. Mientras dure, lo demás no cuenta.
     bool held = false;
+    // Beats que dura el motivo de la capa: 1, 2, 4 u 8. Se repite adaptado a cada acorde. 0 = la
+    // frase completa, sin motivo.
+    float cycle_beats = 0.0f;
+    Tone tone = Tone::Natural;
+    Voicing voicing = Voicing::Natural;
 
     bool operator==(const LayerGesture&) const = default;
 };
@@ -42,6 +64,11 @@ constexpr PitchRange gesture_range(Instrument instrument) noexcept {
     return {50, 84};
 }
 
+// El color con el que cada instrumento suena como siempre.
+constexpr Tone home_tone(Instrument instrument) noexcept {
+    return instrument == Instrument::Cello ? Tone::Dark : instrument == Instrument::Celesta ? Tone::Light : Tone::Middle;
+}
+
 // Lo que ese instrumento admite de `gesture`; un NaN vale como neutro. Cello y viola nunca
 // doblan la velocidad, y el cello solo se mueve por octavas: lleva el bajo real del acorde.
 inline LayerGesture limit_gesture(LayerGesture gesture, Instrument instrument) noexcept {
@@ -54,6 +81,19 @@ inline LayerGesture limit_gesture(LayerGesture gesture, Instrument instrument) n
     limited.time_scale = scale > 0.0f && scale < 0.75f ? 0.5f : scale >= 1.5f && !bowed ? 2.0f : 1.0f;
     limited.held = gesture.held;
     if (!std::isnan(gesture.density)) limited.density = std::clamp(gesture.density, 0.0f, 1.0f);
+    if (gesture.held) return limited; // Una nota pedal no tiene motivo ni color
+    const float cycle = gesture.cycle_beats;
+    if (cycle > 0.0f) { // El motivo ya dice a qué paso va
+        limited.cycle_beats = cycle < 1.5f ? 1.0f : cycle < 3.0f ? 2.0f : cycle < 6.0f ? 4.0f : 8.0f;
+        limited.time_scale = 1.0f;
+    }
+    if (gesture.tone != home_tone(instrument)) limited.tone = gesture.tone;
+    if (instrument == Instrument::Viola) {
+        limited.voicing = gesture.voicing;
+        const bool shaped = limited.tone != Tone::Natural || limited.cycle_beats > 0.0f;
+        if (shaped && limited.voicing == Voicing::Natural) limited.voicing = Voicing::Full;
+        if (limited.voicing != Voicing::Natural) limited.register_shift = 0; // La altura ya es la del acorde
+    }
     return limited;
 }
 

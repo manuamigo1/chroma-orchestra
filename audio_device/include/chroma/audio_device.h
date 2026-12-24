@@ -49,6 +49,9 @@ public:
     // Eventos discretos. Fallan sin efecto si los datos no son válidos o la cola está llena.
     bool set_playing(bool playing);
     bool set_bpm(double bpm);
+    // Calla la salida con una rampa; el reloj, las capas y sus niveles siguen. No pasa por la
+    // cola: solo importa el último valor.
+    void set_muted(bool muted);
     // Armonía, tempo y patrones nuevos en la siguiente frontera de compás; en pausa, en
     // el acto. Los trazos siguen vivos.
     bool set_scene(const Scene& scene);
@@ -60,9 +63,12 @@ public:
     bool remove_stroke(int layer);
     // Otro trazo se suma a la capa: si descansaba, vuelve a sonar en el acto.
     bool touch_layer(int layer);
-    // Registro, velocidad y densidad que marca la forma del trazo (gesture.h). El motor los
-    // acota a lo que admite cada instrumento.
+    // Lo que marcan la forma y el color del trazo (gesture.h). El motor lo acota a lo que
+    // admite cada instrumento.
     bool set_layer_gesture(int layer, const LayerGesture& gesture);
+    // Los 32 tramos del ciclo de la capa que siguen sonando (Engine::set_phase_mask). Con 0 no
+    // queda nada: equivale a remove_stroke() y la capa queda libre.
+    bool set_layer_mask(int layer, std::uint32_t mask);
     bool clear_strokes();
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.

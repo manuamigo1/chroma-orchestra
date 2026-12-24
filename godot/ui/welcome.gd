@@ -9,11 +9,13 @@ extends Control
 signal chosen(biome: SceneLibrary.Biome)
 signal departed(biome: SceneLibrary.Biome) ## La elegida echa a volar: es el momento de enseñar la barra
 signal landed(clock: float)
+signal sound_pressed
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Creature := preload("res://ui/creature.gd")
 const PaperSheet := preload("res://ui/paper_sheet.gd")
+const IconButton := preload("res://ui/icon_button.gd")
 
 const ART := "res://art/cover/"
 const HEIGHT := 900.0 # Del dibujo, sin el cielo que sobra
@@ -47,6 +49,8 @@ const FLIGHT_TIME := 0.60
 const LEAVE_TIME := 1.75
 const OPEN_TIME := 0.35
 const LANDING_UNIT := 21.0 # px: el tamaño de la criatura en la barra
+const SOUND_SIZE := Vector2(148.0, 44.0) # px
+const SOUND_EDGE := 20.0
 
 @export var font: Font
 
@@ -100,6 +104,8 @@ var _halos: Array[Sprite2D] = []
 var _lifts := PackedFloat32Array()
 var _ask := Sprite2D.new()
 var _grain := TextureRect.new()
+var _sound := IconButton.new()
+var _sound_name := Label.new()
 var _flyer: Creature
 var _string_amp := PackedFloat32Array([0, 0, 0, 0, 0])
 var _string_at := PackedFloat32Array([0, 0, 0, 0, 0])
@@ -165,6 +171,7 @@ func setup(biomes: Array[SceneLibrary.Biome]) -> void:
 	Papers.dress_noise(_screen.material)
 	_screen.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_screen)
+	_build_sound()
 	_arrange()
 
 
@@ -210,6 +217,9 @@ func update(delta: float, target: Vector2) -> void:
 	if _leaving != null:
 		_leave(delta, target)
 	_screen.material.set_shader_parameter("fade", _shown)
+	_sound.modulate.a = _shown * (1.0 - smoothstep(0.0, 0.3, _leave_time))
+	_sound.visible = _sound.modulate.a > 0.0
+	_sound.mouse_filter = MOUSE_FILTER_STOP if _leaving == null else MOUSE_FILTER_IGNORE
 
 
 # --- Montaje ------------------------------------------------------------------------
@@ -259,6 +269,35 @@ func _build_title() -> void:
 	_title.add_child(_ask)
 
 
+## Entrar en silencio: el mismo botón que en la barra, arriba a la derecha, sobre un papelito de noche.
+func _build_sound() -> void:
+	_sound.size = SOUND_SIZE
+	_sound.night = 1.0
+	_sound.icon_shift = -0.5 * SOUND_SIZE.x + 28.0
+	_sound.pressed.connect(sound_pressed.emit)
+	var sheet := PaperSheet.new()
+	sheet.margins = Vector2.ZERO
+	sheet.radius = 18.0
+	sheet.night = 1.0
+	sheet.size = SOUND_SIZE
+	_sound_name.position.x = 50.0
+	_sound_name.size = Vector2(SOUND_SIZE.x - 60.0, SOUND_SIZE.y)
+	_sound_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_sound_name.mouse_filter = MOUSE_FILTER_IGNORE
+	_sound_name.add_theme_font_override("font", font)
+	_sound_name.add_theme_font_size_override("font_size", 14)
+	_sound_name.add_theme_color_override("font_color", PaperSheet.ink_at(1.0))
+	_sound.add_child(sheet)
+	_sound.add_child(_sound_name)
+	add_child(_sound)
+	show_muted(false)
+
+
+func show_muted(muted: bool) -> void:
+	_sound.icon_kind = IconButton.Icon.MUTED if muted else IconButton.Icon.SOUND
+	_sound_name.text = "En silencio" if muted else "Con sonido"
+
+
 func _arrange() -> void:
 	if _actors.is_empty() or size.x < 1.0 or size.y < 1.0:
 		return
@@ -270,6 +309,7 @@ func _arrange() -> void:
 	_scale = size.x / _width
 	_top = size.y / _scale - HEIGHT
 	_look = 0.5 * size
+	_sound.position = Vector2(size.x - SOUND_SIZE.x - SOUND_EDGE, SOUND_EDGE)
 
 
 # --- Cada fotograma --------------------------------------------------------------------
@@ -529,7 +569,7 @@ func _leave(delta: float, target: Vector2) -> void:
 		departed.emit(_leaving.biome)
 	if _flyer != null:
 		var flown := smoothstep(0.0, 1.0, (_leave_time - DEPART) / FLIGHT_TIME)
-		_flyer.position = _flight_from.lerp(target - global_position, flown) - Vector2(0.0, 0.12 * size.y * sin(PI * flown))
+		_flyer.position = _flight_from.lerp(_flyer.centred(target - global_position), flown) - Vector2(0.0, 0.12 * size.y * sin(PI * flown))
 		_flyer.unit = lerpf(_flight_unit, LANDING_UNIT, flown)
 		_flyer.animate(delta)
 		if flown >= 1.0:

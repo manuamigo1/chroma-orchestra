@@ -164,6 +164,11 @@ public:
         stage_ = Stage::Attack;
     }
 
+    void soften(double attack_s) noexcept override { // El arco ya venía en la cuerda: sin mordida
+        attack_step_ = static_cast<float>(1.0 / (attack_s * sample_rate_));
+        bite_ = 0.0f;
+        grab_ = 0.0f;
+    }
     void release() noexcept override {
         if (is_held()) stage_ = Stage::Release;
     }

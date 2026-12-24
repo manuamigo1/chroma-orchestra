@@ -25,6 +25,8 @@ public:
         stage_ = Stage::Attack;
     }
 
+    void set_attack(double attack_s) noexcept { attack_step_ = static_cast<float>(1.0 / (attack_s * sample_rate_)); }
+
     void release() noexcept {
         if (is_held()) stage_ = Stage::Release;
     }

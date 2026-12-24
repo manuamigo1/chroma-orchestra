@@ -1,9 +1,21 @@
 extends RefCounted
-## Un color por instrumento y por escena, en el mismo orden que role_layers.h. El cello es
-## siempre el tono más oscuro y la celesta el más claro, sea cual sea la escena. Cada escena tiene dos
-## juegos: luz, para los fondos de noche, y tinta, los mismos papeles en pigmento para los de papel.
+## La caja de acuarelas de cada bioma: 15 pigmentos, en cinco familias de color (columnas) y tres filas, tierras,
+## cuerpo y luces. La fila decide qué notas prefiere el trazo (Tone, en gesture.h); la familia es solo color.
+## Aquí se escriben los cinco colores base de cada escena, del más oscuro al más claro; box() saca de ellos los
+## otros diez. Cada escena tiene dos juegos: luz, para los fondos de noche, y tinta, para los de papel.
 
-const NAMES: Array[String] = ["Cello", "Viola", "Arpa", "Clarinete", "Celesta"]
+const COLUMNS := 5
+const COUNT := 15
+enum { EARTHS, BODY, LIGHTS }
+
+# La fila que ocupa cada color base en su columna.
+const BASE_ROW: Array[int] = [EARTHS, BODY, BODY, BODY, LIGHTS]
+# Luminosidad (OKHSL) a la que tienden las tres filas, y lo mínimo que separa a dos seguidas de una columna.
+const ROW_LIGHTNESS: Array[float] = [0.42, 0.66, 0.82]
+const INK_ROW_LIGHTNESS: Array[float] = [0.31, 0.54, 0.76]
+const ROW_STEP: Array[float] = [0.13, 0.13, 0.08]
+const MIN_SATURATION: Array[float] = [0.70, 0.70, 0.95] # De un blanco casi puro también sale una tierra con color
+const HUE_GAP := 0.055 # Dos familias de tono parecido se separan en las filas que no son la de su color base
 
 ## Las de las escenas propias, en el orden de own_scenes.h.
 const OWN: Array[PackedColorArray] = [
@@ -39,16 +51,50 @@ const INK_SATURATION: Array[float] = [0.80, 0.70, 0.85, 0.85, 0.85]
 const INK_LIGHTNESS: Array[float] = [0.30, 0.55, 0.46, 0.60, 0.72]
 
 
+static func row_of(pigment: int) -> int:
+	@warning_ignore("integer_division")
+	return pigment / COLUMNS
+
+
+## Los 15 pigmentos a partir de los cinco base, que quedan intactos en su sitio.
+static func box(base: PackedColorArray, ink := false) -> PackedColorArray:
+	var levels := INK_ROW_LIGHTNESS if ink else ROW_LIGHTNESS
+	var pigments := PackedColorArray()
+	pigments.resize(COUNT)
+	var hues: Array[float] = []
+	for column in COLUMNS:
+		var color := base[column]
+		var home := BASE_ROW[column]
+		hues.append(_free_hue(color.ok_hsl_h, hues))
+		for row in 3:
+			var lightness := color.ok_hsl_l + ROW_STEP[row] * (row - home)
+			lightness = maxf(lightness, levels[row]) if row > home else minf(lightness, levels[row])
+			pigments[row * COLUMNS + column] = color if row == home else Color.from_ok_hsl(hues[column],
+					maxf(color.ok_hsl_s, MIN_SATURATION[row]), minf(lightness, 0.94))
+	return pigments
+
+
+## El tono más cercano a `hue` que no se confunde con los ya usados.
+static func _free_hue(hue: float, used: Array[float]) -> float:
+	for step in 24:
+		@warning_ignore("integer_division")
+		var near := fposmod(hue + 0.5 * HUE_GAP * ((step + 1) / 2) * (1 if step % 2 else -1), 1.0)
+		if used.all(func(other: float) -> bool: return absf(angle_difference(TAU * near, TAU * other)) >= 0.99 * TAU * HUE_GAP):
+			return near
+	return hue
+
+
 static func generated(hue: float, ink := false) -> PackedColorArray:
-	var palette := PackedColorArray()
-	for role in NAMES.size():
-		palette.append(Color.from_ok_hsl(fposmod(hue + HUE_STEPS[role], 1.0),
-				INK_SATURATION[role] if ink else SATURATION[role],
-				INK_LIGHTNESS[role] if ink else LIGHTNESS[role]))
-	return palette
+	var base := PackedColorArray()
+	for column in COLUMNS:
+		base.append(Color.from_ok_hsl(fposmod(hue + HUE_STEPS[column], 1.0),
+				INK_SATURATION[column] if ink else SATURATION[column],
+				INK_LIGHTNESS[column] if ink else LIGHTNESS[column]))
+	return base
 
 
-## Halo difuso alrededor del trazo: su color, teñido del vecino y más oscuro.
-static func edge(palette: PackedColorArray, role: int) -> Color:
-	var neighbour := palette[posmod(role - 1, palette.size())]
-	return palette[role].lerp(neighbour, 0.6) * Color(0.7, 0.7, 0.7)
+## Halo difuso alrededor del trazo: su color, teñido del vecino de fila y más oscuro.
+static func edge(palette: PackedColorArray, pigment: int) -> Color:
+	var row := row_of(pigment) * COLUMNS
+	var neighbour := palette[row + posmod(pigment - row - 1, COLUMNS)]
+	return palette[pigment].lerp(neighbour, 0.6) * Color(0.7, 0.7, 0.7)

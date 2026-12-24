@@ -22,15 +22,22 @@ public:
     bool start_audio();
     void stop_audio();
     void set_playing(bool playing);
+    void set_muted(bool muted); // Sin sonido, pero todo lo demás sigue
     int add_demo_stroke(); // Devuelve el layer_id, o -1 si no hay sitio
     // `pattern_id` de 0 a 4 (stroke_patterns.h) y `pan` en [-1, 1].
     bool add_stroke(int layer_id, int pattern_id, float pan);
     void remove_stroke(int layer_id);
     void touch_layer(int layer_id); // Un trazo nuevo se ha unido a esa capa
-    // Lo que dice la forma del trazo (gesture.h): peldaños de la escala en [-7, 7], figuras a
-    // 0.5, 1 o 2 veces su velocidad y densidad en [0, 1]. Cada instrumento acepta lo suyo.
-    // Con `held`, una sola nota pedal que no se mueve en cuatro vueltas de la progresión.
-    void set_layer_gesture(int layer_id, int register_shift, float time_scale, float gesture_density, bool held);
+    // Lo que dicen la forma y el color del trazo (gesture.h). Cada instrumento acepta lo suyo:
+    //   register_shift  peldaños de la escala, en [-7, 7]
+    //   gesture_density en [0, 1]
+    //   held            una sola nota pedal que no se mueve en cuatro vueltas de la progresión
+    //   cycle_beats     lo que dura su motivo: 1, 2, 4 u 8; 0 = la frase completa
+    //   tone            0 el del instrumento, 1 tierras, 2 cuerpo, 3 luces
+    //   voicing         0 lo escrito, 1 la nota más aguda, 2 el acorde completo, 3 la fundamental
+    void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing);
+    // Los 32 tramos del ciclo de la capa que siguen sonando, uno por bit; con 0 queda libre.
+    void set_layer_mask(int layer_id, std::int64_t mask);
     void clear_strokes();
     void set_layer_pan(int layer_id, float pan);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression,

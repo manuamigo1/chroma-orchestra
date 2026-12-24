@@ -31,8 +31,8 @@ namespace chroma {
 //
 // Con el audio detenido: prepare(), harmony() y set_variation().
 // Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer(),
-//                        touch_layer(), set_gesture(), set_bpm() y set_scene(). También valen con el
-//                        audio detenido.
+//                        touch_layer(), set_gesture(), set_phase_mask(), set_bpm() y set_scene().
+//                        También valen con el audio detenido.
 // Desde cualquier hilo:  set_playing(), modulation(), feedback().
 class Engine {
 public:
@@ -53,6 +53,12 @@ public:
     // una velocidad nuevos entran en la siguiente corchea; la densidad, poco a poco, con las
     // notas que quedan por decidir. Sin variación no hace nada: se toca lo escrito.
     void set_gesture(std::size_t index, const LayerGesture& gesture) noexcept;
+    // Qué tramos del ciclo de la capa suenan: 32, del bit 0 en adelante. El ciclo es el de su
+    // motivo o, sin él, una vuelta de la progresión; también con una nota pedal. En un tramo
+    // apagado no ataca nada, lo sostenido se suelta y lo pulsado muere solo; al salir, lo
+    // sostenido vuelve en rampa con el acorde de ese instante. No mueve el reloj ni las
+    // decisiones de la capa. Con 0 equivale a clear_layer().
+    void set_phase_mask(std::size_t index, std::uint32_t mask) noexcept;
     // Respiración de las capas con papel (breath.h), activa por defecto. La misma semilla da
     // el mismo render; sin variación, cada parte se repite tal como está escrita.
     void set_variation(bool enabled, std::uint32_t seed = 1) noexcept;
@@ -85,6 +91,8 @@ private:
         LayerConfig pending; // Sustituta que espera al final del fundido
         bool has_pending = false;
         bool join = false;             // Debe retomar las notas ya empezadas
+        bool muted = false;            // En un tramo apagado de su máscara
+        bool replaces = false;         // La próxima nota sustituye a las que aún suenan
         std::uint32_t fade_left = 0;   // Muestras que quedan de fundido
         std::uint32_t fade_length = 1;
         std::size_t next_event = 0;
@@ -135,7 +143,9 @@ private:
     double bar_from_now() const noexcept;
     void enter_scene(double bar) noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
-    void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate) noexcept;
+    void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate, float ramp = 0.0f) noexcept;
+    std::uint64_t follow_mask(std::size_t layer_index) noexcept;
+    void release_held(std::size_t layer_index) noexcept;
     void update_filter(Layer& layer) const noexcept;
     void render(float* out, std::uint32_t frames) noexcept;
 

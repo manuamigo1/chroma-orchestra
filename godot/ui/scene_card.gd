@@ -1,7 +1,7 @@
 extends Control
 ## Un bioma en la tira: su criatura y su nombre. Duerme en reposo, se despierta al acercar el lápiz, salta con el
 ## pulso mientras espera en cola y se mece mientras suena una escena suya. El ratón lo gestiona scene_strip.gd.
-## Sin fuente, va sin nombre: así es el botón de la barra.
+## Sin fuente, va sin nombre y centrada: así es el botón de la barra.
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Creature := preload("res://ui/creature.gd")
@@ -92,7 +92,7 @@ func animate(delta: float, beat_phase: float, progress: float) -> void:
 	_creature.joy = maxf(_flash, _queued)
 	_creature.look = ((get_local_mouse_position() - BODY * _zoom) / 160.0).limit_length()
 	_creature.unit = UNIT * _zoom * _scale
-	_creature.position = (BODY - Vector2(0.0, hop * height * UNIT)) * _zoom
+	_creature.position = (_creature.centred(0.5 * size) if _font == null else BODY * _zoom) - Vector2(0.0, hop * height * UNIT * _zoom)
 	_creature.squash = 1.0 + (0.30 * hop - 0.70 * landing) * height + 0.015 * sin(1.4 * _creature.clock())
 	_creature.fade = fade
 	_creature.animate(delta)
