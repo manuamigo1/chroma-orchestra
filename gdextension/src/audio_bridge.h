@@ -1,8 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 #include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 
 #include "chroma/audio_device.h"
 
@@ -28,9 +32,29 @@ public:
                                  float tremolo, float pitch_wobble);
     double get_clock_beat() const;
 
+    // Escenas: `id` de 0 a 4 son las propias (own_scenes.h); load_scene añade las demás.
+    // Cada una es {id, name, minor, chords}.
+    godot::TypedArray<godot::Dictionary> get_scenes() const;
+    // Contenido de un .chroma-scene. Vacío si no se puede tocar; el motivo sale con --verbose.
+    godot::Dictionary load_scene(const godot::String& text);
+    // Entra en la siguiente frontera de compás; en pausa, en el acto.
+    bool set_scene(int id);
+    int get_active_scene() const;  // La que suena
+    int get_pending_scene() const; // La que espera al compás, o -1
+
 protected:
     static void _bind_methods();
 
 private:
+    struct SceneEntry {
+        chroma::Scene scene;
+        godot::Dictionary info;
+    };
+    const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
+
     std::unique_ptr<chroma::AudioDevice> audio_;
+    std::vector<SceneEntry> scenes_; // El índice es el id
+    // Scene::tag de la última petición: el id y un contador, para distinguir dos peticiones
+    // de la misma escena. 0 es Brasas, con la que arranca el motor.
+    std::uint32_t requested_tag_ = 0;
 };

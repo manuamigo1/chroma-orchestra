@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 
 namespace chroma {
 
@@ -19,10 +20,12 @@ struct LayerModulation {
 struct EngineFeedback {
     std::atomic<double> beat_position{0.0};
     std::atomic<int> active_voices{0};
+    std::atomic<std::uint32_t> scene_tag{0}; // Scene::tag de la escena que suena
 };
 
 static_assert(std::atomic<float>::is_always_lock_free);
 static_assert(std::atomic<double>::is_always_lock_free);
 static_assert(std::atomic<int>::is_always_lock_free);
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
 } // namespace chroma

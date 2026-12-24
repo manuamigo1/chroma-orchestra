@@ -190,6 +190,36 @@ void test_scenes() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al cambiar de escena en render()");
 }
 
+// La interfaz sabe qué escena suena por la etiqueta que devuelve el motor.
+void test_scene_tag() {
+    AudioDevice audio;
+    const auto entered = [&] { return audio.feedback().scene_tag.load(); };
+    Scene tide = *own_scene(3), mist = *own_scene(2);
+    tide.tag = 7;
+    mist.tag = 8;
+    audio.set_scene(tide);
+    check(entered() == 7, "Etiqueta: en Stop se publica en el acto");
+    audio.set_playing(true); // 108 BPM: el beat 4 llega en la muestra 106667
+    pump(audio, 24000);
+    audio.set_scene(mist);
+    pump(audio, 24000);
+    tide.tag = 9;
+    audio.set_scene(tide); // Se arrepiente antes de la frontera
+    pump(audio, 48000);
+    check(entered() == 7 && beat(audio) < 4.0, "Etiqueta: en cola, sigue la de la escena que suena");
+    pump(audio, 10666);
+    const bool before = entered() == 7;
+    pump(audio, 2);
+    check(before && entered() == 9, "Etiqueta: cambia justo en la frontera, y solo con la ultima pedida");
+    mist.tag = 10;
+    audio.set_scene(mist);
+    pump(audio, 64);
+    audio.set_playing(false);
+    pump(audio, 64);
+    check(entered() == 10, "Etiqueta: pausar con una escena en cola la hace entrar");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al publicar la escena");
+}
+
 // Un trazo que se suma a un clarinete que descansa lo despierta.
 void test_touch() {
     AudioDevice audio;
@@ -249,6 +279,7 @@ int main(int argc, char** argv) {
     test_queue();
     test_commands();
     test_scenes();
+    test_scene_tag();
     test_touch();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);

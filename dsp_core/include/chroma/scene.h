@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -21,6 +22,7 @@ struct Scene {
     double bpm = 120.0;
     HarmonyEngine harmony;
     std::array<LayerConfig, kRoleCount> parts{};
+    std::uint32_t tag = 0; // La elige quien la pide; vuelve en EngineFeedback al entrar
 };
 
 // Escena tal como se escribe o se importa. Lo que sigue es SOLO del hilo de control:

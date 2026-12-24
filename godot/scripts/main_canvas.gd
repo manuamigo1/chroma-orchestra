@@ -12,13 +12,18 @@ const ManualForceField := preload("res://scripts/manual_force_field.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
 const Vortices := preload("res://scripts/vortices.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
+const SceneStrip := preload("res://ui/scene_strip.gd")
+const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Mode := Toolbar.Mode
 
 const MAX_STROKES := 128
 const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
 const PULSE_DECAY := 4.0 # Por beat
+const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantalla
 
 @export var stroke_material: ShaderMaterial
+## Carpeta de escenas importadas; vacía, la de los documentos del usuario.
+@export var scenes_folder := ""
 
 var _strokes: Array[MusicalStroke] = [] # Terminados, del más antiguo al más reciente
 var _drawing: MusicalStroke
@@ -39,6 +44,8 @@ var _was_down := false
 var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
 var _pool := LayerPool.new()
+var _scenes := {} # id del puente -> SceneLibrary.Entry
+var _scene := 0 # La que suena
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
 @onready var _audio: Node = $AudioBridge
@@ -46,6 +53,7 @@ var _pool := LayerPool.new()
 @onready var _vortices: Vortices = $Vortices
 @onready var _halo: Sprite2D = $Halo
 @onready var _toolbar: Toolbar = %Toolbar
+@onready var _strip: SceneStrip = %SceneStrip
 
 
 func _ready() -> void:
@@ -62,6 +70,11 @@ func _ready() -> void:
 	_toolbar.clear_pressed.connect(clear)
 	_toolbar.play_pressed.connect(toggle_playing)
 	_toolbar.touch_start_toggled.connect(func(on: bool) -> void: _sound_on_touch = on)
+	_toolbar.scenes_pressed.connect(func() -> void:
+			_strip.toggle()
+			_toolbar.show_scenes_open(_strip.is_open))
+	_strip.scene_chosen.connect(_on_scene_chosen)
+	_load_scenes()
 	if _audio.start_audio():
 		_audio.set_playing(_playing)
 	_toolbar.show_playing(_playing)
@@ -82,6 +95,7 @@ func _process(delta: float) -> void:
 		_drawing.update_sound(delta)
 	for layer in _pool.layers:
 		_update_layer(layer, delta)
+	_update_scene(delta)
 	_update_visuals()
 
 
@@ -245,7 +259,7 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 	_drawing = MusicalStroke.new()
 	_drawing.material = stroke_material
 	$Strokes.add_child(_drawing)
-	_drawing.set_pattern(_pattern_id)
+	_drawing.set_pattern(_pattern_id, _scenes[_scene].palette)
 	_drawing.begin(sample.pos, sample.pressure)
 	if _sound_on_touch:
 		_start_sound(_drawing)
@@ -320,6 +334,45 @@ func _on_vortex_removed(vortex: VortexField) -> void:
 	_show_count()
 
 
+# --- Escenas ----------------------------------------------------------------------
+
+
+func _load_scenes() -> void:
+	var folder := scenes_folder if not scenes_folder.is_empty() else SceneLibrary.default_folder()
+	var entries := SceneLibrary.load_all(_audio, folder)
+	for entry in entries:
+		_scenes[entry.id] = entry
+	_strip.setup(entries)
+
+
+## Tocar la que ya suena solo sirve para retirar otra que esté en cola.
+func _on_scene_chosen(id: int) -> void:
+	var pending: int = _audio.get_pending_scene()
+	if id != (pending if pending >= 0 else _scene):
+		_audio.set_scene(id)
+
+
+## El motor decide cuándo entra la escena; la imagen lo sigue.
+func _update_scene(delta: float) -> void:
+	var active: int = _audio.get_active_scene()
+	var pending: int = _audio.get_pending_scene()
+	if active != _scene:
+		_scene = active
+		_recolor(_scenes[active].palette)
+	_strip.update(delta, _audio.get_clock_beat(), _playing, active, pending)
+
+
+## Los trazos siguen vivos y toman los colores nuevos en una ola que sale de la tarjeta.
+func _recolor(palette: PackedColorArray) -> void:
+	_toolbar.show_palette(palette)
+	var origin := _strip.center_of(_scene) if _strip.is_open else _toolbar.scenes_button_center()
+	var width := get_viewport_rect().size.x
+	for stroke in _strokes:
+		stroke.recolor(palette, WAVE_TIME * stroke.center().distance_to(origin) / width)
+	if _drawing != null:
+		_drawing.recolor(palette, 0.0)
+
+
 # --- Sonido e imagen -------------------------------------------------------------
 
 
@@ -342,6 +395,8 @@ func _update_visuals() -> void:
 	var pulse := exp(-PULSE_DECAY * fposmod(beat, 1.0)) if _playing else 0.0
 	stroke_material.set_shader_parameter("beat_pulse", pulse)
 	_toolbar.show_pulse(pulse)
+	var pending: int = _audio.get_pending_scene()
+	_toolbar.show_queued_scene(_scenes[pending].body if pending >= 0 else Color.TRANSPARENT, pulse)
 	_upload_fields()
 
 	_halo.position = _manual_field.position + _manual_field.drag

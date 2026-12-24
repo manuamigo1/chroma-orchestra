@@ -42,11 +42,42 @@ func _check_bridge() -> void:
 	var rate: float = (audio.get_clock_beat() - from) / ((Time.get_ticks_usec() - begin) / 1e6)
 	_check(absf(rate - 2.0) < 0.1, "Reloj de audio a 120 BPM (medido: %.1f)" % (rate * 60.0))
 
+	await _check_scenes(audio)
+
 	audio.stop_audio()
 	var stopped: float = audio.get_clock_beat()
 	await create_timer(0.1).timeout
 	_check(audio.get_clock_beat() == stopped, "stop_audio detiene el reloj")
 	audio.free()
+
+
+func _check_scenes(audio: Node) -> void:
+	var names: Array = audio.get_scenes().map(func(s: Dictionary) -> String: return s.name)
+	_check(names == ["Brasas", "Alba", "Bruma", "Marea", "Constelación"], "Las cinco escenas propias")
+	_check(audio.get_active_scene() == 0 and audio.get_pending_scene() == -1, "Arranca en Brasas, sin nada en cola")
+	_check(audio.load_scene("esto no es una escena").is_empty() and audio.get_scenes().size() == 5,
+			"Un archivo que no es una escena se descarta")
+	var text := "chroma-scene 1\nname Inventada\nmode CMajor\nbpm 90\nchord 4 0 0 0 4 7\nchord 4 5 5 5 9 0"
+	var info: Dictionary = audio.load_scene(text)
+	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2}, "load_scene añade una escena")
+
+	# Lejos de la frontera, para ver la cola.
+	while fposmod(audio.get_clock_beat(), 4.0) > 1.0:
+		await process_frame
+	audio.set_scene(2)
+	audio.set_scene(5)
+	await create_timer(0.1).timeout
+	_check(audio.get_active_scene() == 0 and audio.get_pending_scene() == 5, "Dos toques: la última espera, la activa sigue")
+	var bar := 4.0 * floorf(audio.get_clock_beat() / 4.0) + 4.0
+	var deadline := Time.get_ticks_msec() + 5000
+	while audio.get_pending_scene() >= 0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	var late: float = audio.get_clock_beat() - bar
+	_check(audio.get_active_scene() == 5 and late >= 0.0 and late < 0.25, "Entra en la frontera de compás (+%.2f beats)" % late)
+	audio.set_playing(false)
+	audio.set_scene(2)
+	await create_timer(0.1).timeout
+	_check(audio.get_active_scene() == 2 and audio.get_pending_scene() == -1, "En pausa entra en el acto")
 
 
 func _check(ok: bool, label: String) -> void:

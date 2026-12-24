@@ -17,6 +17,7 @@ const TIP_HALF_WIDTH := 1.0 # Nunca cero: el shader saca la normal de este vecto
 const BEND_REACH := 5 # Puntos vecinos a los que alcanza una curva cerrada
 
 const FADE_OUT_TIME := 0.18
+const RECOLOR_TIME := 0.7
 
 # Sonido del trazo en reposo; los campos suman a partir de aquí. El filtro depende del
 # instrumento: role_sound.gd.
@@ -38,6 +39,9 @@ var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 
 var _finished := false
+var _flame := Color.WHITE
+var _edge := Color.WHITE
+var _recolor: Tween
 var _bounds := Rect2()
 # Distancia a cada campo: solo se recalcula cuando el campo se mueve.
 var _field_positions := PackedVector2Array()
@@ -73,10 +77,23 @@ func start_from_rest() -> void:
 
 
 ## Cambia el color de toda la cinta.
-func set_pattern(id: int) -> void:
+func set_pattern(id: int, palette: PackedColorArray) -> void:
 	pattern_id = id
-	set_instance_shader_parameter(&"flame_color", Palette.FLAME[id])
-	set_instance_shader_parameter(&"edge_color", Palette.EDGE[id])
+	_show_colors(palette[id], Palette.edge(palette, id))
+
+
+## Pasa poco a poco a los colores de otra escena, tras `delay` segundos.
+func recolor(palette: PackedColorArray, delay: float) -> void:
+	if _recolor != null:
+		_recolor.kill() # Otra escena entró antes de terminar: sigue desde donde esté
+	var from_flame := _flame
+	var from_edge := _edge
+	var to_flame := palette[pattern_id]
+	var to_edge := Palette.edge(palette, pattern_id)
+	_recolor = create_tween()
+	_recolor.tween_method(func(t: float) -> void:
+			_show_colors(from_flame.lerp(to_flame, t), from_edge.lerp(to_edge, t)),
+			0.0, 1.0, RECOLOR_TIME).set_delay(delay).set_trans(Tween.TRANS_SINE)
 
 
 ## Lleva el sonido hacia su destino: el lápiz mientras se dibuja, el reposo después.
@@ -140,6 +157,10 @@ func finish() -> void:
 	_field_distances.resize(ForceField.MAX_FIELDS)
 
 
+func center() -> Vector2:
+	return _bounds.get_center()
+
+
 func is_long_enough() -> bool:
 	return (points.size() - 1) * SPACING + points[-1].distance_to(_last_pos) >= MIN_LENGTH
 
@@ -172,6 +193,13 @@ func distance_to_field(slot: int, pos: Vector2, reach: float) -> float:
 func _draw() -> void:
 	if _mesh.get_surface_count() > 0:
 		draw_mesh(_mesh, null)
+
+
+func _show_colors(flame: Color, edge: Color) -> void:
+	_flame = flame
+	_edge = edge
+	set_instance_shader_parameter(&"flame_color", flame)
+	set_instance_shader_parameter(&"edge_color", edge)
 
 
 func _pan_at(x: float) -> float:

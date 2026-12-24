@@ -350,6 +350,7 @@ void Engine::enter_scene(double bar) noexcept {
     scene_ = next_scene_;
     has_scene_ = true;
     has_next_scene_ = false;
+    feedback_.scene_tag.store(scene_.tag, std::memory_order_relaxed);
     harmony_ = scene_.harmony;
     origin_ = bar;
     if (was_playing_) {

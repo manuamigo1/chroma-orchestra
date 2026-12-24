@@ -2,7 +2,7 @@
 extends Button
 ## Botón de la barra con el icono dibujado a mano: sin texturas ni fuentes de iconos.
 
-enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX }
+enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX, SCENES }
 
 @export var icon_kind := Icon.SWATCH:
 	set(value):
@@ -12,6 +12,14 @@ enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX }
 	set(value):
 		tint = value
 		queue_redraw()
+## Punto de aviso en la esquina; transparente, no se ve.
+var badge := Color.TRANSPARENT:
+	set(value):
+		if badge != value:
+			badge = value
+			queue_redraw()
+
+var _card := StyleBoxFlat.new()
 
 
 func _draw() -> void:
@@ -49,3 +57,17 @@ func _draw() -> void:
 			for i in 41:
 				spiral.append(center + Vector2.from_angle(i * 0.3) * (1.0 + 0.2 * i))
 			draw_polyline(spiral, ink, 1.8, true)
+		Icon.SCENES: # Dos tarjetas, una asomando tras la otra
+			if button_pressed:
+				ink = Color(1.0, 0.86, 0.66)
+			_card.border_color = ink
+			_card.set_border_width_all(2)
+			_card.set_corner_radius_all(4)
+			_card.draw_center = false
+			draw_style_box(_card, Rect2(center + Vector2(-9, -4), Vector2(12, 13)))
+			draw_polyline(PackedVector2Array([center + Vector2(-3, -8), center + Vector2(5.5, -8),
+					center + Vector2(8, -5.5), center + Vector2(8, 4)]), ink, 1.8, true)
+			draw_circle(center + Vector2(-3, 2.5), 1.8, ink, true, -1.0, true)
+	if badge.a > 0.0:
+		draw_circle(center + Vector2(12, -11), 5.0, Color(badge, 0.25 * badge.a), true, -1.0, true)
+		draw_circle(center + Vector2(12, -11), 3.0, badge, true, -1.0, true)

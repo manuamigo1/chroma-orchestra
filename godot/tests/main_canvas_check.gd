@@ -2,8 +2,8 @@ extends SceneTree
 ## Comprobación automática y silenciosa del lienzo: simula los gestos del usuario.
 ## godot --headless --path godot --script res://tests/main_canvas_check.gd
 ## Sin --headless compila además el shader y compara su deformación con la de la CPU.
-## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos`, `-- --only=capas` o
-## `-- --only=remolinos` pasa solo ese grupo, y los tres se pueden lanzar a la vez.
+## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos`, `-- --only=capas`,
+## `-- --only=remolinos` o `-- --only=escenas` pasa solo ese grupo, y se pueden lanzar a la vez.
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
@@ -11,6 +11,9 @@ const AudioLayer := preload("res://scripts/audio_layer.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const RoleSound := preload("res://scripts/role_sound.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
+const Palette := preload("res://scripts/stroke_palette.gd")
+const SceneLibrary := preload("res://scripts/scene_library.gd")
+const SceneCard := preload("res://ui/scene_card.gd")
 
 const SIZE := Vector2i(1152, 648)
 
@@ -27,7 +30,7 @@ func _initialize() -> void:
 			_shots = argument.trim_prefix("--shots=")
 		elif argument.begins_with("--only="):
 			_only = argument.trim_prefix("--only=")
-	if _only not in ["", "trazos", "capas", "remolinos"]:
+	if _only not in ["", "trazos", "capas", "remolinos", "escenas"]:
 		push_error("Grupo desconocido: " + _only)
 		quit(1)
 		return
@@ -43,8 +46,10 @@ func _initialize() -> void:
 	_audio = FakeAudioBridge.new()
 	_audio.name = "AudioBridge"
 	_canvas.add_child(_audio)
+	_canvas.scenes_folder = _make_scenes_folder()
 	root.add_child(_canvas)
 	await _frames(3)
+	_remove_scenes_folder()
 
 	if _only in ["", "trazos"]:
 		await _check_touch()
@@ -62,6 +67,10 @@ func _initialize() -> void:
 	if _only in ["", "remolinos"]:
 		await _check_vortices()
 		await _check_vortex_editing()
+	if _only in ["", "escenas"]:
+		_check_library()
+		await _check_scene_change()
+		await _check_scene_strip()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
@@ -550,6 +559,204 @@ func _check_many_strokes() -> void:
 	await _seconds(0.3)
 
 
+# Escenas inventadas, nunca las del usuario: siete buenas y tres archivos que hay que omitir.
+const IMPORTED := ["Ambient & Downtempo - Minor Prog 15", "Jazz - Major Prog 07", "Folk - Minor Prog 3",
+		"Neo-Soul - Major Prog 19", "Techno & Melodic Techno - Minor Prog 17", "Pop - Major Prog 1",
+		"Una escena de nombre larguísimo"]
+
+
+func _folder() -> String:
+	return OS.get_user_data_dir().path_join("escenas_de_prueba_%d" % OS.get_process_id())
+
+
+func _make_scenes_folder() -> String:
+	DirAccess.make_dir_absolute(_folder())
+	var files := {"notas.txt": "chroma-scene 1\nchord 4 0 0 0", "rota.chroma-scene": "chroma-scene 1\nname Rota",
+			"binaria.chroma-scene": "a" + char(1) + "b"}
+	for i in IMPORTED.size():
+		files["%d.chroma-scene" % i] = ("chroma-scene 1\nname %s\nmode %s\nbpm 84\nchord 4 0 0 0 4 7"
+				% [IMPORTED[i], "AMinor" if "Minor" in IMPORTED[i] else "CMajor"])
+	for file: String in files:
+		FileAccess.open(_folder().path_join(file), FileAccess.WRITE).store_string(files[file])
+	return _folder()
+
+
+func _remove_scenes_folder() -> void:
+	for file in DirAccess.get_files_at(_folder()):
+		DirAccess.remove_absolute(_folder().path_join(file))
+	DirAccess.remove_absolute(_folder())
+
+
+func _check_library() -> void:
+	var entries: Array = _canvas._scenes.values()
+	var titles := entries.map(func(e: SceneLibrary.Entry) -> String: return e.title)
+	_check(titles.slice(0, 5) == ["Brasas", "Alba", "Bruma", "Marea", "Constelación"], "Las cinco escenas propias van primero")
+	_check(titles.slice(5) == ["Ambient 15", "Jazz 7", "Folk 3", "Neo-Soul 19", "Techno 17", "Pop 1", "Una escena de…"],
+			"Las importadas detras, con nombre corto, y se omiten los archivos que no sirven %s" % [titles.slice(5)])
+	var bridge := FakeAudioBridge.new()
+	var alone := SceneLibrary.load_all(bridge, _folder().path_join("no_existe"))
+	bridge.free()
+	_check(alone.size() == 5, "Sin carpeta quedan solo las cinco propias")
+	var ordered := true
+	var distinct := true
+	for entry: SceneLibrary.Entry in entries:
+		for role in range(1, 5):
+			ordered = ordered and entry.palette[role].get_luminance() > entry.palette[0].get_luminance()
+			ordered = ordered and entry.palette[4].get_luminance() >= entry.palette[role].get_luminance()
+			for other in role:
+				var a := entry.palette[role]
+				var b := entry.palette[other]
+				distinct = distinct and Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length() > 0.22
+	_check(ordered, "En todas las paletas el cello es el color mas oscuro y la celesta el mas claro")
+	_check(distinct, "  y los cinco colores se distinguen entre si")
+
+
+func _check_scene_change() -> void:
+	_canvas.clear()
+	_audio.beat = 1.0
+	_line(Vector2(100, 610), Vector2(330, 610), 0.6) # Donde estaría la tira abierta
+	_check(_canvas._strokes.size() == 1 and not _strip().visible, "Cerrada, la tira no estorba al lapiz")
+	_canvas.clear()
+	for role in 5:
+		await _click(_ui("Swatches").get_child(role))
+		_line(Vector2(120 + 40 * role, 60 + 55 * role), Vector2(900 + 40 * role, 90 + 55 * role), 0.6)
+	await _seconds(0.3)
+	var strokes: Array = _canvas._strokes.duplicate()
+	var layers: Array = _audio.layers.keys()
+	_check(_wears(0), "Los trazos nacen con la paleta de Brasas")
+
+	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
+	_check(_strip().visible and _ui("ScenesButton").button_pressed, "El boton abre la tira")
+	await _shot("10_tira_abierta")
+	_card(3)._blink = 9.0 # Parpadea al azar: que no le toque justo al mirar
+	_hover(_card(3))
+	await _seconds(0.5)
+	_check(_card(3)._eyes > 0.9 and _card(1)._eyes < 0.1, "Al acercar el lapiz, la criatura se despierta; las demas duermen")
+	await _shot("11_lapiz_encima")
+	await _click(_card(3))
+	_audio.beat = 2.0
+	await _seconds(0.3)
+	_check(_audio.pending_scene == 3 and _card(3).is_queued and _card(0).is_active, "Tocar una tarjeta la pone en cola y la activa sigue")
+	_check(_ui("ScenesButton").badge.a > 0.0 and _wears(0), "  el boton avisa y los colores no cambian todavia")
+	_check(_canvas._strokes.size() == 5, "  y no se pinta debajo")
+	_audio.beat = 3.0
+	await _frames(2)
+	await _shot("12_en_cola")
+	var progress: float = _card(3)._material.get_shader_parameter("progress")
+	_check(absf(progress - 2.0 / 3.0) < 0.01, "  con el anillo a dos tercios del camino (%.2f)" % progress)
+
+	_audio.beat = 4.0
+	await _seconds(0.35)
+	var flame: Color = strokes[2]._flame
+	_check(flame != Palette.OWN[0][2] and flame != Palette.OWN[3][2], "Al entrar, el color pasa poco a poco")
+	await _seconds(1.4)
+	_check(_wears(3), "  hasta la paleta de Marea, en los trazos y en los botones")
+	_check(_canvas._strokes == strokes and _audio.layers.keys() == layers, "  y los trazos y sus capas siguen vivos")
+	_check(_card(3).is_active and not _card(3).is_queued and _ui("ScenesButton").badge.a == 0.0, "  con su tarjeta activa y sin aviso")
+	await _shot("13_marea")
+
+	_line(Vector2(120, 340), Vector2(700, 340), 0.6)
+	_check(_canvas._strokes[-1]._flame == Palette.OWN[3][4], "Un trazo nuevo nace ya con la paleta de la escena")
+	var requests := _audio.scene_requests
+	await _click(_card(3))
+	_check(_audio.scene_requests == requests, "Tocar la escena que ya suena no hace nada")
+	await _click(_card(2))
+	await _click(_card(2))
+	_check(_audio.scene_requests == requests + 1, "Tocar dos veces la que esta en cola la pide una sola")
+	await _click(_card(3))
+	_audio.beat = 8.0
+	await _seconds(0.2)
+	_check(_audio.active_scene == 3 and _wears(3), "Volver a tocar la activa retira la que esperaba")
+	await _click(_ui("PlayButton"))
+	await _click(_card(4))
+	await _frames(2)
+	_check(_audio.active_scene == 4, "En pausa la escena entra en el acto")
+	await _seconds(1.5)
+	_check(_wears(4), "  con sus colores")
+	await _shot("14_constelacion")
+	await _click(_ui("PlayButton"))
+
+	# Dos cambios seguidos: el segundo color parte de donde iba el primero.
+	await _click(_card(1))
+	_audio.beat = 12.0
+	await _seconds(0.3)
+	await _click(_card(0))
+	_audio.beat = 16.0
+	await _seconds(1.5)
+	_check(_wears(0), "Un cambio encima de otro acaba en la ultima paleta")
+
+
+func _check_scene_strip() -> void:
+	var strip := _strip()
+	_check(strip._cards.size() == 12 and strip._divider.visible, "Doce tarjetas, con separador antes de las importadas")
+	_check(strip._panel.get_global_rect().end.y < _ui("ScenesButton").get_global_rect().position.y - 4.0
+			and strip._panel.get_global_rect().position.x >= 0.0, "La tira cabe en pantalla y no tapa la barra")
+	var requests := _audio.scene_requests
+	var from: Vector2 = _card(3).get_global_rect().get_center()
+	_button(from, true)
+	for i in 30:
+		_motion(from - Vector2(20 * i, 0), 0.6)
+		await _frames(1)
+	_button(from - Vector2(580, 0), false)
+	await _seconds(0.5)
+	_check(strip._scroll > 300.0 and _audio.scene_requests == requests, "Arrastrar la desplaza sin elegir nada")
+	_check(_card(11).get_global_rect().end.x < strip._panel.get_global_rect().end.x, "  hasta la ultima tarjeta, sin pasarse")
+	await _click(_card(7))
+	_check(_audio.pending_scene == 7, "Las importadas se eligen igual")
+	_audio.beat = 20.0
+	await _seconds(1.6)
+	_check(_wears(7), "  y traen su propia paleta")
+	await _shot("15_importadas")
+
+	# Una pasada con el lápiz apoyado desde el lienzo pinta, no despierta tarjetas.
+	_button(Vector2(500, 200), true)
+	for i in 20:
+		_motion(Vector2(500, 200 + 15 * i), 0.6)
+	await _frames(2)
+	_check(strip._hovered == null and _canvas._drawing != null, "Un trazo que cruza la tira sigue pintando")
+	_button(Vector2(500, 500), false)
+
+	await _click(_ui("ScenesButton"))
+	await _seconds(1.0)
+	_check(not strip.visible, "El boton la cierra")
+	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
+	var shown: Rect2 = _card(7).get_global_rect()
+	_check(strip._panel.get_global_rect().encloses(shown), "Al reabrirla, la escena activa esta a la vista")
+	var start := Time.get_ticks_usec()
+	for i in 50:
+		strip.update(0.016, 1.0, true, 7, -1)
+	print("       tira abierta: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 50000.0))
+	await _click(_ui("ScenesButton"))
+	_audio.playing = true
+	_canvas.clear()
+	await _seconds(0.8)
+
+
+func _strip() -> Control:
+	return _canvas.get_node("%SceneStrip")
+
+
+func _card(id: int) -> SceneCard:
+	return _strip()._card_of(id)
+
+
+func _hover(control: Control) -> void:
+	_motion(control.get_global_rect().get_center(), 0.0, 0)
+
+
+## Los trazos y los botones llevan la paleta de esa escena.
+func _wears(id: int) -> bool:
+	var palette: PackedColorArray = _canvas._scenes[id].palette
+	var ok := true
+	for role in 5:
+		ok = ok and _ui("Swatches").get_child(role).tint.is_equal_approx(palette[role])
+	for stroke: MusicalStroke in _canvas._strokes:
+		ok = ok and stroke._flame.is_equal_approx(palette[stroke.pattern_id])
+	return ok
+
+
 func _layers_of(role: int) -> Array:
 	return _audio.layers.values().filter(func(l: FakeAudioBridge.Layer) -> bool: return l.pattern == role)
 
@@ -695,7 +902,11 @@ func _shot(label: String) -> void:
 	if _shots.is_empty() or DisplayServer.get_name() == "headless":
 		return
 	await _frames(3)
-	root.get_texture().get_image().save_png(_shots.path_join(label + ".png"))
+	var image := root.get_texture().get_image()
+	image.convert(Image.FORMAT_RGBA8)
+	if root.use_hdr_2d: # Llega en lineal: sin esto, la captura sale más oscura que la pantalla
+		image.linear_to_srgb()
+	image.save_png(_shots.path_join(label + ".png"))
 
 
 func _check(ok: bool, label: String) -> void:

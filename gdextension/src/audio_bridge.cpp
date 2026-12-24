@@ -5,11 +5,21 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "chroma/demo_layers.h"
+#include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
 
 using namespace godot;
 
-AudioBridge::AudioBridge() : audio_(std::make_unique<chroma::AudioDevice>()) {}
+namespace {
+constexpr std::uint32_t kIdBits = 16;
+constexpr std::uint32_t kIdMask = (1u << kIdBits) - 1;
+} // namespace
+
+AudioBridge::AudioBridge() : audio_(std::make_unique<chroma::AudioDevice>()) {
+    for (int id = 0; id < chroma::kOwnSceneCount; ++id) {
+        keep_scene(*chroma::own_scene_spec(id), *chroma::own_scene(id));
+    }
+}
 AudioBridge::~AudioBridge() = default; // AudioDevice cierra el dispositivo
 
 bool AudioBridge::start_audio() {
@@ -77,6 +87,51 @@ double AudioBridge::get_clock_beat() const {
     return audio_->feedback().beat_position.load(std::memory_order_relaxed);
 }
 
+const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene) {
+    Dictionary info;
+    info["id"] = static_cast<int>(scenes_.size());
+    info["name"] = String::utf8(spec.name.c_str());
+    info["minor"] = spec.mode == chroma::Mode::AMinor;
+    info["chords"] = static_cast<int>(spec.steps.size());
+    scenes_.push_back({scene, info});
+    return scenes_.back().info;
+}
+
+TypedArray<Dictionary> AudioBridge::get_scenes() const {
+    TypedArray<Dictionary> list;
+    for (const SceneEntry& entry : scenes_) list.push_back(entry.info);
+    return list;
+}
+
+Dictionary AudioBridge::load_scene(const String& text) {
+    std::string error = "demasiadas escenas";
+    if (scenes_.size() <= kIdMask) {
+        const auto spec = chroma::parse_scene(text.utf8().get_data(), error);
+        const auto scene = spec ? chroma::arrange_scene(*spec, error) : std::nullopt;
+        if (scene) return keep_scene(*spec, *scene);
+    }
+    UtilityFunctions::print_verbose("AudioBridge: escena descartada, ", String::utf8(error.c_str()));
+    return {};
+}
+
+bool AudioBridge::set_scene(int id) {
+    ERR_FAIL_INDEX_V_MSG(id, static_cast<int>(scenes_.size()), false, "La escena no existe.");
+    chroma::Scene& scene = scenes_[static_cast<std::size_t>(id)].scene;
+    scene.tag = (((requested_tag_ >> kIdBits) + 1) << kIdBits) | static_cast<std::uint32_t>(id);
+    ERR_FAIL_COND_V_MSG(!audio_->set_scene(scene), false, "La cola de audio esta llena: orden descartada.");
+    requested_tag_ = scene.tag;
+    return true;
+}
+
+int AudioBridge::get_active_scene() const {
+    return static_cast<int>(audio_->feedback().scene_tag.load(std::memory_order_relaxed) & kIdMask);
+}
+
+int AudioBridge::get_pending_scene() const {
+    const bool entered = audio_->feedback().scene_tag.load(std::memory_order_relaxed) == requested_tag_;
+    return entered ? -1 : static_cast<int>(requested_tag_ & kIdMask);
+}
+
 void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("start_audio"), &AudioBridge::start_audio);
     ClassDB::bind_method(D_METHOD("stop_audio"), &AudioBridge::stop_audio);
@@ -93,4 +148,9 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan"), &AudioBridge::set_layer_pan);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
+    ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);
+    ClassDB::bind_method(D_METHOD("load_scene", "text"), &AudioBridge::load_scene);
+    ClassDB::bind_method(D_METHOD("set_scene", "id"), &AudioBridge::set_scene);
+    ClassDB::bind_method(D_METHOD("get_active_scene"), &AudioBridge::get_active_scene);
+    ClassDB::bind_method(D_METHOD("get_pending_scene"), &AudioBridge::get_pending_scene);
 }

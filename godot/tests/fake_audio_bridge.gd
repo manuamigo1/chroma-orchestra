@@ -17,7 +17,20 @@ var removed := 0
 var touched := 0
 var errors := 0
 var playing := false
-var beat := 0.0
+var beat := 0.0: ## Al cruzar un compás entra la escena en cola, como en el motor
+	set(value):
+		if floorf(value / 4.0) > floorf(beat / 4.0):
+			_enter_scene()
+		beat = value
+var scenes: Array[Dictionary] = []
+var active_scene := 0
+var pending_scene := -1
+var scene_requests := 0
+
+
+func _init() -> void:
+	for title: String in ["Brasas", "Alba", "Bruma", "Marea", "Constelación"]:
+		scenes.append({"id": scenes.size(), "name": title, "minor": false, "chords": 4})
 
 
 func start_audio() -> bool:
@@ -26,6 +39,8 @@ func start_audio() -> bool:
 
 func set_playing(value: bool) -> void:
 	playing = value
+	if not playing:
+		_enter_scene()
 
 
 func add_stroke(id: int, pattern: int, pan: float) -> bool:
@@ -78,3 +93,41 @@ func update_layer_modulation(id: int, cutoff: float, reverb: float, expression: 
 
 func get_clock_beat() -> float:
 	return beat
+
+
+func get_scenes() -> Array[Dictionary]:
+	return scenes
+
+
+func load_scene(text: String) -> Dictionary:
+	if not text.begins_with("chroma-scene 1") or "chord " not in text:
+		return {}
+	var info := {"id": scenes.size(), "name": text.get_slice("name ", 1).get_slice("\n", 0),
+			"minor": "mode AMinor" in text, "chords": text.count("chord ")}
+	scenes.append(info)
+	return info
+
+
+func set_scene(id: int) -> bool:
+	if id < 0 or id >= scenes.size():
+		errors += 1
+		return false
+	scene_requests += 1
+	pending_scene = id
+	if not playing:
+		_enter_scene()
+	return true
+
+
+func get_active_scene() -> int:
+	return active_scene
+
+
+func get_pending_scene() -> int:
+	return pending_scene
+
+
+func _enter_scene() -> void:
+	if pending_scene >= 0:
+		active_scene = pending_scene
+		pending_scene = -1

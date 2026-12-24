@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/scene_strip.gd" id="1"]
+[ext_resource type="Shader" path="res://shaders/scenes/panel.gdshader" id="2"]
+[ext_resource type="FontFile" path="res://fonts/Nunito.ttf" id="3"]
+
+[sub_resource type="FontVariation" id="Title"]
+base_font = ExtResource("3")
+variation_opentype = {
+2003265652: 800.0
+}
+
+[sub_resource type="ShaderMaterial" id="PanelMaterial"]
+shader = ExtResource("2")
+
+[node name="SceneStrip" type="Control"]
+custom_minimum_size = Vector2(0, 186)
+layout_mode = 3
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -264.0
+offset_bottom = -78.0
+mouse_filter = 2
+script = ExtResource("1")
+font = SubResource("Title")
+
+[node name="Panel" type="ColorRect" parent="."]
+material = SubResource("PanelMaterial")
+layout_mode = 0
+mouse_filter = 2
+
+[node name="Track" type="Control" parent="Panel"]
+clip_contents = true
+layout_mode = 0
+offset_left = 3.0
+mouse_filter = 2
+
+[node name="Divider" type="Control" parent="Panel/Track"]
+layout_mode = 0
+mouse_filter = 2
