@@ -30,9 +30,11 @@ var scenes: Array[Dictionary] = []
 var active_scene := 0
 var pending_scene := -1
 var scene_requests := 0
+var levels := PackedFloat32Array() ## Lo que suena cada capa, según el test
 
 
 func _init() -> void:
+	levels.resize(12)
 	for title: String in ["Brasas", "Alba", "Bruma", "Marea", "Constelación"]:
 		scenes.append({"id": scenes.size(), "name": title, "minor": false, "chords": 4})
 
@@ -109,6 +111,10 @@ func update_layer_modulation(id: int, cutoff: float, reverb: float, expression: 
 
 func get_clock_beat() -> float:
 	return beat
+
+
+func get_layer_levels() -> PackedFloat32Array:
+	return levels
 
 
 func get_scenes() -> Array[Dictionary]:

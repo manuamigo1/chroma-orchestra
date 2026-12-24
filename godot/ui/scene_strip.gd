@@ -1,9 +1,11 @@
 extends Control
 ## Tira de biomas, sobre la barra, con una tarjeta por cada uno. Se abre y se cierra con un muelle; si las tarjetas no
-## caben, se desplaza arrastrando o con la rueda. Solo muestra el estado que le dan y avisa
+## caben, se desplaza arrastrando o con la rueda. Se pliega sola tras la bienvenida y al empezar
+## a pintar, para dejar libre el lienzo. Solo muestra el estado que le dan y avisa
 ## del bioma elegido: quien manda es el motor.
 
 signal biome_chosen(biome: SceneLibrary.Biome)
+signal toggled(open: bool)
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
@@ -16,6 +18,7 @@ const DRAG_START := 10.0 # px; menos es el temblor del lápiz al tocar
 const WHEEL_STEP := 90.0
 const EDGE_FADE := 60.0
 const BEATS_PER_BAR := 4.0
+const FOLD_PAUSE := 0.8 # s que se queda abierta tras aterrizar la criatura
 
 @export var font: Font
 
@@ -29,6 +32,7 @@ var _scroll_target := 0.0
 var _active := -1
 var _pending := -1
 var _awaited: SceneCard # Su sitio sigue vacío: viene volando desde la bienvenida
+var _fold_left := INF # s hasta plegarse sola
 var _queued_from := 0.0
 var _queued_to := 0.0
 
@@ -69,10 +73,22 @@ func toggle() -> void:
 	var filter := MOUSE_FILTER_STOP if is_open else MOUSE_FILTER_IGNORE
 	_panel.mouse_filter = filter
 	_track.mouse_filter = filter
+	_fold_left = INF
+	toggled.emit(is_open)
 
 
+## El lienzo entero para pintar. Si la elegida aún viene volando, espera a que llegue.
+func fold() -> void:
+	if _awaited != null:
+		_fold_left = 0.0
+	elif is_open:
+		toggle()
+
+
+## Con la bienvenida: enseña dónde vive la elegida y, en cuanto llega, se pliega.
 func await_landing(biome: SceneLibrary.Biome) -> void:
 	_awaited = _card_of(biome.scenes[0])
+	_fold_left = FOLD_PAUSE
 
 
 func landing_center() -> Vector2:
@@ -106,6 +122,12 @@ func update(delta: float, beat: float, playing: bool, active: int, pending: int)
 	if not visible:
 		return
 
+	if _awaited == null and is_open:
+		_fold_left -= delta
+		if _pressed_here:
+			_fold_left = INF # La está usando: ya la cerrará
+		elif _fold_left <= 0.0:
+			toggle()
 	_move(delta)
 	var phase := fposmod(beat, 1.0) if playing else -1.0
 	var progress := clampf(inverse_lerp(_queued_from, _queued_to, beat), 0.0, 1.0)

@@ -26,6 +26,9 @@ class Biome:
 	var flower_seed := 0.0 ## Solo los géneros sin criatura
 	var petals := 0.0
 	var palette: PackedColorArray
+	var background: Shader
+	## La materia de los trazos, en [0, 1]: borde difuso, aspereza, chispas y nitidez.
+	var matter := Vector4(0.4, 0.5, 0.6, 0.5)
 	var _heard: Array[int] = [] # En la vuelta actual
 	var _last := -1
 
@@ -52,15 +55,25 @@ class Biome:
 		return waiting.pick_random() if not waiting.is_empty() else _last
 
 # Para cambiar una criatura basta con su shader y sus cuatro colores: criatura, sombra y cielo.
-const EMBERS := [preload("res://shaders/scenes/embers.gdshader"), "ff8a1f", "e0263a", "2a0a26", "7a1626"]
-const DAWN := [preload("res://shaders/scenes/dawn.gdshader"), "ffc04d", "ff6a5a", "3a2478", "f0788c"]
-const MIST := [preload("res://shaders/scenes/mist.gdshader"), "d3eef5", "6fa3bf", "24404f", "5c8c9c"]
-const TIDE := [preload("res://shaders/scenes/tide.gdshader"), "3fe6dc", "1470e0", "0a1f5c", "0a5c9c"]
-const CONSTELLATION := [preload("res://shaders/scenes/constellation.gdshader"), "c9b2ff", "6a42e8", "140c3c", "3c1f7e"]
-const SNAIL := [preload("res://shaders/scenes/classical.gdshader"), "b4e07a", "2f8f56", "06302c", "1f6b50"]
-const CAT := [preload("res://shaders/scenes/jazz.gdshader"), "8f9bff", "3430b4", "120a30", "6b2a4a"]
-const POPCORN := [preload("res://shaders/scenes/pop.gdshader"), "ffb0dc", "f0469e", "2a1470", "1f7fd0"]
+# Detrás van su fondo y la materia de los trazos en él (Biome.matter).
+const EMBERS := [preload("res://shaders/scenes/embers.gdshader"), "ff8a1f", "e0263a", "2a0a26", "7a1626",
+		preload("res://shaders/backgrounds/embers.gdshader"), Vector4(0.35, 1.0, 0.7, 0.5)]
+const DAWN := [preload("res://shaders/scenes/dawn.gdshader"), "ffc04d", "ff6a5a", "3a2478", "f0788c",
+		preload("res://shaders/backgrounds/dawn.gdshader"), Vector4(0.55, 0.75, 0.5, 0.35)]
+const MIST := [preload("res://shaders/scenes/mist.gdshader"), "d3eef5", "6fa3bf", "24404f", "5c8c9c",
+		preload("res://shaders/backgrounds/mist.gdshader"), Vector4(1.0, 0.35, 0.25, 0.15)]
+const TIDE := [preload("res://shaders/scenes/tide.gdshader"), "3fe6dc", "1470e0", "0a1f5c", "0a5c9c",
+		preload("res://shaders/backgrounds/tide.gdshader"), Vector4(0.80, 0.20, 0.55, 0.40)]
+const CONSTELLATION := [preload("res://shaders/scenes/constellation.gdshader"), "c9b2ff", "6a42e8", "140c3c", "3c1f7e",
+		preload("res://shaders/backgrounds/constellation.gdshader"), Vector4(0.15, 0.45, 1.0, 1.0)]
+const SNAIL := [preload("res://shaders/scenes/classical.gdshader"), "b4e07a", "2f8f56", "06302c", "1f6b50",
+		preload("res://shaders/backgrounds/classical.gdshader"), Vector4(0.45, 0.60, 0.45, 0.60)]
+const CAT := [preload("res://shaders/scenes/jazz.gdshader"), "8f9bff", "3430b4", "120a30", "6b2a4a",
+		preload("res://shaders/backgrounds/jazz.gdshader"), Vector4(0.70, 0.80, 0.45, 0.30)]
+const POPCORN := [preload("res://shaders/scenes/pop.gdshader"), "ffb0dc", "f0469e", "2a1470", "1f7fd0",
+		preload("res://shaders/backgrounds/pop.gdshader"), Vector4(0.25, 0.10, 0.90, 0.70)]
 const FLOWER := preload("res://shaders/scenes/flower.gdshader")
+const PETALS := preload("res://shaders/backgrounds/flower.gdshader")
 
 # En el orden de own_scenes.h.
 const OWN_LOOKS: Array[Array] = [EMBERS, DAWN, MIST, TIDE, CONSTELLATION]
@@ -178,6 +191,7 @@ static func _biome_of(genre: String) -> Biome:
 	var hue := random.randf()
 	biome.palette = Palette.generated(hue)
 	biome.shader = FLOWER
+	biome.background = PETALS
 	biome.body = Color.from_ok_hsl(hue, 0.95, 0.76)
 	biome.shade = Color.from_ok_hsl(fposmod(hue - 0.05, 1.0), 0.85, 0.48)
 	biome.sky_top = Color.from_ok_hsl(fposmod(hue - 0.06, 1.0), 0.70, 0.16)
@@ -194,3 +208,5 @@ static func _dress(biome: Biome, look: Array, palette: PackedColorArray) -> void
 	biome.shade = Color(look[2])
 	biome.sky_top = Color(look[3])
 	biome.sky_bottom = Color(look[4])
+	biome.background = look[5]
+	biome.matter = look[6]

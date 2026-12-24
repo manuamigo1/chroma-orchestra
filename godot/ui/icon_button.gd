@@ -2,7 +2,7 @@
 extends Button
 ## Botón de la barra con el icono dibujado a mano: sin texturas ni fuentes de iconos.
 
-enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX, SCENES, ERASER }
+enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX, SCENES, ERASER, NONE }
 
 @export var icon_kind := Icon.SWATCH:
 	set(value):
@@ -81,5 +81,6 @@ func _draw() -> void:
 			draw_set_transform(Vector2.ZERO)
 			draw_line(center + Vector2(-1, 8.5), center + Vector2(8.5, 8.5), ink, 1.8, true)
 	if badge.a > 0.0:
-		draw_circle(center + Vector2(12, -11), 5.0, Color(badge, 0.25 * badge.a), true, -1.0, true)
-		draw_circle(center + Vector2(12, -11), 3.0, badge, true, -1.0, true)
+		var corner := Vector2(size.x * 0.5 - 6.0, -11)
+		draw_circle(center + corner, 5.0, Color(badge, 0.25 * badge.a), true, -1.0, true)
+		draw_circle(center + corner, 3.0, badge, true, -1.0, true)

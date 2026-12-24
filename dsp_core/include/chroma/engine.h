@@ -36,7 +36,7 @@ namespace chroma {
 // Desde cualquier hilo:  set_playing(), modulation(), feedback().
 class Engine {
 public:
-    static constexpr std::size_t kMaxLayers = 12;
+    static constexpr std::size_t kMaxLayers = kLayerCount;
     static constexpr std::size_t kMaxVoices = 24;
     static constexpr double kMinBpm = 20.0, kMaxBpm = 300.0;
 
@@ -93,6 +93,7 @@ private:
         LayerBreath breath;            // Sustituye a next_event y loop si la capa respira
         float agitation = 0.0f;        // [0, 1]; cuánto la están moviendo el gesto y los remolinos
         float travel = 0.0f, last_expression = 0.0f, last_cutoff = 0.0f;
+        float level = 0.0f;            // Pico de su salida, que decae solo
         BodyFilter body;
         bool has_body = false;
         std::array<Svf, 2> low_modes;           // Resonancias que la IR no resuelve
@@ -155,6 +156,7 @@ private:
     std::uint32_t seed_ = 1;
     std::uint32_t births_ = 0;    // Capas creadas: cada una tiene su propia semilla
     float travel_decay_ = 1.0f, agitation_decay_ = 1.0f;
+    float level_decay_ = 1.0f;    // Por muestra
     std::uint32_t control_phase_ = 0;
     std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1;
     float wobble_range_ = 0.0f; // Muestras

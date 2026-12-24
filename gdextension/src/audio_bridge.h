@@ -6,6 +6,7 @@
 
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
 #include "chroma/audio_device.h"
@@ -34,6 +35,8 @@ public:
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression,
                                  float tremolo, float pitch_wobble);
     double get_clock_beat() const;
+    // Lo que está sonando cada capa, en [0, 1]; 0 si calla. El índice es el layer_id.
+    godot::PackedFloat32Array get_layer_levels() const;
 
     // Escenas: `id` de 0 a 4 son las propias (own_scenes.h); load_scene añade las demás.
     // Cada una es {id, name, minor, chords}.

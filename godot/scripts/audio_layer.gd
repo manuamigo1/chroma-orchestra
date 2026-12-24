@@ -16,6 +16,16 @@ const ACCENT_TIME := 0.35 # Constantes de tiempo, en segundos
 const MAX_PRESENCE := 0.10 # Límite al que tiende con muchas pinceladas
 const PRESENCE_TIME := 0.35
 const BLOOM := 0.14 # De la densidad que falta, lo que añade cada pincelada unida
+# La imagen de lo que suena. Nivel del motor con el que cada instrumento se ve del todo
+# encendido: a la misma sonoridad, sus picos son muy distintos.
+const FULL_LEVEL: Array[float] = [0.24, 0.125, 0.16, 0.056, 0.045]
+const LEVEL_CURVE := 0.6
+const RISE_TIME := 0.05 # Constantes de tiempo, en segundos
+const FALL_TIME := 0.45
+const SPARK: Array[float] = [0.0, 0.0, 0.5, 0.0, 1.3] # Arpa y celesta chispean al atacar
+const SPARK_TIME := 0.28
+const SPARK_PAUSE := 0.07 # s entre dos chispazos
+const STRIKES := 97 # Repartos de chispas distintos antes de repetir
 const GROUP_PAN_TIME := 0.25 # Hacia el centroide; una pincelada sola usa PAN_TIME
 
 var id := -1
@@ -28,6 +38,11 @@ var modulation := LayerModulation.new() ## La del grupo: el pico de cada paráme
 var _one := LayerModulation.new() # La de una pincelada
 var _accent := 0.0
 var _presence := 0.0
+var _activity := MusicalStroke.REST_ACTIVITY
+var _level := 0.0 # El del fotograma anterior
+var _spark := 0.0
+var _since_spark := 1.0
+var _strike := 0
 
 
 ## Primera pincelada: la capa nace donde está ella.
@@ -77,6 +92,23 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 		modulation.tremolo = maxf(modulation.tremolo, _one.tremolo)
 		modulation.wobble = maxf(modulation.wobble, _one.wobble)
 	modulation.expression = minf(modulation.expression + _presence + _accent, 1.0)
+
+
+## Enseña en sus pinceladas lo que toca de verdad: `level` es el del motor. Con la música
+## parada, un punto medio.
+func show_level(delta: float, level: float, playing: bool) -> void:
+	level = pow(minf(level / FULL_LEVEL[role], 1.0), LEVEL_CURVE)
+	var target := level if playing else MusicalStroke.REST_ACTIVITY
+	_activity = lerpf(_activity, target, 1.0 - exp(-delta / (RISE_TIME if target > _activity else FALL_TIME)))
+	_since_spark += delta
+	_spark *= exp(-delta / SPARK_TIME)
+	if playing and SPARK[role] > 0.0 and level > 1.15 * _level + 0.05 and _since_spark > SPARK_PAUSE:
+		_since_spark = 0.0
+		_spark = SPARK[role] * maxf(level, 0.4)
+		_strike = (_strike + 1) % STRIKES
+	_level = level
+	for stroke in strokes:
+		stroke.show_activity(_activity, _spark, _strike)
 
 
 func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:

@@ -31,16 +31,31 @@ func _check_bridge() -> void:
 		audio.set_layer_gesture(id, id - 5, [0.5, 1.0, 2.0][id % 3], id / 11.0)
 		audio.set_layer_pan(id, 0.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
+	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, casi inaudible
 
 	await create_timer(0.2).timeout
 	_check(audio.get_clock_beat() == 0.0, "En Stop el reloj no avanza")
+	var silent: PackedFloat32Array = audio.get_layer_levels()
+	silent.sort()
+	_check(silent.size() == 12 and silent[-1] == 0.0, "  y ninguna capa da señal")
 
 	audio.set_playing(true)
 	await create_timer(0.3).timeout
 	var from: float = audio.get_clock_beat()
 	var begin := Time.get_ticks_usec()
-	await create_timer(2.0).timeout
+	var peaks := PackedFloat32Array()
+	peaks.resize(12)
+	while Time.get_ticks_usec() - begin < 2000000:
+		await process_frame
+		var levels: PackedFloat32Array = audio.get_layer_levels()
+		for id in 12:
+			peaks[id] = maxf(peaks[id], levels[id])
 	var rate: float = (audio.get_clock_beat() - from) / ((Time.get_ticks_usec() - begin) / 1e6)
+	var viola := peaks[1]
+	peaks[1] = 0.0
+	peaks.sort()
+	_check(viola > 0.0001 and viola < 0.05 and peaks[-1] < 0.1 * viola,
+			"Cada capa cuenta lo que suena ella (%.5f; las calladas, %.5f)" % [viola, peaks[-1]])
 	_check(absf(rate - 2.0) < 0.1, "Reloj de audio a 120 BPM (medido: %.1f)" % (rate * 60.0))
 
 	await _check_scenes(audio)

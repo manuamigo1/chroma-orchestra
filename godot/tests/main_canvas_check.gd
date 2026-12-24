@@ -3,8 +3,8 @@ extends SceneTree
 ## godot --headless --path godot --script res://tests/main_canvas_check.gd
 ## Sin --headless compila además el shader y compara su deformación con la de la CPU.
 ## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos`, `-- --only=capas`,
-## `-- --only=remolinos`, `-- --only=escenas`, `-- --only=biomas`, `-- --only=gestos` o
-## `-- --only=goma` pasa solo ese grupo, y se pueden lanzar a la vez.
+## `-- --only=remolinos`, `-- --only=escenas`, `-- --only=biomas`, `-- --only=gestos`,
+## `-- --only=goma`, `-- --only=fondos` o `-- --only=arranque` pasa solo ese grupo, y se pueden lanzar a la vez.
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
@@ -18,6 +18,8 @@ const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
 const Welcome := preload("res://ui/welcome.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
+const IconButton := preload("res://ui/icon_button.gd")
+const CanvasBackground := preload("res://scripts/canvas_background.gd")
 
 const SIZE := Vector2i(1152, 648)
 
@@ -34,7 +36,7 @@ func _initialize() -> void:
 			_shots = argument.trim_prefix("--shots=")
 		elif argument.begins_with("--only="):
 			_only = argument.trim_prefix("--only=")
-	if _only not in ["", "trazos", "capas", "remolinos", "escenas", "biomas", "gestos", "goma"]:
+	if _only not in ["", "trazos", "capas", "remolinos", "escenas", "biomas", "gestos", "goma", "fondos", "arranque"]:
 		push_error("Grupo desconocido: " + _only)
 		quit(1)
 		return
@@ -78,6 +80,12 @@ func _initialize() -> void:
 	if _only in ["", "goma"]:
 		await _check_eraser()
 		await _check_pen_eraser()
+	if _only in ["", "fondos"]:
+		await _check_backgrounds()
+		await _check_activity()
+	if _only in ["", "arranque"]:
+		await _check_silence()
+		await _check_hints()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
@@ -167,8 +175,8 @@ func _check_twelve() -> void:
 			"En pausa se pintan 12 trazos separados, cada uno con su capa")
 	_line(Vector2(800, 550), Vector2(1100, 550), 0.6)
 	_check(_audio.layers.size() == 12 and _canvas._strokes.size() == 13, "El trazo 13 se une a una capa")
-	_check(_ui("CountLabel").text == "13 trazos" and "12/12" in _ui("CountLabel").tooltip_text,
-			"Contador de trazos, con las capas en el tooltip")
+	_check(_ui("CountLabel").text == "13 trazos" and "12 de 12" in _hint_text("CountLabel"),
+			"Contador de trazos, con los grupos en su aviso")
 	await _click(_ui("PlayButton"))
 	_check(_audio.playing, "Reanudar")
 	_audio.beat = 4.0
@@ -381,6 +389,25 @@ func _check_vortex_editing() -> void:
 	for i in 20:
 		_canvas._process(0.0)
 	print("       128 trazos y 11 remolinos: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 20000.0))
+	if DisplayServer.get_name() != "headless":
+		var stages: Array[RID] = [root.get_viewport_rid()]
+		for stage: SubViewport in _canvas._background._stages:
+			stages.append(stage.get_viewport_rid())
+		for stage in stages:
+			RenderingServer.viewport_set_measure_render_time(stage, true)
+		await _frames(30)
+		var spent := Vector2.ZERO
+		for i in 60:
+			await _frames(1)
+			spent.x += RenderingServer.viewport_get_measured_render_time_gpu(stages[0]) / 60.0
+		_canvas.set_process(false) # El fondo solo se mide si se dibuja sin parar
+		_canvas._background._stages[_canvas._background._front].render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		await _frames(30)
+		for i in 30:
+			await _frames(1)
+			spent.y += RenderingServer.viewport_get_measured_render_time_gpu(stages[1 + _canvas._background._front]) / 30.0
+		_canvas.set_process(true)
+		print("       en la GPU: %.2f ms de media, mas %.2f ms el fondo cuando se recalcula" % [spent.x, spent.y])
 	_key(KEY_SPACE, true)
 	_button(Vector2(500, 300), true)
 	start = Time.get_ticks_usec()
@@ -416,14 +443,14 @@ func _check_instruments() -> void:
 	for role in 5:
 		var swatch: Button = _ui("Swatches").get_child(role)
 		await _click(swatch)
-		named = named and swatch.tooltip_text == NAMES[role] and _ui("InstrumentLabel").text == NAMES[role]
+		named = named and _canvas.get_node("%Toolbar").hint_of(swatch)[0] == NAMES[role] and _ui("InstrumentLabel").text == NAMES[role]
 		_button(Vector2(200, 300 + 4 * role), true)
 		for x in range(200, 950, 25):
 			_motion(Vector2(x, 300 + 4 * role), 0.99) # 1 exacto sería un ratón
 		await _seconds(0.3)
 		live = live and absf(_audio.layers[role].cutoff - TOP[role]) < 0.02
 		_button(Vector2(950, 300 + 4 * role), false)
-	_check(named, "Cada color nombra su instrumento en la barra y en su tooltip")
+	_check(named, "Cada color nombra su instrumento en la barra y en su aviso")
 	_check(live, "Al dibujar, la presion a fondo abre el filtro hasta el tope de cada uno")
 	await _seconds(2.5)
 	var rests := range(5).all(func(role: int) -> bool:
@@ -487,7 +514,7 @@ func _check_shared_layers() -> void:
 			return _audio.layers.has(s.layer_id) and _audio.layers[s.layer_id].pattern == s.pattern_id),
 			"Cada trazo suena en una capa de su color")
 	_check(_ui("CountLabel").text == "30 trazos"
-			and "%d/12" % _audio.layers.size() in _ui("CountLabel").tooltip_text, "Contador 30 trazos")
+			and "%d de 12" % _audio.layers.size() in _hint_text("CountLabel"), "Contador 30 trazos")
 	await _shot("9_treinta_trazos")
 
 	var exact := true
@@ -1082,22 +1109,29 @@ func _check_welcome() -> void:
 
 	await _click(jazz)
 	await _frames(1)
-	_check(_audio.playing and jazz.biome.scenes.has(_audio.active_scene) and _audio.scene_requests == 1, "Tocar una criatura pone en marcha su bioma en el acto")
-	_line(Vector2(150, 90), Vector2(900, 130), 0.6)
-	_check(_canvas._strokes.size() == 1 and _canvas._strokes[0]._flame == Palette.JAZZ[0], "  y ya se puede pintar, con sus colores")
+	_check(jazz.biome.scenes.has(_audio.active_scene) and _audio.scene_requests == 1 and _canvas._background.biome == jazz.biome,
+			"Tocar una criatura trae su bioma en el acto")
+	_check(not _audio.playing and _audio.added == 0, "  pero la musica espera")
 	await _seconds(0.15)
 	await _shot("19_ola")
 	await _seconds(0.55)
 	var home := _card("Jazz")
 	_check(_ui("Toolbar").visible and _strip().is_open and welcome.visible and not home.visible, "La barra y la tira aparecen mientras la criatura vuela")
 	await _shot("20_vuelo")
-	await _seconds(0.9)
+	await _seconds(0.65)
 	_check(not welcome.visible and home.visible and home.is_active and home._eyes > 0.5, "  hasta ocupar su sitio en la tira")
 	var landed := jazz.position + 0.5 * jazz.size
 	_check(landed.distance_to(home.get_global_rect().get_center()) < 3.0 and absf(jazz.scale.x * welcome._zoom - 1.0) < 0.01,
 			"  sin saltos: mismo punto y mismo tamaño")
 	_check(welcome.mouse_filter == Control.MOUSE_FILTER_IGNORE and _ui("ScenesButton").button_pressed, "  y la bienvenida ya no estorba")
 	await _shot("21_dentro")
+	await _seconds(1.8)
+	_check(not _strip().visible and not _ui("ScenesButton").button_pressed, "Tras un momento la tira se pliega y deja libre el lienzo")
+	_check(_ui("Toolbar")._creature.biome == jazz.biome and _ui("Toolbar")._creature.is_active, "  con Jazz en el boton de la barra")
+	_check(not _audio.playing and _ui("PlayButton").icon_kind == IconButton.Icon.PLAY, "  y en silencio: el boton ofrece Play")
+	await _shot("22_lienzo_libre")
+	_line(Vector2(150, 90), Vector2(900, 130), 0.6)
+	_check(_audio.playing and _audio.added == 1 and _canvas._strokes[0]._flame == Palette.JAZZ[0], "El primer trazo pone en marcha la musica, con los colores del bioma")
 	var heard := _audio.active_scene
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente desde la bienvenida")
 	_canvas.free()
@@ -1119,7 +1153,22 @@ func _check_welcome() -> void:
 	_check(welcome._cards.size() == 1 and welcome._cards[0].biome.title == "Brasas", "Sin escenas importadas da la bienvenida Brasas")
 	await _click(welcome._cards[0])
 	await _seconds(1.5)
-	_check(_audio.playing and _audio.active_scene == 0 and not welcome.visible and _strip()._cards.size() == 1, "  y se entra igual")
+	_check(not _audio.playing and _audio.active_scene == 0 and not welcome.visible and _strip()._cards.size() == 1
+			and _canvas._background.biome.title == "Brasas", "  y se entra igual")
+	# Con prisa: pintar mientras la criatura vuela.
+	_canvas.free()
+	await _open_app(_folder().path_join("no_existe"), true)
+	welcome = _ui("Welcome")
+	await _click(welcome._cards[0])
+	await _seconds(0.7)
+	_button(Vector2(200, 200), true)
+	for x in range(200, 700, 10):
+		_motion(Vector2(x, 200), 0.6)
+	await _frames(2)
+	_check(welcome.visible and _strip().is_open, "Si se pinta con la criatura en vuelo, ella llega a su sitio")
+	await _seconds(0.9)
+	_check(not welcome.visible and not _strip().is_open and _canvas._drawing != null, "  la tira se pliega enseguida y el trazo sigue")
+	_button(Vector2(700, 200), false)
 	_canvas.free()
 	_canvas = usual
 	_audio = usual_audio
@@ -1176,6 +1225,9 @@ func _check_scene_change() -> void:
 
 	_line(Vector2(120, 340), Vector2(700, 340), 0.6)
 	_check(_canvas._strokes[-1]._flame == Palette.OWN[3][4], "Un trazo nuevo nace ya con la paleta del bioma")
+	_check(not _strip().is_open and not _ui("ScenesButton").button_pressed, "  y al empezarlo la tira se pliega sola")
+	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
 	var requests := _audio.scene_requests
 	await _click(tide)
 	_check(_audio.scene_requests == requests, "Tocar el que suena no hace nada si solo tiene una escena")
@@ -1281,10 +1333,15 @@ func _check_scene_strip() -> void:
 	await _frames(2)
 	_check(strip._hovered == null and _canvas._drawing != null, "Un trazo que cruza la tira sigue pintando")
 	_button(Vector2(500, 500), false)
+	await _seconds(1.0)
+	_check(not strip.visible, "  y la tira ya no esta")
 
 	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
+	_check(strip.visible, "El boton la abre")
+	await _click(_ui("ScenesButton"))
 	await _seconds(1.0)
-	_check(not strip.visible, "El boton la cierra")
+	_check(not strip.visible, "  y la cierra")
 	await _click(_ui("ScenesButton"))
 	await _seconds(0.8)
 	var shown: Rect2 = soul.get_global_rect()
@@ -1297,6 +1354,272 @@ func _check_scene_strip() -> void:
 	_audio.playing = true
 	_canvas.clear()
 	await _seconds(0.8)
+
+
+# --- Fondos y actividad ------------------------------------------------------------
+
+
+func _check_backgrounds() -> void:
+	var background: CanvasBackground = _canvas._background
+	_check(background.biome == _brasas() and background.wave == 1.0, "El lienzo arranca con el fondo de su bioma")
+	var biomes: Array[SceneLibrary.Biome] = []
+	for genre: String in SceneLibrary.GENRES:
+		biomes.append(SceneLibrary._biome_of(genre))
+	biomes.append(SceneLibrary._biome_of("Reggae"))
+	var shaders := {}
+	for biome in biomes:
+		shaders[biome.background] = true
+	_check(shaders.size() == 9 and biomes[8].background == SceneLibrary.PETALS, "Cada bioma tiene su fondo; los generos sin criatura, petalos")
+
+	# Transición, y otro cambio antes de que acabe.
+	background.show_biome(biomes[0], Vector2(576, 600))
+	var before := background.matter()
+	await _seconds(0.5)
+	_check(background.wave > 0.05 and background.wave < 0.6 and background.matter() != before, "El fondo nuevo entra poco a poco (%.2f)" % background.wave)
+	background.show_biome(biomes[6], Vector2(576, 600))
+	background.show_biome(biomes[7], Vector2(576, 600))
+	_check(background.biome == biomes[0], "  si llegan otros, el que entra termina")
+	await _seconds(1.2)
+	_check(background.biome == biomes[7], "  y le sigue el ultimo que se pidio")
+	await _seconds(3.0)
+	_check(background.wave == 1.0 and background.matter().is_equal_approx(biomes[7].matter), "  hasta quedarse")
+
+	# La regla de contraste, medida en pantalla.
+	if DisplayServer.get_name() != "headless":
+		_canvas.get_node("UI").visible = false
+		_canvas.clear()
+		await _seconds(0.3)
+		for i in biomes.size():
+			background.show_biome(biomes[i], Vector2.ZERO, true)
+			# Cambia con el tiempo: se mide en varios momentos y cuenta el peor.
+			var middle := Vector2(1.0, 0.0)
+			var high := 0.0
+			var top := 0.0
+			for moment in 8:
+				background._clock = 20.0 + 97.0 * moment
+				await _seconds(0.08)
+				var image := root.get_texture().get_image()
+				if root.use_hdr_2d:
+					image.convert(Image.FORMAT_RGBAH)
+					image.linear_to_srgb()
+				var levels: Array[float] = []
+				for y in range(0, SIZE.y, 5):
+					for x in range(0, SIZE.x, 5):
+						levels.append(image.get_pixel(x, y).get_luminance())
+				levels.sort()
+				middle = Vector2(minf(middle.x, levels[levels.size() / 2]), maxf(middle.y, levels[levels.size() / 2]))
+				high = maxf(high, levels[int(levels.size() * 0.99)])
+				top = maxf(top, levels[-1])
+			_check(middle.x > 0.008 and middle.y < 0.13 and high < 0.25 and top < 0.65,
+					"%s: oscuro y sin competir (mediana %.3f a %.3f, 99 %% por debajo de %.3f, maximo %.3f)"
+					% [biomes[i].title, middle.x, middle.y, high, top])
+			await _shot("30_fondo_%d" % i)
+		# Los cinco colores sobre cada fondo.
+		for i in biomes.size():
+			background.show_biome(biomes[i], Vector2.ZERO, true)
+			for role in 5:
+				_canvas._pattern_id = role
+				_canvas._scene = 0
+				var y := 90.0 + 105.0 * role
+				_button(Vector2(130, y), true)
+				for k in range(1, 91):
+					var t := k / 90.0
+					_motion(Vector2(130 + 880 * t, y + 38 * sin(t * (5.0 + role))), 0.12 + 0.8 * pow(sin(PI * t * (1.0 + 0.4 * role)), 2.0))
+				_button(Vector2(1010, y), false)
+				_canvas._strokes[-1].set_pattern(role, biomes[i].palette)
+			for id in 5:
+				_audio.levels[id] = 0.12 if id != 3 or i % 2 == 0 else 0.0
+			await _seconds(0.9)
+			await _shot("31_trazos_%d" % i)
+			_canvas.clear()
+			await _seconds(0.25)
+		_audio.levels.fill(0.0)
+		_canvas._pattern_id = 0
+		_canvas.get_node("UI").visible = true
+	background.show_biome(_brasas(), Vector2.ZERO, true)
+
+
+func _check_activity() -> void:
+	_canvas.clear()
+	_audio.beat = 1.0
+	for role: int in [3, 4]:
+		await _click(_ui("Swatches").get_child(role))
+		_line(Vector2(150, 120 + 260 * (role - 3)), Vector2(900, 120 + 260 * (role - 3)), 0.6)
+	var clarinet: MusicalStroke = _canvas._strokes[0]
+	var celesta: MusicalStroke = _canvas._strokes[1]
+	await _frames(2)
+	_check(clarinet._shown.x > 0.9, "La tinta recien puesta esta encendida")
+	_audio.levels[clarinet.layer_id] = 0.05
+	await _seconds(3.0)
+	_check(clarinet._shown.x > 0.85, "Mientras su capa canta, el trazo sigue vivo (%.2f)" % clarinet._shown.x)
+	_check(celesta._shown.x < 0.05 and celesta._shown.y < 0.02, "  y el que calla se atenua (%.2f)" % celesta._shown.x)
+	_audio.levels[clarinet.layer_id] = 0.0
+	_audio.levels[celesta.layer_id] = 0.04
+	await _frames(3)
+	var strike := celesta._shown.z
+	_check(celesta._shown.y > 0.7, "Al atacar, la celesta chispea (%.2f)" % celesta._shown.y)
+	_audio.levels[celesta.layer_id] = 0.004
+	await _seconds(0.4)
+	_audio.levels[celesta.layer_id] = 0.04
+	await _frames(3)
+	_check(celesta._shown.z != strike, "  y en cada ataque, con otro reparto de chispas")
+	await _seconds(2.0)
+	_check(clarinet._shown.x < 0.05 and clarinet._shown.y == 0.0, "El descanso del clarinete se ve, sin chispas")
+	await _click(_ui("PlayButton"))
+	_audio.levels.fill(0.0)
+	await _seconds(2.0)
+	_check(absf(clarinet._shown.x - MusicalStroke.REST_ACTIVITY) < 0.03 and absf(celesta._shown.x - MusicalStroke.REST_ACTIVITY) < 0.03,
+			"En pausa todos quedan a media luz")
+	await _click(_ui("PlayButton"))
+
+	# Caligrafía.
+	_canvas.clear()
+	_button(Vector2(150, 300), true)
+	for i in range(1, 91):
+		_motion(Vector2(150 + 9 * i, 300), 0.06 if i < 45 else 0.95)
+	_button(Vector2(960, 300), false)
+	var stroke: MusicalStroke = _canvas._strokes[-1]
+	var width := func(i: int) -> float: return absf(stroke._uvs[2 * i].y)
+	var count := stroke.points.size()
+	_check(width.call(int(count * 0.3)) < 6.0 and width.call(int(count * 0.7)) > 25.0, "De un hilo a una pincelada ancha, segun la presion (%.1f a %.1f px)"
+			% [width.call(int(count * 0.3)), width.call(int(count * 0.7))])
+	_check(width.call(0) < 2.0 and width.call(count - 1) < 1.0 and width.call(count - 8) < 0.6 * width.call(count - 25), "  con las puntas afinadas")
+	# Lo que se construye a trozos es igual que hecho de una vez.
+	var live := stroke._vertices.duplicate()
+	stroke._vertices.clear()
+	stroke._uvs.clear()
+	stroke._custom.clear()
+	stroke._indices.clear()
+	stroke._rebuild()
+	var worst := 0.0
+	for i in live.size():
+		worst = maxf(worst, live[i].distance_to(stroke._vertices[i]))
+	_check(worst < 0.01 and live.size() == stroke._vertices.size(), "  y sin restos de cuando la punta estaba antes (%.3f px)" % worst)
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+# --- Arranque y avisos --------------------------------------------------------------
+
+
+func _check_silence() -> void:
+	_canvas.clear()
+	await _click(_ui("Swatches").get_child(3))
+	if not _audio.playing:
+		await _click(_ui("PlayButton"))
+	_audio.beat = 5.0
+	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
+	var added := _audio.added
+	await _click(_card("Neo-Soul"))
+	await _seconds(0.2)
+	_check(_card("Neo-Soul").biome.scenes.has(_audio.active_scene) and not _audio.playing and _audio.added == added,
+			"Con el lienzo vacio, cambiar de bioma lo prepara en silencio")
+	_check(_ui("PlayButton").icon_kind == IconButton.Icon.PLAY and _hint_text("PlayButton").begins_with("Música"), "  y el boton ofrece empezar")
+	await _click(_card("Folk"))
+	await _click(_card("Neo-Soul"))
+	_check(not _audio.playing, "  tambien si se prueban varios")
+	await _click(_ui("PlayButton"))
+	_check(_audio.playing, "Play la pone en marcha")
+	await _click(_card("Folk"))
+	_check(not _audio.playing, "  y otro bioma sin nada pintado vuelve a esperar")
+
+	# El primer trazo.
+	_button(Vector2(300, 200), true)
+	_check(_audio.playing and _audio.layers.size() == 1, "El primer trazo arranca la musica y suena al apoyar")
+	_motion(Vector2(308, 200), 0.5)
+	_button(Vector2(308, 200), false)
+	_check(not _audio.playing and _audio.layers.is_empty(), "  pero un roce que se descarta la deja esperando")
+	_line(Vector2(300, 200), Vector2(700, 200), 0.6)
+	_check(_audio.playing and _audio.layers.size() == 1, "  y el siguiente trazo la arranca")
+
+	# Con el reloj a cero, la capa espera a que eche a andar.
+	_canvas.clear()
+	_canvas._hold_music()
+	_audio.beat = 0.0
+	_button(Vector2(300, 200), true)
+	for x in range(300, 500, 10):
+		_motion(Vector2(x, 200), 0.6)
+	await _frames(2)
+	_check(_audio.playing and _audio.layers.is_empty(), "En el beat 0 la capa espera al reloj")
+	_audio.beat = 0.02
+	await _frames(2)
+	_check(_audio.layers.size() == 1 and _canvas._drawing.layer_id >= 0, "  y entra en cuanto se mueve")
+	_button(Vector2(500, 200), false)
+	_check(_audio.layers.size() == 1 and _audio.added > added, "  una sola vez")
+
+	# Con trazos sonando, todo como siempre.
+	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
+	await _click(_card("Techno"))
+	_check(_audio.playing and _audio.pending_scene >= 0, "Con trazos sonando, el cambio espera al compas sin cortar la musica")
+	_audio.beat = 4.0
+	await _seconds(0.2)
+	_check(_card("Techno").biome.scenes.has(_audio.active_scene) and _audio.playing and "Techno" in [_canvas._background.biome.title, _canvas._background._next.title if _canvas._background._next != null else ""],
+			"  y entra con su fondo")
+	_check(_ui("Toolbar")._creature.biome.title == "Techno", "  y su criatura en la barra")
+
+	# La pausa que pide el usuario se respeta.
+	await _click(_ui("PlayButton"))
+	_line(Vector2(300, 400), Vector2(700, 400), 0.6)
+	_check(not _audio.playing, "En pausa se puede pintar sin que arranque nada")
+	await _click(_ui("PlayButton"))
+	_canvas.clear()
+	await _seconds(1.0)
+
+
+func _check_hints() -> void:
+	var hint: Control = _canvas.get_node("%Hint")
+	var bar: Toolbar = _canvas.get_node("%Toolbar")
+	_hover_at(Vector2(300, 200))
+	await _seconds(0.3)
+	var harp: Control = _ui("Swatches").get_child(2)
+	_hover(harp)
+	await _seconds(0.25)
+	_check(not hint.visible, "Pasar deprisa por un boton no enseña nada")
+	await _seconds(0.7)
+	_check(hint.visible and hint.modulate.a > 0.9 and _ui_text(hint) == "Arpa", "Con el lapiz quieto sale su aviso")
+	await _shot("40_aviso_arpa")
+	var inside := true
+	var short := true
+	var plain := true
+	for control: Control in bar._hints:
+		_hover(control)
+		await _seconds(0.45)
+		var box := hint.get_global_rect()
+		inside = inside and hint.visible and Rect2(Vector2.ZERO, SIZE).encloses(box) and box.end.y < bar.get_global_rect().position.y
+		inside = inside and _ui_text(hint) == bar.hint_of(control)[0]
+		short = short and "\n" not in bar.hint_of(control)[1] and bar.hint_of(control)[1].length() < 80
+		for word: String in ["capa", "audio", "BPM", "MIDI", "filtro", "acorde"]:
+			plain = plain and word not in bar.hint_of(control)[1]
+		plain = plain and control.tooltip_text.is_empty()
+	_check(bar._hints.size() == 14 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
+	_check(short and plain, "  breves y sin tecnicismos")
+	_hover(_ui("EraseButton"))
+	await _seconds(0.5)
+	await _shot("41_aviso_goma")
+	await _click(_ui("EraseButton"))
+	await _seconds(0.4)
+	_check(not hint.visible, "Al pulsar, el aviso se va")
+	await _click(_ui("EraseButton"))
+	_hover_at(Vector2(300, 200))
+	await _seconds(0.3)
+	_button(Vector2(300, 200), true)
+	for i in 30:
+		_motion(Vector2(300, 200).lerp(harp.get_global_rect().get_center(), i / 29.0), 0.6)
+	await _seconds(0.9)
+	_check(not hint.visible and _canvas._drawing != null, "Pintando por encima de la barra no sale ninguno")
+	_button(harp.get_global_rect().get_center(), false)
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+func _ui_text(hint: Control) -> String:
+	return hint.get_node("%Name").text
+
+
+func _hint_text(unique_name: String) -> String:
+	return " — ".join(_canvas.get_node("%Toolbar").hint_of(_ui(unique_name)))
 
 
 func _strip() -> Control:
@@ -1346,6 +1669,8 @@ func _check_gpu_matches_cpu() -> void:
 	_line(Vector2(150, 400), Vector2(990, 400), 0.6)
 	_canvas.set_process(false)
 	_canvas.stroke_material.set_shader_parameter("hdr_gain", 0.4) # Sin saturar
+	_canvas.stroke_material.set_shader_parameter("wander", 0.0) # El nervio, justo en el eje
+	_canvas._background.visible = false
 	_canvas.get_node("WorldEnvironment").environment.glow_enabled = false
 	var field: ForceField = _canvas._manual_field
 	field.position = Vector2(560, 400)

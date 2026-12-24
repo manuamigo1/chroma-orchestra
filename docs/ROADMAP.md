@@ -10,42 +10,54 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-### Slice 9 — Lienzo y experiencia de uso
+### Slice 10 — Dirección artística orgánica y nueva pantalla de inicio
 
-Solo Godot. Que el lienzo sea un lugar y que nada estorbe al pintar.
+Que la app parezca un cuaderno ilustrado a mano, no luces sobre negro.
 
-- **Fondos animados:** cada bioma tiene el suyo, acorde a su paleta. Acompañan sin competir con los trazos y diferencian la atmósfera de cada mundo.
-- **Evolución de los trazos:** pasar del primer boceto a un acabado pictórico orgánico, a la altura de las criaturas. Caligrafía sensible a la presión de la Wacom, bordes vivos y materia propia de cada bioma.
-- **Respuesta a la música:** el trazo refleja la actividad real de su capa. Por ejemplo, el clarinete se atenúa en sus descansos y la celesta chispea al disparar.
-- **Tira plegada:** la tira de biomas se pliega sola para no quitar espacio de dibujo. Hoy se queda abierta al salir de la bienvenida.
-- **Silencio al elegir:** elegir una criatura no pone nada en marcha. El sonido empieza al pulsar Play o al empezar a pintar.
-- **Avisos discretos:** al pasar el lápiz sobre cada herramienta, una indicación breve de lo que hace, sin lenguaje técnico.
+- **Identidad principal:** papel con grano, lápiz y grafito, acuarela. Los trazos se mezclan de forma normal, como tinta sobre papel, y el fondo negro deja de ser obligatorio. Es el aspecto de los biomas de día y de tierra.
+- **Biomas nocturnos:** conservan los shaders luminosos del Slice 9 donde encajen: Techno, Neo-Soul y el Jazz nocturno.
+- **Pantalla de inicio:** un escenario vivo, con logotipo e identidad propia, en lugar de una rejilla de tarjetas sobre el vacío.
+- **A revisar:** hoy los trazos suman luz (`blend_add`) y las paletas y el Bloom están pensados para fondo oscuro. Sobre papel hará falta otra mezcla y otra regla de contraste. La actividad por capa, el silencio inicial, la tira y los avisos se conservan.
 
-### Slice 10 — Roles por herramienta
+### Slice 11 — Herramientas de paisaje y paleta cromática armónica
 
-`dsp_core` y Godot. La herramienta decide el papel musical, y se entiende al usarla.
+`dsp_core` y Godot. Separar el color del instrumento, para dibujar paisajes con libertad.
 
-- **Trazo = línea melódica:** una sola voz que canta.
-- **Spray = acorde o colchón armónico:** una nube de color que suena como armonía sostenida.
-- **Límite:** el techo sigue en 24 voces en total. El colchón gasta varias por capa, así que el reparto se decide y se prueba en `dsp_core` antes de pasar a Godot.
-- **Estética:** nada de DAW. El papel se nota en la forma y el gesto, no en menús ni nombres técnicos.
+- **La herramienta decide el papel musical:**
+  - Lápiz o sketch: línea melódica.
+  - Spray o acuarela: acorde o colchón.
+  - Carboncillo o tiza: bajo.
+  - Pincel de puntos: chispas.
+- **El color decide la armonía, siempre dentro del acorde activo:** de 12 a 16 colores por bioma, según su zona cromática y su luminosidad.
+  - Oscuros: fundamental y quinta.
+  - Medios: cuerpo del acorde.
+  - Claros y vivos: tensiones (séptima y novena) y octava alta.
+- **Límite:** el techo sigue en 24 voces. El colchón gasta varias por capa, así que el reparto se decide y se prueba en `dsp_core` antes de pasar a Godot.
+- **A revisar:** hoy el color fija el instrumento, el patrón y qué trazos comparten capa (`layer_pool.gd`).
+- **Estética:** el papel se nota en la forma y el gesto, no en menús ni nombres técnicos.
 
-### Slice 11 — Piezas más largas y combinables
+### Slice 12 — Efectos reales y visuales, en lugar de los remolinos
 
-Suites A–A–B–A de 16 a 24 compases.
+`dsp_core` y Godot. Efectos de verdad con aspecto dibujado a mano, que sustituyen al remolino básico.
+
+- **Pinceles de inserción, sobre el trazo:** agua → reverb, eco → delay, temblor → vibrato o saturación.
+- **Nodos de envío, en el lienzo:** conectados a los trazos con hilos a lápiz. Pueden acompañar a los pinceles o sustituirlos: por decidir.
+- **Límite:** una única Reverb y un único Delay globales; por capa, solo efectos ligeros.
+
+### Slice 13 — Suites A–A–B–A
+
+Piezas de 16 a 24 compases.
 
 - **Por qué:** superar el techo de los bucles cortos de 4 compases, sin fatiga auditiva.
 - **Motor:** soporte multisegmento (`A–A–B–A`) en `dsp_core`.
-- **Importador:** el script offline de Python empareja automáticamente progresiones compatibles, del mismo género y tonalidad, para generar las suites.
+- **Importador:** el script offline de Python empareja progresiones compatibles, del mismo género y tonalidad, para generar las suites.
 
-### Slice 12 — Más herramientas estilo Paint y expresividad
+## Ideas sin slice asignado
 
-«Composición accidental».
-
-- **Herramientas pictóricas:** explorar otras nuevas, además del spray, con un efecto musical intuitivo. Por ejemplo, modo espejo (simetría estéreo), veladura ancha o mover trazos ya pintados.
-- **Articulaciones:** solo si algún instrumento sigue sonando demasiado uniforme, añadir 2 o 3 articulaciones o patrones rítmicos alternativos por instrumento. Por ejemplo, cello en *pizzicato* frente a arco.
+- **Otras herramientas:** modo espejo (simetría estéreo) o mover trazos ya pintados.
+- **Articulaciones:** solo si algún instrumento sigue sonando demasiado uniforme, 2 o 3 alternativas. Por ejemplo, cello en *pizzicato* frente a arco.
 - **Más biomas:** el pack trae otros 12 géneros. Hoy se verían con una flor; cada uno necesitaría su criatura, su paleta y su tempo.
 
 ## Aparcado a propósito (fase posterior)
 
-- **Puzles sensoriales opcionales:** detrás de los slices 9 a 12, y solo cuando el modo *free draw* esté redondo por sí solo. Sería una capa opcional de gamificación ligera, sin presión ni puntuaciones. La referencia es *Botanicula*: elementos dormidos en el bioma que despiertan con determinados instrumentos, gestos o equilibrio sonoro.
+- **Puzles sensoriales opcionales:** detrás de los slices 10 a 13, y solo cuando el modo *free draw* esté redondo por sí solo. Sería una capa opcional de gamificación ligera, sin presión ni puntuaciones. La referencia es *Botanicula*: elementos dormidos en el bioma que despiertan con determinados instrumentos, gestos o equilibrio sonoro.

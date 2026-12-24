@@ -92,6 +92,15 @@ double AudioBridge::get_clock_beat() const {
     return audio_->feedback().beat_position.load(std::memory_order_relaxed);
 }
 
+PackedFloat32Array AudioBridge::get_layer_levels() const {
+    const auto& levels = audio_->feedback().layer_level;
+    PackedFloat32Array out;
+    out.resize(static_cast<int64_t>(levels.size()));
+    float* const values = out.ptrw();
+    for (std::size_t i = 0; i < levels.size(); ++i) values[i] = levels[i].load(std::memory_order_relaxed);
+    return out;
+}
+
 const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene) {
     Dictionary info;
     info["id"] = static_cast<int>(scenes_.size());
@@ -155,6 +164,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan"), &AudioBridge::set_layer_pan);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
+    ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);
     ClassDB::bind_method(D_METHOD("load_scene", "text"), &AudioBridge::load_scene);
     ClassDB::bind_method(D_METHOD("set_scene", "id"), &AudioBridge::set_scene);

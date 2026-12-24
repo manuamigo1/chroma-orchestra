@@ -1,9 +1,13 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace chroma {
+
+inline constexpr std::size_t kLayerCount = 12;
 
 // Parámetros continuos de una capa, en [0, 1] salvo `pan`. La UI escribe el último
 // valor y el hilo de audio lo lee, lo acota y lo suaviza por muestra.
@@ -21,6 +25,8 @@ struct EngineFeedback {
     std::atomic<double> beat_position{0.0};
     std::atomic<int> active_voices{0};
     std::atomic<std::uint32_t> scene_tag{0}; // Scene::tag de la escena que suena
+    // Pico reciente de cada capa, en [0, 1], antes de la reverb: 0 si calla. Solo se mide.
+    std::array<std::atomic<float>, kLayerCount> layer_level{};
 };
 
 static_assert(std::atomic<float>::is_always_lock_free);

@@ -2857,6 +2857,66 @@ void render_gestures(const char* name, const Scene& scene, const std::vector<Ges
 
 } // namespace
 
+// --- Nivel de cada capa, para la imagen ------------------------------------------------------
+
+void test_layer_levels() {
+    const Scene embers = *own_scene(0);
+    const auto level = [](const Engine& engine, std::size_t layer) { return engine.feedback().layer_level[layer].load(); };
+
+    // Cada papel, solo: lo que se publica acompaña a lo que se oye.
+    for (int role = 0; role < kRoleCount; ++role) {
+        auto engine = make_breathing_engine(embers);
+        engine->modulation(3).reverb_send = 0.0f;
+        engine->modulation(3).expression = 0.55f; // La de un trazo en reposo
+        engine->set_layer(3, role_layer(role));
+        std::vector<float> levels;
+        bool others_silent = true;
+        const auto out = channel(render(*engine, 40 * 48000, {kGrid}, [&](Engine& e, std::uint32_t frame) {
+            if (frame > 0) levels.push_back(level(e, 3));
+            for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) others_silent = others_silent && (l == 3 || level(e, l) == 0.0f);
+        }), 0);
+        int silent_blocks = 0, wrong = 0;
+        for (std::size_t i = 12000 / kGrid; i < levels.size(); ++i) {
+            // El último cuarto de segundo de la salida, frente al nivel que se ve.
+            const auto end = out.begin() + static_cast<std::ptrdiff_t>((i + 1) * kGrid);
+            float heard = 0.0f;
+            for (auto it = end - 12000; it != end; ++it) heard = std::max(heard, std::abs(*it));
+            if (heard < 1.0e-4f) {
+                ++silent_blocks;
+                wrong += levels[i] > 0.02f;
+            }
+        }
+        std::vector<float> sorted = levels;
+        std::sort(sorted.begin(), sorted.end());
+        const auto quantile = [&](double q) { return sorted[static_cast<std::size_t>(q * static_cast<double>(sorted.size() - 1))]; };
+        check(others_silent && sorted.back() > 0.02f && sorted.back() < 1.0f && wrong == 0, "Actividad: sigue a su capa y a ninguna otra",
+              text("%s: mediana %.3f, p90 %.3f, maximo %.3f, %d bloques en silencio", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)],
+                   quantile(0.5), quantile(0.9), sorted.back(), silent_blocks));
+        if (role == 3) check(silent_blocks > 100 && quantile(0.05) < 1.0e-3f, "Actividad: el descanso del clarinete se ve como silencio");
+
+        engine->set_playing(false);
+        render(*engine, 3 * 48000, {512});
+        check(level(*engine, 3) < 1.0e-3f, "  y en pausa cae a cero");
+        engine->set_playing(true);
+        render(*engine, 24000, {512});
+        engine->clear_layer(3);
+        render(*engine, 4800, {512});
+        check(level(*engine, 3) == 0.0f, "  igual que al borrar la capa");
+    }
+
+    // Se mide por muestra: no depende del tamaño de bloque.
+    const auto levels_with = [&](const std::vector<std::uint32_t>& blocks) {
+        auto engine = make_breathing_engine(embers);
+        render(*engine, 4 * 48000, blocks, ensemble_session);
+        std::array<float, Engine::kMaxLayers> out{};
+        for (std::size_t l = 0; l < out.size(); ++l) out[l] = level(*engine, l);
+        return out;
+    };
+    const auto reference = levels_with({512});
+    check(reference[0] > 0.0f && levels_with({64}) == reference && levels_with({1, 37, 211, 480, 7, 128}) == reference,
+          "Actividad: identica con bloques de 64, 512 e irregulares");
+}
+
 int main(int argc, char** argv) {
 #if defined(_MSC_VER) && defined(_DEBUG)
     _CrtSetAllocHook(crt_hook);
@@ -2895,7 +2955,7 @@ int main(int argc, char** argv) {
         !runs("lienzo") && !runs("escenas") && !runs("cambio") && !runs("escena1") && !runs("escena2") &&
         !runs("escena3") && !runs("escena4") && !runs("densa") &&
         !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3") &&
-        !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7")) {
+        !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -2985,6 +3045,7 @@ int main(int argc, char** argv) {
         test_gesture_harmony("densa", *arrange_scene(dense_scene(), error), false);
     }
     if (runs("compas")) test_gesture_time_and_density();
+    if (runs("actividad")) test_layer_levels();
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

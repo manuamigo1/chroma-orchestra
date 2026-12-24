@@ -16,6 +16,8 @@ const SceneStrip := preload("res://ui/scene_strip.gd")
 const Welcome := preload("res://ui/welcome.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const EraserCursor := preload("res://scripts/eraser_cursor.gd")
+const CanvasBackground := preload("res://scripts/canvas_background.gd")
+const Hint := preload("res://ui/hint.gd")
 const Mode := Toolbar.Mode
 
 const MAX_STROKES := 128
@@ -45,6 +47,9 @@ var _drawing: MusicalStroke
 var _history := []
 var _pattern_id := 0
 var _playing := true
+var _waiting := false # La música no ha empezado: espera a Play o al primer trazo
+var _woken_by: MusicalStroke # El trazo en curso que la ha puesto en marcha
+var _sound_due := false # El trazo en curso sonará en cuanto el reloj eche a andar
 var _sound_on_touch := true
 
 # El modo de la barra; mantener Espacio o el botón derecho deforma sea cual sea.
@@ -71,10 +76,12 @@ var _scene := 0 # La que suena
 @onready var _stylus: StylusInput = $StylusInput
 @onready var _vortices: Vortices = $Vortices
 @onready var _eraser_cursor: EraserCursor = $EraserCursor
+@onready var _background: CanvasBackground = $Background
 @onready var _halo: Sprite2D = $Halo
 @onready var _toolbar: Toolbar = %Toolbar
 @onready var _strip: SceneStrip = %SceneStrip
 @onready var _welcome: Welcome = %Welcome
+@onready var _hint: Hint = %Hint
 
 
 func _ready() -> void:
@@ -93,9 +100,8 @@ func _ready() -> void:
 	_toolbar.clear_pressed.connect(clear)
 	_toolbar.play_pressed.connect(toggle_playing)
 	_toolbar.touch_start_toggled.connect(func(on: bool) -> void: _sound_on_touch = on)
-	_toolbar.scenes_pressed.connect(func() -> void:
-			_strip.toggle()
-			_toolbar.show_scenes_open(_strip.is_open))
+	_toolbar.scenes_pressed.connect(_strip.toggle)
+	_strip.toggled.connect(_toolbar.show_scenes_open)
 	_strip.biome_chosen.connect(_on_biome_chosen)
 	_welcome.chosen.connect(_on_welcome_chosen)
 	_welcome.departed.connect(_on_welcome_departed)
@@ -103,9 +109,14 @@ func _ready() -> void:
 	_welcome.visible = show_welcome
 	_toolbar.visible = not show_welcome
 	_load_scenes()
-	if _audio.start_audio() and not show_welcome: # Con ella, el reloj espera a que se elija
-		_audio.set_playing(_playing)
-	_toolbar.show_playing(_playing)
+	_playing = not show_welcome
+	_waiting = show_welcome
+	if _audio.start_audio() and _playing:
+		_audio.set_playing(true)
+	_toolbar.show_playing(_playing, _waiting)
+	_toolbar.show_creature(_biomes[_scene])
+	if not show_welcome: # Con ella, el lienzo está a oscuras hasta que se elija
+		_background.show_biome(_biomes[_scene], Vector2.ZERO, true)
 	_show_count()
 
 
@@ -122,12 +133,20 @@ func _process(delta: float) -> void:
 		stroke.update_sound(delta)
 	if _drawing != null:
 		_drawing.update_sound(delta)
+	if _sound_due and _audio.get_clock_beat() > 0.0:
+		_sound_due = false
+		if _drawing != null and _drawing.layer_id < 0:
+			_start_sound(_drawing)
+			_show_count()
+	var levels: PackedFloat32Array = _audio.get_layer_levels()
 	for layer in _pool.layers:
 		_update_layer(layer, delta)
+		layer.show_level(delta, levels[layer.id], _playing)
 	_update_scene(delta)
 	_eraser_cursor.update(delta, _active_mode() == Mode.ERASE and not _welcome.is_waiting()
 			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos)
-	_update_visuals()
+	_hint.update(delta, _toolbar, _stylus.can_hover and not pen.is_down)
+	_update_visuals(delta)
 
 
 func is_deforming() -> bool:
@@ -231,6 +250,8 @@ func _mode_changed() -> void:
 func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	var began := sample.is_down and not _was_down
 	_was_down = sample.is_down
+	if began:
+		_strip.fold()
 	if sample.eraser and _shown_mode != Mode.ERASE:
 		# Se ha sabido con el lápiz ya apoyado: lo que empezó no era un trazo.
 		began = sample.is_down
@@ -272,9 +293,22 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 
 
 func toggle_playing() -> void:
-	_playing = not _playing
-	_audio.set_playing(_playing)
-	_toolbar.show_playing(_playing)
+	_waiting = false
+	_set_playing(not _playing)
+
+
+func _set_playing(playing: bool) -> void:
+	_playing = playing
+	_audio.set_playing(playing)
+	_toolbar.show_playing(playing, _waiting)
+
+
+## Prepara el bioma en silencio: la música empezará con Play o con el primer trazo.
+func _hold_music() -> void:
+	_waiting = true
+	_woken_by = null
+	_sound_due = false
+	_set_playing(false)
 
 
 func undo() -> void:
@@ -324,7 +358,14 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 	$Strokes.add_child(_drawing)
 	_drawing.set_pattern(_pattern_id, _biomes[_scene].palette)
 	_drawing.begin(sample.pos, sample.pressure)
-	if _sound_on_touch:
+	if _waiting:
+		_waiting = false
+		_woken_by = _drawing
+		_set_playing(true)
+		# En el beat 0 el motor toca lo escrito, y el clarinete tarda medio segundo en entrar.
+		# Un instante después, en cambio, toda capa nueva suena al momento.
+		_sound_due = _sound_on_touch and _audio.get_clock_beat() <= 0.0
+	if _sound_on_touch and not _sound_due:
 		_start_sound(_drawing)
 		_show_count()
 
@@ -339,6 +380,7 @@ func _finish_drawing() -> void:
 		_discard(stroke)
 		_show_count()
 		return
+	_woken_by = null
 	_strokes.append(stroke)
 	_history.append(stroke)
 	if stroke.layer_id < 0:
@@ -374,6 +416,8 @@ func _discard(stroke: MusicalStroke) -> void:
 	_silence(stroke)
 	_send_gestures()
 	stroke.fade_out()
+	if stroke == _woken_by: # Era un roce, no el primer trazo
+		_hold_music()
 
 
 ## La capa solo se apaga con su última pincelada.
@@ -524,9 +568,10 @@ func _load_scenes() -> void:
 
 
 ## Con el reloj parado la escena entra en el acto, así que lo primero que se pinte ya es suyo.
+## La música, en cambio, espera a ese primer trazo o a Play.
 func _on_welcome_chosen(biome: SceneLibrary.Biome) -> void:
 	_audio.set_scene(biome.next_scene())
-	_audio.set_playing(_playing)
+	_background.show_biome(biome, _welcome.takeoff())
 
 
 func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
@@ -535,11 +580,11 @@ func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
 	create_tween().tween_property(_toolbar, "modulate:a", 1.0, 0.4)
 	_strip.toggle()
 	_strip.await_landing(biome)
-	_toolbar.show_scenes_open(true)
 
 
 ## Tocar el bioma que ya suena salta a otra de sus escenas o, si hay otro bioma en cola, lo
-## retira. Tocar el que está en cola no hace nada.
+## retira. Tocar el que está en cola no hace nada. Con el lienzo vacío no suena nada: el bioma
+## queda listo y en silencio.
 func _on_biome_chosen(biome: SceneLibrary.Biome) -> void:
 	var pending: int = _audio.get_pending_scene()
 	if biome.scenes.has(pending):
@@ -547,6 +592,8 @@ func _on_biome_chosen(biome: SceneLibrary.Biome) -> void:
 	var sounding := biome.scenes.has(_scene)
 	var id := _scene if sounding and pending >= 0 else biome.next_scene()
 	if pending >= 0 or id != _scene:
+		if _strokes.is_empty() and _drawing == null:
+			_hold_music()
 		_audio.set_scene(id)
 
 
@@ -560,16 +607,22 @@ func _update_scene(delta: float) -> void:
 		_biomes[active].hear(active)
 		SceneLibrary.remember(_biomes[active], active, memory_path)
 		if _biomes[active] != before:
-			_recolor(_biomes[active].palette)
+			_dress(_biomes[active])
 	var beat: float = _audio.get_clock_beat()
+	var phase := fposmod(beat, 1.0) if _playing else -1.0
 	_strip.update(delta, beat, _playing, active, pending)
-	_welcome.update(delta, fposmod(beat, 1.0) if _playing else -1.0, _strip.landing_center())
+	_toolbar.animate(delta, phase)
+	_welcome.update(delta, phase, _strip.landing_center())
 
 
-## Los trazos siguen vivos y toman los colores nuevos en una ola que sale de la tarjeta.
-func _recolor(palette: PackedColorArray) -> void:
+## El lienzo cambia de bioma: el fondo entra desde la tarjeta y los trazos, que siguen vivos,
+## toman los colores nuevos en una ola que sale de ella.
+func _dress(biome: SceneLibrary.Biome) -> void:
+	var palette := biome.palette
 	_toolbar.show_palette(palette)
+	_toolbar.show_creature(biome)
 	var origin := _strip.center_of(_scene) if _strip.is_open else _toolbar.scenes_button_center()
+	_background.show_biome(biome, origin)
 	var width := get_viewport_rect().size.x
 	for stroke in _strokes:
 		stroke.recolor(palette, WAVE_TIME * stroke.center().distance_to(origin) / width)
@@ -594,11 +647,13 @@ func _update_layer(layer: AudioLayer, delta: float) -> void:
 	_audio.set_layer_pan(layer.id, layer.pan)
 
 
-func _update_visuals() -> void:
+func _update_visuals(delta: float) -> void:
 	var beat: float = _audio.get_clock_beat()
 	var pulse := exp(-PULSE_DECAY * fposmod(beat, 1.0)) if _playing else 0.0
 	stroke_material.set_shader_parameter("beat_pulse", pulse)
 	_toolbar.show_pulse(pulse)
+	_background.update(delta, pulse)
+	stroke_material.set_shader_parameter("matter", _background.matter())
 	var pending: int = _audio.get_pending_scene()
 	_toolbar.show_queued_scene(_biomes[pending].body if pending >= 0 else Color.TRANSPARENT, pulse)
 	_upload_fields()

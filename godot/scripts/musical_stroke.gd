@@ -10,17 +10,25 @@ const SPACING := 8.0 # px entre puntos de la spline
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
 const MIN_INPUT_DISTANCE := 5.0
 const STEADY_DISTANCE := 24.0 # Por debajo, el movimiento se suaviza contra el temblor
-const PRESSURE_SMOOTHING := 0.25 # Por punto
-const MIN_HALF_WIDTH := 9.0
-const MAX_HALF_WIDTH := 34.0
-const TAPER_POINTS := 8 # Puntas afinadas
-const TIP_HALF_WIDTH := 1.0 # Nunca cero: el shader saca la normal de este vector
+const PRESSURE_SMOOTHING := 0.34 # Por punto
+# Caligrafía: de un hilo a una pincelada ancha, según la presión.
+const MIN_HALF_WIDTH := 2.4
+const MAX_HALF_WIDTH := 35.0
+const PRESSURE_CURVE := 1.2
+# Puntas de pincel, en puntos de la spline: corta al entrar y larga al salir. Los trazos
+# cortos las tienen más cortas.
+const ENTRY := Vector2(3.0, 12.0)
+const EXIT := Vector2(4.0, 21.0)
+const FULL_TIPS := 40 # Puntos desde los que las puntas ya no crecen
+const TIP_HALF_WIDTH := 0.5 # Nunca cero: el shader saca la normal de este vector
 const BEND_REACH := 5 # Puntos vecinos a los que alcanza una curva cerrada
 
 const FADE_OUT_TIME := 0.18
 const ERASE_TIME := 0.35 # Con la goma se va más despacio
 const RETURN_TIME := 0.25
 const RECOLOR_TIME := 0.7
+const FRESH_TIME := 0.6 # Constante de tiempo: recién pintado sigue encendido un poco
+const REST_ACTIVITY := 0.6 # Sin capa o con la música parada
 
 # Sonido del trazo en reposo; los campos suman a partir de aquí. El filtro depende del
 # instrumento: role_sound.gd.
@@ -48,6 +56,9 @@ var _edge := Color.WHITE
 var _recolor: Tween
 var _fade: Tween
 var _brightness := 1.0
+var _seed := randf()
+var _fresh := 1.0 # 1 mientras se dibuja
+var _shown := Vector3(-1.0, 0.0, 0.0) # Actividad, chispa y ataque que ya conoce el shader
 var _bounds := Rect2()
 # Distancia a cada campo: solo se recalcula cuando el campo se mueve.
 var _field_positions := PackedVector2Array()
@@ -74,6 +85,8 @@ func begin(pos: Vector2, pressure: float) -> void:
 	opening = pressure
 	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
 	set_instance_shader_parameter(&"vortex_influence", 0.0)
+	set_instance_shader_parameter(&"seed", _seed)
+	show_activity(REST_ACTIVITY, 0.0, 0.0)
 
 
 ## Para unirse a una capa que ya suena: parte del reposo y no de golpe en la presión.
@@ -107,6 +120,7 @@ func recolor(palette: PackedColorArray, delay: float) -> void:
 func update_sound(delta: float) -> void:
 	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
 	if _finished:
+		_fresh *= exp(-delta / FRESH_TIME)
 		opening = lerpf(opening, 0.0, settle)
 		expression = lerpf(expression, REST_EXPRESSION, settle)
 		if vortex_influence < 1.0:
@@ -116,6 +130,21 @@ func update_sound(delta: float) -> void:
 		opening = lerpf(opening, _last_pressure, settle)
 		expression = lerpf(expression,
 				lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, _last_pressure), settle)
+
+
+## Lo que toca su capa: actividad en [0, 1], chispa del último ataque y cuál ha sido. La tinta
+## bajo el lápiz está siempre encendida.
+func show_activity(activity: float, spark: float, strike: float) -> void:
+	var now := Vector3(maxf(activity, _fresh), spark, strike)
+	if absf(now.x - _shown.x) > 0.004:
+		_shown.x = now.x
+		set_instance_shader_parameter(&"activity", now.x)
+	if absf(now.y - _shown.y) > 0.004:
+		_shown.y = now.y
+		set_instance_shader_parameter(&"spark", now.y)
+	if now.z != _shown.z:
+		_shown.z = now.z
+		set_instance_shader_parameter(&"strike", now.z)
 
 
 ## Se apaga y se libera.
@@ -254,7 +283,11 @@ func _rebuild() -> void:
 	_uvs.resize(count * 2)
 	_custom.resize(count * 8)
 	_radii.resize(count)
-	var first := maxi(built - TAPER_POINTS - 1, 0)
+	var tips := minf(float(count) / FULL_TIPS, 1.0)
+	var entry := lerpf(ENTRY.x, ENTRY.y, tips)
+	var exit := lerpf(EXIT.x, EXIT.y, tips)
+	# Mientras las puntas crecen cambia la cinta entera, que aún es corta.
+	var first := maxi(built - ceili(EXIT.y) - 1, 0) if built >= FULL_TIPS else 0
 	for i in range(first, count):
 		_radii[i] = _radius_at(i)
 	for i in range(first, count):
@@ -262,10 +295,12 @@ func _rebuild() -> void:
 		if tangent.length_squared() < 1.0: # El trazo vuelve sobre sí mismo
 			tangent = points[i] - points[i - 1]
 		var normal := tangent.normalized().orthogonal()
-		var taper := (smoothstep(0.0, TAPER_POINTS, i)
-				* smoothstep(0.0, TAPER_POINTS, count - 1 - i))
-		var half_width := maxf(lerpf(MIN_HALF_WIDTH, MAX_HALF_WIDTH, pressures[i]) * taper,
-				TIP_HALF_WIDTH)
+		var into := pow(minf((i + 0.3) / entry, 1.0), 0.75)
+		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.85)
+		# El pulso de la mano: nunca dos tramos exactamente iguales.
+		var hand := 1.0 + 0.10 * sin(i * 0.21 + _seed * 9.0) + 0.06 * sin(i * 0.57 + _seed * 31.0)
+		var half_width := maxf(lerpf(MIN_HALF_WIDTH, MAX_HALF_WIDTH, pow(pressures[i], PRESSURE_CURVE))
+				* hand * into * away, TIP_HALF_WIDTH)
 		# Cerca de una curva cerrada la cinta solo cabe si se estrecha poco a poco.
 		var room := INF
 		for j in range(maxi(i - BEND_REACH, 0), mini(i + BEND_REACH + 1, count)):
@@ -279,7 +314,7 @@ func _rebuild() -> void:
 			_custom[4 * vertex] = offset.x
 			_custom[4 * vertex + 1] = offset.y
 			_custom[4 * vertex + 2] = 1.0 / room
-			_custom[4 * vertex + 3] = pressures[i] * taper
+			_custom[4 * vertex + 3] = pressures[i] * lerpf(0.75, 1.0, minf(into, away))
 	for i in range(maxi(built, 1), count):
 		var a := 2 * (i - 1)
 		_indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))

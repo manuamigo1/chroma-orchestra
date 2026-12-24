@@ -17,7 +17,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 3. **Comunicación Lock-Free:**
    - **Eventos discretos (UI → Audio):** crear/borrar trazo, cambiar progresión, etc., EXCLUSIVAMENTE por una cola SPSC lock-free. Un único hilo productor (el principal de Godot).
    - **Parámetros continuos (UI → Audio):** NUNCA por la cola. Un struct `LayerModulation` por capa con `std::atomic<float>` en `[0.0, 1.0]`: `filter_cutoff`, `reverb_send`, `tremolo`, `pitch_wobble`, `expression`; más `pan` en `[-1.0, 1.0]`. Solo importa el último valor. El hilo de audio los acota y los suaviza por muestra (one-pole) para evitar *clicks*.
-   - **Canal de vuelta (Audio → UI):** `std::atomic` para la posición del reloj en beats, el número de voces activas y la etiqueta de la escena que suena (`scene_tag`).
+   - **Canal de vuelta (Audio → UI):** `std::atomic` para la posición del reloj en beats, el número de voces activas, la etiqueta de la escena que suena (`scene_tag`) y el nivel reciente de cada capa (`layer_level`).
    - **Memoria compartida:** slots fijos pre-asignados que se reutilizan. El hilo de audio marca un slot como libre; nunca lo libera con `free`/`delete`.
 4. **Trazos vectoriales, nunca bitmaps:** Cada pincelada es un objeto `MusicalStroke` (spline, grosor, ID de instrumento, patrón rítmico-melódico relativo al acorde). Los efectos visuales se calculan en GPU mediante shaders deformados por un array de hasta 12 `ForceField` (manuales o automáticos). El peso de cada campo sobre cada capa se calcula en CPU con la MISMA fórmula de caída que el shader, según la distancia al trazo; cada `ForceField` declara qué parámetros de `LayerModulation` afecta.
 5. **Presupuesto móvil:**
@@ -46,7 +46,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) un solo de `cello`, `harp`, `clarinet` y `celesta`, `test_scene_<escena>.wav`, `test_scene_transition.wav` y `test_breath_<escena>_60s.wav`, `test_gesture_contrast.wav` y `test_gesture_ensemble.wav` (estos cuatro, con respiración; los demás, sin ella). En Debug, `ctest` tarda unos dos minutos.
   - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
   - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
-- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`. Con `-- --only=<grupo>` (`trazos`, `capas`, `remolinos`, `escenas`, `biomas`, `gestos` o `goma`) se pasa por grupos, que pueden ir en paralelo. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
+- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`. Con `-- --only=<grupo>` (`trazos`, `capas`, `remolinos`, `escenas`, `biomas`, `gestos`, `goma`, `fondos` o `arranque`) se pasa por grupos, que pueden ir en paralelo. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
 
 ## Armonía y patrones
 - **La progresión gobierna:** `HarmonyEngine` mantiene un único acorde global. Las progresiones importadas alimentan ese acorde global; no suenan como una capa más.
@@ -94,7 +94,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Voces:** hay un slot de fundido por voz (`kFadeSlots = kMaxVoices`). Con los 8 de antes, 12 capas atacando a la vez perdían notas enteras. Lo comprueba el grupo `lienzo` de `dsp_test`: cada capa, oída a través de la mezcla llena, conserva el nivel que tiene sola.
 - **Filtro (`role_sound.gd`):** reposo y tope por instrumento. Lápiz, gesto y remolinos no suman un corte fijo: abren una parte (`opening`, de 0 a 1) de ese recorrido.
 - **Arpa y celesta:** `expression` solo decide el timbre al atacar; a cambio, sus pesos de reverb, trémolo y wobble son algo mayores.
-- **Interfaz:** `stroke_palette.gd` nombra los instrumentos; salen en los tooltips y en una etiqueta junto a la paleta.
+- **Interfaz:** `stroke_palette.gd` nombra los instrumentos; salen en los avisos y en una etiqueta junto a la paleta.
 - **No tocar sin pedirlo:** los valores de `role_sound.gd` están validados con la Wacom.
 - **DLL:** Release y Debug escriben el mismo archivo en `godot/bin/`. Para probar en Godot, compilar Release en último lugar; para los tests en Debug basta `cmake --build --preset debug --target dsp_test`.
 - **Tests del lienzo:** un lápiz a fondo se simula con presión 0,99; 1,0 exacto se interpreta como ratón.
@@ -105,7 +105,7 @@ Solo lienzo: ni `dsp_core` ni el puente cambian.
 - **Reparto:** como mucho 3 capas por color, y siempre queda una ranura libre por cada color sin usar. Un trazo se une si empieza a menos del 24 % del ancho de la pincelada que abrió la capa, o si no puede abrir otra; entonces va a la más cercana de su color. No medir desde cualquier trazo del grupo: se encadenan y todo un color acaba en una capa.
 - **Sonido del grupo:** el pico de cada parámetro entre sus trazos y paneo en el centroide, ponderado por longitud. Unirse da un acento de expresión (+0,15, decae) y una presencia que crece con los trazos hasta +0,10. Un trazo solo suena como en el Slice 4b.
 - **Deshacer:** quita un trazo; la capa se apaga (`remove_stroke`) solo con el último.
-- **Contador:** trazos totales; las capas `X/12`, en su tooltip.
+- **Contador:** trazos totales; las capas (`X de 12 grupos`), en su aviso.
 - **Coste:** cada trazo guarda su distancia a los campos quietos. Con 128 trazos y 11 remolinos, unos 2 ms de CPU por fotograma en el PC.
 - **No tocar sin pedirlo:** el reparto, la distancia de unión (`JOIN_DISTANCE`), el acento y la presencia están validados con la Wacom.
 
@@ -165,14 +165,25 @@ Cada género importado es un bioma: una criatura, una paleta y un tempo. Solo `t
 - **Escenas propias:** siguen en el motor y en `ctest`, pero no se ofrecen. Brasas solo aparece si no hay ninguna importada.
 - **Tira:** una tarjeta por bioma. Tocar la despierta salta a otra progresión suya en la siguiente frontera; tocar la que está en cola no hace nada; con otro bioma en cola, tocar la que suena lo retira. Al cambiar de progresión los colores no se mueven.
 - **Sin repetir (`Biome.next_scene`):** suenan todas antes de volver a empezar, y nunca la misma dos veces seguidas. Una escena se gasta al sonar, no al pedirla. La última de cada bioma se guarda en `user://biomas.cfg`, para no empezar por ella otro día.
-- **Bienvenida (`ui/welcome.gd`):** solo al abrir la app. El reloj espera parado; al elegir se pide la escena y después Play, así que entra en el acto. Se puede pintar desde el mismo toque, mientras la criatura vuela a su sitio en la tira.
+- **Bienvenida (`ui/welcome.gd`):** solo al abrir la app. El reloj espera parado; al elegir se pide la escena, que entra en el acto, y la música espera (Slice 9). Se puede pintar desde el mismo toque, mientras la criatura vuela a su sitio en la tira.
 - **Tests:** grupo `biomas` del lienzo y `python tools/test_import_progressions.py`. Los tests usan su propia carpeta de escenas y su propia memoria (`memory_path`), nunca las del usuario, y arrancan sin bienvenida (`show_welcome`).
-- **No tocar sin pedirlo:** las criaturas, las paletas, los tempos y la bienvenida están validados con la Wacom. Los cambios previstos están en el Slice 9.
+- **No tocar sin pedirlo:** las criaturas, las paletas, los tempos y la bienvenida están validados con la Wacom.
+
+## Slice 9, completado («Lienzo y experiencia de uso»), aprobado como punto de control
+El lienzo es un lugar, los trazos enseñan lo que suena y nada estorba al pintar.
+- **Nivel por capa:** `EngineFeedback::layer_level` publica el pico reciente de cada capa, antes de la reverb; el puente lo da en `get_layer_levels()`. Solo mide: las huellas de audio no cambian. Tests: grupo `actividad` de `dsp_test` y `audio_bridge_check.gd`.
+- **Fondos (`canvas_background.gd`, `shaders/backgrounds/`):** un shader por bioma con su `paint()`, más pétalos para los géneros sin criatura. Se calculan a media resolución y 36 veces por segundo; `background_mix` amplía, añade el grano y extiende el nuevo desde la tarjeta. Van en la capa -1, donde sí hay Bloom: no deben llegar a su umbral. Regla: 99 % de los píxeles por debajo de 0,25 de brillo; el grupo `fondos`, con ventana, lo mide en ocho momentos.
+- **Trazo:** la presión va de un hilo a una pincelada ancha, con puntas afinadas y borde deshilachado. `Biome.matter` da la materia de cada bioma: borde difuso, aspereza, chispas y nitidez. Lo que solo varía a lo largo del trazo se calcula por vértice. El sonido no usa esta geometría.
+- **Actividad (`audio_layer.gd`):** la capa que calla se atenúa y la que suena se enciende; arpa y celesta chispean al atacar. `FULL_LEVEL` compensa que cada instrumento tenga picos distintos. En pausa, a media luz.
+- **Tira:** se pliega sola al aterrizar la criatura y al apoyar el lápiz en el lienzo. Su botón es la criatura activa.
+- **Silencio inicial (`_waiting` en `main_canvas.gd`):** al elegir en la bienvenida, o al cambiar de bioma con el lienzo vacío, no suena nada hasta Play o el primer trazo. Un roce descartado vuelve a la espera; una pausa pedida por el usuario se respeta. En el beat 0 la capa se añade cuando el reloj ya se mueve: si no, el clarinete tarda hasta medio segundo en entrar.
+- **Avisos (`ui/hint.gd`):** los textos están en `toolbar.gd`. Salen a los 0,5 s con el lápiz encima; nunca al pintar ni con el dedo. No usar `tooltip_text`.
+- **Coste en el PC:** con 128 trazos y 11 remolinos, 1,2 ms de CPU y 2,6 ms de GPU por fotograma, más 0,3 ms del fondo. El trazo del Slice 8 gastaba 1,2 ms de GPU: vigilarlo en el hito móvil.
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 9, lienzo y experiencia de uso (Godot):** fondos animados con la paleta de cada bioma, evolución visual de los trazos, tira que se pliega sola, silencio al elegir criatura hasta pulsar Play o pintar, y avisos discretos al pasar el lápiz sobre cada herramienta.
-- **Slice 10, roles por herramienta (`dsp_core` y Godot):** el trazo toca una línea melódica y el spray, un acorde o colchón armónico, sin pasar de 24 voces.
-- **Slice 11, piezas más largas:** suites A–A–B–A de 16-24 compases, con progresiones del mismo género y tonalidad emparejadas offline por el importador.
-- **Slice 12, más herramientas y expresividad:** otras herramientas tipo Paint con efecto musical y, si hace falta, articulaciones alternativas por instrumento.
+- **Slice 10, dirección artística orgánica e inicio (Godot):** cuaderno ilustrado (papel, grafito, acuarela, mezcla normal) como identidad principal; los shaders luminosos del Slice 9 quedan para los biomas nocturnos. Pantalla de inicio como escenario vivo, con logotipo.
+- **Slice 11, herramientas de paisaje y paleta armónica (`dsp_core` y Godot):** la herramienta decide el papel musical y el color, de 12 a 16 por bioma, la zona del acorde activo. Sin pasar de 24 voces.
+- **Slice 12, efectos reales y visuales (`dsp_core` y Godot):** pinceles de inserción y nodos de envío dibujados a mano, en lugar de los remolinos.
+- **Slice 13, suites A–A–B–A (`dsp_core` y `tools/`):** 16-24 compases, con progresiones compatibles emparejadas offline por el importador.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

@@ -26,7 +26,7 @@ if(BUILD_TESTING)
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
     foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo
                   escenas cambio escena1 escena2 escena3 escena4 densa respira tacto minuto0 minuto3
-                  gesto compas borrar contraste mezcla7)
+                  gesto compas borrar contraste mezcla7 actividad)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

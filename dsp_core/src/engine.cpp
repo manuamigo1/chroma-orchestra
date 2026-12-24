@@ -47,6 +47,7 @@ constexpr float kHarpBodyGain = 0.0973f;
 // filtro. Un remolino la deja a medias; sacudir el lápiz la lleva al máximo.
 constexpr double kTravelSeconds = 0.5;     // Memoria del movimiento
 constexpr double kAgitationSeconds = 0.8;  // Lo que tarda en calmarse
+constexpr double kLevelSeconds = 0.10;     // Lo que tarda en caer el nivel que ve la UI
 constexpr float kCalmShake = 0.15f, kFullShake = 0.85f;
 constexpr float kCalmTravel = 0.25f, kFullTravel = 1.25f;
 
@@ -161,6 +162,7 @@ void Engine::prepare(double sample_rate, double bpm) {
     };
     travel_decay_ = decay(kTravelSeconds);
     agitation_decay_ = decay(kAgitationSeconds);
+    level_decay_ = static_cast<float>(std::exp(-1.0 / (kLevelSeconds * sample_rate)));
     births_ = 0;
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
@@ -191,6 +193,8 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.left.prepare(sample_rate, kPanSmoothingSeconds);
         layer.right.prepare(sample_rate, kPanSmoothingSeconds);
         read_modulation(i, true);
+        layer.level = 0.0f;
+        feedback_.layer_level[i].store(0.0f, std::memory_order_relaxed);
         layer.agitation = layer.travel = 0.0f;
         layer.last_expression = layer.expression.value();
         layer.last_cutoff = layer.cutoff.value();
@@ -410,6 +414,7 @@ void Engine::finish_fade(std::size_t index) noexcept {
         if (voice.layer == index) voice.synth->kill();
     }
     layer.state = LayerState::Off;
+    layer.level = 0.0f;
     layer.body.clear();
     layer.filter.reset();
     layer.wobble_line.clear();
@@ -639,6 +644,7 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
                 const float level = layer.state == LayerState::FadingOut ? left : 1.0f - left;
                 sample *= level * level * (3.0f - 2.0f * level); // Sin esquinas en los extremos
             }
+            layer.level = std::max(std::abs(sample), layer.level * level_decay_);
             dry_left[n] += sample * layer.left.next();
             dry_right[n] += sample * layer.right.next();
             wet[n] += sample * layer.send.next();
@@ -715,6 +721,9 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
     });
     feedback_.active_voices.store(static_cast<int>(active), std::memory_order_relaxed);
     feedback_.beat_position.store(clock_.beats(), std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kMaxLayers; ++i) {
+        feedback_.layer_level[i].store(std::min(layers_[i].level, 1.0f), std::memory_order_relaxed);
+    }
 }
 
 } // namespace chroma

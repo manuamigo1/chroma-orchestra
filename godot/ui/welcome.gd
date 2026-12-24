@@ -1,6 +1,6 @@
 extends Control
 ## Bienvenida: las criaturas de los biomas, grandes y dormidas, sobre el lienzo vacío. Al tocar
-## una, su color barre la pantalla, las demás se desvanecen y ella vuela a su sitio en la tira.
+## una, su bioma tiñe la pantalla, las demás se desvanecen y ella vuela a su sitio en la tira.
 ## Desde el toque ya se puede pintar. Solo se ve al abrir la app.
 
 signal chosen(biome: SceneLibrary.Biome)
@@ -58,6 +58,11 @@ func setup(biomes: Array[SceneLibrary.Biome]) -> void:
 ## Nadie ha elegido todavía.
 func is_waiting() -> bool:
 	return visible and _leaving == null
+
+
+## Desde dónde se extiende el bioma elegido.
+func takeoff() -> Vector2:
+	return global_position + _takeoff
 
 
 ## `target` es el centro del sitio de la elegida en la tira.

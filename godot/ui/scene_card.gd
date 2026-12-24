@@ -2,7 +2,7 @@ extends Control
 ## Tarjeta de un bioma. La criatura duerme en reposo, se despierta al acercar el lápiz,
 ## salta con el pulso mientras espera en cola y se mece mientras suena una escena suya.
 ## El dibujo es de shaders/scenes/; aquí solo se anima. El ratón lo gestiona quien la muestra:
-## scene_strip.gd o, ampliada, welcome.gd.
+## scene_strip.gd o, ampliada, welcome.gd. En pequeño y sin nombre, es el botón de la barra.
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 
@@ -45,6 +45,7 @@ var _blink := randf_range(0.5, 4.0)
 var _shown_title := Vector4(-1.0, 0.0, 0.0, 0.0)
 
 
+## Sin fuente, la tarjeta va sin nombre.
 func setup(shown: SceneLibrary.Biome, font: Font) -> void:
 	biome = shown
 	_font = font
@@ -60,7 +61,8 @@ func setup(shown: SceneLibrary.Biome, font: Font) -> void:
 	_material.set_shader_parameter("petals", biome.petals)
 	_pill.anti_aliasing = true
 	_title.mouse_filter = MOUSE_FILTER_IGNORE
-	_title.draw.connect(_draw_title)
+	if font != null:
+		_title.draw.connect(_draw_title)
 	add_child(_title)
 
 
