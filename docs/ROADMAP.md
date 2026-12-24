@@ -10,15 +10,6 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-### Slice 10 — Dirección artística orgánica y nueva pantalla de inicio
-
-Que la app parezca un cuaderno ilustrado a mano, no luces sobre negro.
-
-- **Identidad principal:** papel con grano, lápiz y grafito, acuarela. Los trazos se mezclan de forma normal, como tinta sobre papel, y el fondo negro deja de ser obligatorio. Es el aspecto de los biomas de día y de tierra.
-- **Biomas nocturnos:** conservan los shaders luminosos del Slice 9 donde encajen: Techno, Neo-Soul y el Jazz nocturno.
-- **Pantalla de inicio:** un escenario vivo, con logotipo e identidad propia, en lugar de una rejilla de tarjetas sobre el vacío.
-- **A revisar:** hoy los trazos suman luz (`blend_add`) y las paletas y el Bloom están pensados para fondo oscuro. Sobre papel hará falta otra mezcla y otra regla de contraste. La actividad por capa, el silencio inicial, la tira y los avisos se conservan.
-
 ### Slice 11 — Herramientas de paisaje y paleta cromática armónica
 
 `dsp_core` y Godot. Separar el color del instrumento, para dibujar paisajes con libertad.
@@ -36,12 +27,40 @@ Que la app parezca un cuaderno ilustrado a mano, no luces sobre negro.
 - **A revisar:** hoy el color fija el instrumento, el patrón y qué trazos comparten capa (`layer_pool.gd`).
 - **Estética:** el papel se nota en la forma y el gesto, no en menús ni nombres técnicos.
 
+**La longitud del trazo es el ciclo de su motivo.**
+- El reloj de acordes es siempre global: todas las capas cambian de acorde a la vez y no hay choques armónicos.
+- La longitud del trazo fija cuánto dura el bucle de su capa. Corto: ostinato de 1 o 2 tiempos, adaptado al acorde activo. Largo: la frase completa.
+- *A decidir:* hoy el tamaño fija la velocidad (2x, 1x o 0,5x, Slice 7). El ciclo la sustituye o se suma a ella, pero un mismo gesto no debe mandar dos cosas que compitan.
+
+**El eje Y es la densidad vertical del acorde (herramientas polifónicas y spray).**
+- Arriba del todo, solo la nota más aguda y aérea; abajo del todo, solo la fundamental; en la franja central, el acorde completo.
+- Ahorra voces y evita el barro en graves y medios.
+- *A decidir:* hoy la altura fija el registro (±7, Slice 7). Las herramientas melódicas pueden conservarlo; las polifónicas usarían esta regla.
+
+**Borrado parcial con máscara de fase.**
+- La goma ya borra por trozos (Slice 10), pero solo en el dibujo: la capa se aligera entera. Falta que calle justo el tramo borrado.
+- Cada capa lleva un `uint32_t phase_mask`: 32 tramos de su ciclo. La máscara es relativa a cada trazo (de 0 a 1 de su arco original), nunca al eje X global.
+- Borrar un tramo apaga sus bits sin reiniciar la fase: no hay disparos nuevos en ese tramo, las notas sostenidas se sueltan con un *release* suave y las pulsadas decaen solas.
+- La máscara es un evento discreto y va por la cola SPSC. Deshacer la restaura.
+- *A decidir:* varios trazos pueden compartir capa (Slice 5) y cada uno tiene su propio arco. Propuesta: la capa toca un tramo mientras lo conserve alguno de sus trazos (OR de sus máscaras).
+
+**Modo espejo (Slices 11 y 12).** Simetría por niveles: `2x` vertical, `4x` por cuadrantes, `6x` y `8x` radial o mandala.
+- **Regla estricta del motor:** un trazo simétrico es una única capa lógica. Nunca N capas duplicadas que agoten las 24 voces.
+- El nivel modula el espacio y la armonía:
+  - `2x`: apertura estéreo o antifonía izquierda-derecha.
+  - `4x`: la apertura más una voz espejo dentro del acorde. Esa voz cuenta en el límite de 24.
+  - `6x` y `8x`: sensación ligera de canon o eco espacial, con el Delay global (Slice 12).
+- En la tinta muda solo actúa en el dibujo.
+- La goma parcial refleja el borrado en todas las copias y actualiza la única `phase_mask`.
+
 ### Slice 12 — Efectos reales y visuales, en lugar de los remolinos
 
 `dsp_core` y Godot. Efectos de verdad con aspecto dibujado a mano, que sustituyen al remolino básico.
 
 - **Pinceles de inserción, sobre el trazo:** agua → reverb, eco → delay, temblor → vibrato o saturación.
-- **Nodos de envío, en el lienzo:** conectados a los trazos con hilos a lápiz. Pueden acompañar a los pinceles o sustituirlos: por decidir.
+- **Nodos de envío, en el lienzo:** conectados a los trazos con hilos a lápiz.
+- **Decisión abierta:** solo pinceles de inserción sobre el trazo, solo nodos de envío con hilo a lápiz, o una combinación ligera de ambos. Se decide con un boceto y la Wacom, no antes.
+- **Modo espejo:** el eco espacial de `6x` y `8x` depende del Delay de este slice. Las reglas están en el Slice 11.
 - **Límite:** una única Reverb y un único Delay globales; por capa, solo efectos ligeros.
 
 ### Slice 13 — Suites A–A–B–A
@@ -52,12 +71,24 @@ Piezas de 16 a 24 compases.
 - **Motor:** soporte multisegmento (`A–A–B–A`) en `dsp_core`.
 - **Importador:** el script offline de Python empareja progresiones compatibles, del mismo género y tonalidad, para generar las suites.
 
+### Slice 14 — Mezcla, línea de tiempo y exportación
+
+`dsp_core` y Godot. Que una pieza se pueda equilibrar, volver a ver y sacar de la app. Conviene que el Slice 13 esté hecho: decide cuánto dura una pieza.
+
+- **Niveles por instrumento:** sin faders ni decibelios a la vista. Propuesta: tocar un color de la barra y arrastrar hace crecer o menguar su muestra, y con ella su volumen; arrastrar al mínimo lo calla. El nivel es un parámetro continuo más (`std::atomic`, suavizado por muestra), nunca un evento de la cola.
+  - Si hace falta más detalle, un nivel por capa sobre el propio trazo, con el mismo gesto.
+- **Grabar la pieza:** guardar los gestos con su beat (trazos, goma, remolinos, escenas y niveles), no el audio. Con la semilla de la respiración, la misma grabación da siempre la misma música.
+- **Línea de tiempo animada:** la pieza vuelve a dibujarse sola mientras suena, sobre una tira de papel que se puede recorrer con el lápiz. Nada de pistas ni rejillas.
+- **Exportar la mezcla:** `.wav` con el mismo `process()`, más deprisa que en tiempo real y con otro `Engine`, sin tocar el que suena. Opcional: un archivo por instrumento.
+- **Exportar el vídeo:** la línea de tiempo fotograma a fotograma, con el audio exportado. *A decidir:* el formato y el codificador, y si en el móvil se hace en la app.
+- **A revisar:** la licencia del pack de acordes antes de compartir piezas hechas con sus progresiones.
+
 ## Ideas sin slice asignado
 
-- **Otras herramientas:** modo espejo (simetría estéreo) o mover trazos ya pintados.
+- **Otras herramientas:** mover trazos ya pintados.
 - **Articulaciones:** solo si algún instrumento sigue sonando demasiado uniforme, 2 o 3 alternativas. Por ejemplo, cello en *pizzicato* frente a arco.
 - **Más biomas:** el pack trae otros 12 géneros. Hoy se verían con una flor; cada uno necesitaría su criatura, su paleta y su tempo.
 
 ## Aparcado a propósito (fase posterior)
 
-- **Puzles sensoriales opcionales:** detrás de los slices 10 a 13, y solo cuando el modo *free draw* esté redondo por sí solo. Sería una capa opcional de gamificación ligera, sin presión ni puntuaciones. La referencia es *Botanicula*: elementos dormidos en el bioma que despiertan con determinados instrumentos, gestos o equilibrio sonoro.
+- **Puzles sensoriales opcionales:** detrás de los slices 11 a 14, y solo cuando el modo *free draw* esté redondo por sí solo. Sería una capa opcional de gamificación ligera, sin presión ni puntuaciones. La referencia es *Botanicula*: elementos dormidos en el bioma que despiertan con determinados instrumentos, gestos o equilibrio sonoro.

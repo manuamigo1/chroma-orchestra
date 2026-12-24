@@ -1,0 +1,86 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/paper_picker.gd" id="1"]
+[ext_resource type="Script" path="res://ui/paper_sheet.gd" id="2"]
+[ext_resource type="FontFile" path="res://fonts/Nunito.ttf" id="3"]
+
+[sub_resource type="FontVariation" id="Title"]
+base_font = ExtResource("3")
+variation_opentype = {
+2003265652: 750.0
+}
+
+[sub_resource type="StyleBoxEmpty" id="Room"]
+content_margin_left = 14.0
+content_margin_top = 12.0
+content_margin_right = 14.0
+content_margin_bottom = 12.0
+
+[node name="PaperPicker" type="Control"]
+layout_mode = 3
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -502.0
+offset_bottom = -102.0
+mouse_filter = 2
+script = ExtResource("1")
+font = SubResource("Title")
+
+[node name="Panel" type="PanelContainer" parent="."]
+layout_mode = 0
+theme_override_styles/panel = SubResource("Room")
+
+[node name="Sheet" type="Control" parent="Panel"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("2")
+radius = 24.0
+margins = Vector2(14, 12)
+seed_value = 3.0
+
+[node name="Column" type="VBoxContainer" parent="Panel"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Days" type="HBoxContainer" parent="Panel/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Nights" type="HBoxContainer" parent="Panel/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="Card" type="VBoxContainer" parent="Panel/Column"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="CardLine" type="ColorRect" parent="Panel/Column/Card"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 2)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="CardTitle" type="Label" parent="Panel/Column/Card"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_fonts/font = SubResource("Title")
+theme_override_font_sizes/font_size = 14
+text = "El color de tu papel"
+horizontal_alignment = 1
+
+[node name="Tints" type="GridContainer" parent="Panel/Column/Card"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 2
+columns = 6

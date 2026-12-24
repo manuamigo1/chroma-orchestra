@@ -1,6 +1,7 @@
 extends Node2D
-## Lienzo: muchos trazos luminosos que se deforman con el lápiz o con remolinos anclados.
-## Los cercanos del mismo color comparten una de las 12 capas de audio (layer_pool.gd).
+## Lienzo: muchos trazos que se deforman con el lápiz o con remolinos anclados, en papel o de noche.
+## Los cercanos del mismo color comparten una de las 12 capas de audio (layer_pool.gd). Debajo va el
+## paisaje (landscape.gd), que se pinta con las mismas manos pero no suena.
 
 const StylusInput := preload("res://scripts/stylus_input.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
@@ -17,12 +18,20 @@ const Welcome := preload("res://ui/welcome.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const EraserCursor := preload("res://scripts/eraser_cursor.gd")
 const CanvasBackground := preload("res://scripts/canvas_background.gd")
+const Papers := preload("res://scripts/papers.gd")
+const Landscape := preload("res://scripts/landscape.gd")
+const LandShape := preload("res://scripts/land_shape.gd")
+const PaperPicker := preload("res://ui/paper_picker.gd")
 const Hint := preload("res://ui/hint.gd")
 const Mode := Toolbar.Mode
 
 const MAX_STROKES := 128
 const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
 const MAX_ERASED := 128 # Trazos borrados que se guardan para Deshacer
+const CORE_SIZE := 14.0 # px: el núcleo de un remolino, para la goma
+const TAP_DISTANCE := 8.0 # px: con la goma, menos es un toque suelto
+const SHAPE_PAUSE := 48.0 # px que avanza la goma entre dos formas del paisaje: se solapan mucho
+const SWELL_BEATS := 2.0 # Lo que tarda la tinta en respirar una vez
 const PULSE_DECAY := 4.0 # Por beat
 const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantalla
 
@@ -32,8 +41,17 @@ class Erasure:
 	var layers: Array[AudioLayer] = [] # La de cada uno; null si no sonaba
 	var places := PackedInt32Array() # Su sitio entre los trazos del lienzo
 	var turns := PackedInt32Array() # Su sitio en la capa; el 0 es el ancla
+	var shapes: Array[LandShape] = [] # Las del paisaje, también en orden
+	var shape_places := PackedInt32Array()
+	var cuts := {} # Trazo -> cómo estaba antes de la pasada (MusicalStroke.gone)
+	var vortices: Array[VortexField] = []
 
-@export var stroke_material: ShaderMaterial
+	func has_music() -> bool:
+		return not strokes.is_empty() or not cuts.is_empty() or not vortices.is_empty()
+
+@export var stroke_material: ShaderMaterial ## De noche
+@export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela
+@export var water_material: ShaderMaterial
 ## Carpeta de escenas importadas; vacía, la de los documentos del usuario.
 @export var scenes_folder := ""
 @export var show_welcome := true
@@ -42,10 +60,13 @@ class Erasure:
 
 var _strokes: Array[MusicalStroke] = [] # Terminados, del más antiguo al más reciente
 var _drawing: MusicalStroke
-# Lo que puede revertir Deshacer: trazos, remolinos y pasadas de la goma. Un trazo borrado
+# Lo que puede revertir Deshacer: trazos, formas, remolinos y pasadas de la goma. Un trazo borrado
 # conserva su sitio, porque la pasada que lo recupera está siempre después.
 var _history := []
 var _pattern_id := 0
+var _on_land := false # Se pinta el paisaje y no la música
+var _tool := LandShape.Tool.BLOT
+var _drop := 0 # Cuál de sus cuatro colores
 var _playing := true
 var _waiting := false # La música no ha empezado: espera a Play o al primer trazo
 var _woken_by: MusicalStroke # El trazo en curso que la ha puesto en marcha
@@ -60,14 +81,17 @@ var _right_tip := false # El lápiz dibuja con su botón lateral apretado
 var _shown_mode := Mode.PAINT
 var _vortex_contact := false # El contacto en curso maneja un remolino
 var _erasing := false # El contacto en curso borra
+var _erasing_land := false # y es el paisaje
 var _erasure: Erasure # Lo que lleva borrado
 var _eraser_pos := Vector2.ZERO
+var _eraser_path := 0.0
+var _since_shape := INF # px desde la última forma borrada
 var _was_down := false
 
 var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
 var _pool := LayerPool.new()
-var _sent_density := {} # layer_id -> la última que conoce el motor
+var _sent_density := {} # layer_id -> lo último que conoce el motor: densidad y si es una nota pedal
 var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
 
@@ -77,14 +101,21 @@ var _scene := 0 # La que suena
 @onready var _vortices: Vortices = $Vortices
 @onready var _eraser_cursor: EraserCursor = $EraserCursor
 @onready var _background: CanvasBackground = $Background
+@onready var _landscape: Landscape = _background.landscape
 @onready var _halo: Sprite2D = $Halo
+@onready var _halo_ink: Sprite2D = $HaloInk
 @onready var _toolbar: Toolbar = %Toolbar
 @onready var _strip: SceneStrip = %SceneStrip
+@onready var _picker: PaperPicker = %PaperPicker
 @onready var _welcome: Welcome = %Welcome
 @onready var _hint: Hint = %Hint
 
 
 func _ready() -> void:
+	$NightSheet.add_child(_background.night_sheet)
+	for paint in [stroke_material, dry_material, water_material]:
+		Papers.dress_noise(paint)
+	Papers.dress_noise(_vortices.ink_material)
 	_stylus.sampled.connect(_on_stylus_sampled)
 	_vortices.added.connect(_on_vortex_added)
 	_vortices.removed.connect(_on_vortex_removed)
@@ -100,12 +131,30 @@ func _ready() -> void:
 	_toolbar.clear_pressed.connect(clear)
 	_toolbar.play_pressed.connect(toggle_playing)
 	_toolbar.touch_start_toggled.connect(func(on: bool) -> void: _sound_on_touch = on)
-	_toolbar.scenes_pressed.connect(_strip.toggle)
+	_toolbar.scenes_pressed.connect(func() -> void:
+			_picker.fold()
+			_strip.toggle())
+	_toolbar.paper_pressed.connect(func() -> void:
+			_strip.fold()
+			_picker.toggle())
+	_toolbar.land_pressed.connect(func() -> void: _set_land(not _on_land))
+	_toolbar.tool_selected.connect(func(tool: int) -> void:
+			_tool = tool as LandShape.Tool
+			_drop = LandShape.NATURAL_COLOR[tool]
+			_back_to_paint())
+	_toolbar.drop_selected.connect(func(color: int) -> void:
+			_drop = color
+			_back_to_paint())
+	_toolbar.announced.connect(_hint.tell.bind(_toolbar))
+	_picker.toggled.connect(_toolbar.show_papers_open)
+	_picker.paper_chosen.connect(func(id: int) -> void: _change_paper(id, _background.tint, _picker.center_of(id)))
+	_picker.tint_chosen.connect(func(tint: int) -> void: _change_paper(Papers.SHEET, tint, _picker.tint_center(tint)))
 	_strip.toggled.connect(_toolbar.show_scenes_open)
+	_strip.cover_chosen.connect(_on_cover_chosen)
 	_strip.biome_chosen.connect(_on_biome_chosen)
 	_welcome.chosen.connect(_on_welcome_chosen)
 	_welcome.departed.connect(_on_welcome_departed)
-	_welcome.landed.connect(_strip.land)
+	_welcome.landed.connect(_toolbar.land_creature)
 	_welcome.visible = show_welcome
 	_toolbar.visible = not show_welcome
 	_load_scenes()
@@ -116,7 +165,8 @@ func _ready() -> void:
 	_toolbar.show_playing(_playing, _waiting)
 	_toolbar.show_creature(_biomes[_scene])
 	if not show_welcome: # Con ella, el lienzo está a oscuras hasta que se elija
-		_background.show_biome(_biomes[_scene], Vector2.ZERO, true)
+		_show_biome(_biomes[_scene], Vector2.ZERO, true)
+	_show_skin()
 	_show_count()
 
 
@@ -144,8 +194,9 @@ func _process(delta: float) -> void:
 		layer.show_level(delta, levels[layer.id], _playing)
 	_update_scene(delta)
 	_eraser_cursor.update(delta, _active_mode() == Mode.ERASE and not _welcome.is_waiting()
-			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos)
+			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos, _erasing)
 	_hint.update(delta, _toolbar, _stylus.can_hover and not pen.is_down)
+	_picker.update(delta)
 	_update_visuals(delta)
 
 
@@ -230,8 +281,22 @@ func _set_mode(mode: Mode) -> void:
 ## Elegir un color con los remolinos o la goma activos es querer volver a pintar.
 func _on_pattern_selected(id: int) -> void:
 	_pattern_id = id
+	_back_to_paint()
+
+
+func _back_to_paint() -> void:
 	if _mode in [Mode.VORTEX, Mode.ERASE]:
 		_set_mode(Mode.PAINT)
+
+
+## Pasa de la música al paisaje mudo, o al revés.
+func _set_land(on: bool) -> void:
+	_finish_drawing()
+	_on_land = on
+	_toolbar.show_land(on)
+	if on and _tool != LandShape.Tool.BLOT:
+		_toolbar.show_drop(_drop)
+	_set_mode(Mode.PAINT)
 
 
 ## Al pasar a Deformar con el lápiz apoyado, el trazo (o el remolino) se queda como está
@@ -243,7 +308,7 @@ func _mode_changed() -> void:
 	_finish_drawing()
 	_vortices.cancel()
 	_vortex_contact = false
-	_erasing = false
+	_stop_erasing()
 	_toolbar.show_mode(_shown_mode)
 
 
@@ -252,24 +317,33 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	_was_down = sample.is_down
 	if began:
 		_strip.fold()
+		_picker.fold()
 	if sample.eraser and _shown_mode != Mode.ERASE:
 		# Se ha sabido con el lápiz ya apoyado: lo que empezó no era un trazo.
 		began = sample.is_down
 		if _drawing != null:
 			_discard(_drawing)
 			_drawing = null
+		_landscape.cancel()
 		_vortices.abort()
 		_mode_changed()
 		_show_count()
 	if _erasing:
 		if sample.is_down:
+			_eraser_cursor.press(sample.pressure)
 			_erase_to(sample.pos)
 		else:
-			_erasing = false
+			_stop_erasing()
 	elif began and _active_mode() == Mode.ERASE:
 		_erasing = true
 		_erasure = null
+		# La capa en la que se está o, si está vacía, la otra. Se decide al apoyar: una pasada que acaba con
+		# los trazos no debe seguir con el paisaje.
+		_erasing_land = _has_land() if _has_music() != _has_land() else _on_land
 		_eraser_pos = sample.pos
+		_eraser_path = 0.0
+		_since_shape = INF
+		_eraser_cursor.press(sample.pressure)
 		_erase_to(sample.pos)
 	elif _vortex_contact:
 		if sample.is_down:
@@ -277,9 +351,18 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		else:
 			_vortex_contact = false
 			_vortices.release()
+	elif _landscape.sketch != null:
+		if sample.is_down:
+			_landscape.extend_to(sample.pos, sample.pressure)
+		else:
+			_finish_drawing()
 	elif _drawing == null:
 		if began and _active_mode() == Mode.PAINT:
-			_begin_drawing(sample)
+			if _on_land:
+				if not _landscape.begin(_tool, _drop, sample.pos, sample.pressure):
+					_toolbar.flash_count()
+			else:
+				_begin_drawing(sample)
 		elif began and _active_mode() == Mode.VORTEX:
 			_vortex_contact = true
 			_vortices.press(sample.pos)
@@ -316,6 +399,8 @@ func undo() -> void:
 	if _drawing != null:
 		_discard(_drawing)
 		_drawing = null
+	elif _landscape.sketch != null:
+		_landscape.cancel()
 	elif not _history.is_empty():
 		var last: Object = _history.back()
 		if last is VortexField:
@@ -323,14 +408,40 @@ func undo() -> void:
 		elif last is Erasure:
 			_history.pop_back()
 			_restore(last)
+		elif last is LandShape:
+			_history.pop_back()
+			_landscape.remove(last)
+			_landscape.forget(last)
 		else:
 			_strokes.erase(last)
 			_discard(last)
 	_show_count()
 
 
+## Deja limpia la capa en la que se está, incluido lo que se esté dibujando. Si ya lo está, la otra. No se
+## deshace.
 func clear() -> void:
 	_erasing = false
+	var land := _on_land
+	if (not _has_land() if land else not _has_music()):
+		land = not land
+	if land:
+		_clear_land()
+	else:
+		_clear_music()
+	_toolbar.announce_cleared(land, _has_music() if land else _has_land())
+	_show_count()
+
+
+func _has_music() -> bool:
+	return not _strokes.is_empty() or _drawing != null or _vortices.count() > 0
+
+
+func _has_land() -> bool:
+	return not _landscape.shapes.is_empty() or _landscape.sketch != null
+
+
+func _clear_music() -> void:
 	if _drawing != null:
 		_strokes.append(_drawing)
 		_drawing = null
@@ -341,12 +452,29 @@ func clear() -> void:
 		if entry is Erasure:
 			for stroke: MusicalStroke in entry.strokes:
 				stroke.fade_out()
+			entry.strokes.clear()
+			entry.cuts.clear()
+			entry.vortices.clear()
 	_strokes.clear()
 	_pool.layers.clear()
 	_sent_density.clear()
-	_history.clear()
 	_vortices.clear()
-	_show_count()
+	_history = _history.filter(func(entry: Object) -> bool:
+			return entry is LandShape or entry is Erasure and not entry.shapes.is_empty())
+
+
+func _clear_land() -> void:
+	_landscape.cancel()
+	for shape: LandShape in _landscape.shapes.duplicate():
+		_landscape.remove(shape)
+		_landscape.forget(shape)
+	for entry: Object in _history:
+		if entry is Erasure:
+			for shape: LandShape in entry.shapes:
+				_landscape.forget(shape)
+			entry.shapes.clear()
+	_history = _history.filter(func(entry: Object) -> bool:
+			return not entry is LandShape and not (entry is Erasure and not entry.has_music()))
 
 
 func _begin_drawing(sample: StylusInput.Sample) -> void:
@@ -354,9 +482,9 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 		_toolbar.flash_count()
 		return
 	_drawing = MusicalStroke.new()
-	_drawing.material = stroke_material
+	_drawing.setup([stroke_material, dry_material, water_material], CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
 	$Strokes.add_child(_drawing)
-	_drawing.set_pattern(_pattern_id, _biomes[_scene].palette)
+	_drawing.set_pattern(_pattern_id, _dressed().palette, _dressed().ink)
 	_drawing.begin(sample.pos, sample.pressure)
 	if _waiting:
 		_waiting = false
@@ -371,6 +499,11 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 
 
 func _finish_drawing() -> void:
+	if _landscape.sketch != null:
+		var shape := _landscape.finish()
+		if shape != null:
+			_history.append(shape)
+		_show_count()
 	if _drawing == null:
 		return
 	var stroke := _drawing
@@ -435,11 +568,13 @@ func _silence(stroke: MusicalStroke) -> void:
 ## los del ancla; la densidad depende de cuántas pinceladas la acompañan.
 func _send_gestures() -> void:
 	for layer in _pool.layers:
-		if layer.gesture == null or _sent_density.get(layer.id, -1.0) == layer.density():
+		if layer.gesture == null:
 			continue
-		_sent_density[layer.id] = layer.density()
-		_audio.set_layer_gesture(layer.id, layer.gesture.register_shift, layer.gesture.time_scale,
-				layer.density())
+		var now := [layer.density(), layer.is_held()]
+		if _sent_density.get(layer.id) == now:
+			continue
+		_sent_density[layer.id] = now
+		_audio.set_layer_gesture(layer.id, layer.gesture.register_shift, layer.gesture.time_scale, now[0], now[1])
 
 
 # --- Goma ------------------------------------------------------------------------
@@ -451,18 +586,76 @@ func _erase_to(pos: Vector2) -> void:
 	var erased := false
 	for i in range(1, steps + 1):
 		var at := _eraser_pos.lerp(pos, float(i) / steps)
-		var rest := _undeformed(at)
-		for stroke: MusicalStroke in _strokes.duplicate():
-			var spot := at.lerp(rest, stroke.vortex_influence)
-			if stroke.distance_to(spot, EraserCursor.RADIUS) <= EraserCursor.RADIUS:
-				_erase(stroke)
-				_eraser_cursor.ripple(at)
-				erased = true
+		_since_shape += _eraser_pos.distance_to(pos) / steps
+		if _erase_shape(at) if _erasing_land else _erase_music(at):
+			erased = true
+	_eraser_path += _eraser_pos.distance_to(pos)
 	_eraser_pos = pos
 	if erased:
-		_send_gestures()
-		_forget_oldest()
-		_show_count()
+		_erased_something()
+
+
+## Un toque suelto que no ha encontrado nada en su capa borra lo que haya debajo en la otra.
+func _stop_erasing() -> void:
+	if not _erasing:
+		return
+	_erasing = false
+	if _erasure == null and _eraser_path < TAP_DISTANCE:
+		_since_shape = INF
+		if _erase_music(_eraser_pos) or _erase_shape(_eraser_pos):
+			_erased_something()
+
+
+## De los trazos se va el trozo que toca; un trazo entero, solo cuando no queda nada de él. Los remolinos, enteros.
+func _erase_music(at: Vector2) -> bool:
+	var rest := _undeformed(at)
+	var erased := false
+	var whole := false
+	for stroke: MusicalStroke in _strokes.duplicate():
+		var before := stroke.gone
+		if stroke.cut(at.lerp(rest, stroke.vortex_influence), _eraser_cursor.radius, not _background.is_night()):
+			_open_erasure()
+			if not _erasure.cuts.has(stroke):
+				_erasure.cuts[stroke] = before
+			if stroke.is_gone():
+				_erase(stroke)
+				whole = true
+			erased = true
+	var vortex := _vortices.erase_at(at, _eraser_cursor.radius + CORE_SIZE)
+	if vortex != null:
+		_open_erasure()
+		_erasure.vortices.append(vortex)
+		erased = true
+		whole = true
+	if whole:
+		_eraser_cursor.ripple(at)
+	return erased
+
+
+func _erase_shape(at: Vector2) -> bool:
+	if _since_shape < SHAPE_PAUSE:
+		return false
+	var shape := _landscape.shape_at(at, _eraser_cursor.radius)
+	if shape == null:
+		return false
+	_since_shape = 0.0
+	_open_erasure()
+	_erasure.shapes.append(shape)
+	_erasure.shape_places.append(_landscape.remove(shape))
+	_eraser_cursor.ripple(at)
+	return true
+
+
+func _erased_something() -> void:
+	_send_gestures()
+	_forget_oldest()
+	_show_count()
+
+
+func _open_erasure() -> void:
+	if _erasure == null:
+		_erasure = Erasure.new()
+		_history.append(_erasure)
 
 
 ## El punto del lienzo en reposo que los remolinos han llevado hasta `pos`: se borra lo que se
@@ -477,9 +670,7 @@ func _undeformed(pos: Vector2) -> Vector2:
 
 
 func _erase(stroke: MusicalStroke) -> void:
-	if _erasure == null:
-		_erasure = Erasure.new()
-		_history.append(_erasure)
+	_open_erasure()
 	var layer := _pool.by_id(stroke.layer_id)
 	_erasure.strokes.append(stroke)
 	_erasure.layers.append(layer)
@@ -490,13 +681,19 @@ func _erase(stroke: MusicalStroke) -> void:
 	stroke.erase()
 
 
-## Devuelve los trazos de una pasada a su sitio, con la capa que tenían.
+## Devuelve lo que borró una pasada a su sitio; los trazos, con la capa que tenían.
 func _restore(erasure: Erasure) -> void:
+	for i in range(erasure.shapes.size() - 1, -1, -1):
+		_landscape.insert(erasure.shapes[i], erasure.shape_places[i])
+	for vortex in erasure.vortices:
+		_vortices.restore(vortex)
+	for stroke: MusicalStroke in erasure.cuts:
+		stroke.show_only(erasure.cuts[stroke])
 	for i in range(erasure.strokes.size() - 1, -1, -1):
 		var stroke := erasure.strokes[i]
 		var layer := erasure.layers[i]
 		_strokes.insert(erasure.places[i], stroke)
-		stroke.restore(_biomes[_scene].palette)
+		stroke.restore(_dressed().palette, _dressed().ink)
 		stroke.layer_id = -1
 		if layer == null:
 			continue
@@ -527,18 +724,25 @@ func _forget_oldest() -> void:
 		for stroke in oldest.strokes:
 			_history.erase(stroke)
 			stroke.fade_out()
+		for shape in oldest.shapes:
+			_history.erase(shape)
+			_landscape.forget(shape)
+		for vortex in oldest.vortices:
+			_history.erase(vortex)
 		kept -= oldest.strokes.size()
 
 
-## El contador es el de lo que se está creando: trazos o remolinos.
+## El contador es el de lo que se está creando: trazos, formas o remolinos.
 func _show_count() -> void:
 	if _mode == Mode.VORTEX:
 		_toolbar.show_vortex_count(_vortices.count(), Vortices.MAX_VORTICES)
+	elif _on_land:
+		_toolbar.show_shape_count(_landscape.shapes.size(), Landscape.MAX_SHAPES)
 	else:
 		_toolbar.show_stroke_count(_strokes.size(), MAX_STROKES,
 				_pool.layers.size(), LayerPool.MAX_LAYERS)
 	_toolbar.show_can_undo(not _history.is_empty(),
-			not _strokes.is_empty() or _drawing != null or _vortices.count() > 0)
+			_has_music() or _has_land())
 
 
 func _on_vortex_added(vortex: VortexField) -> void:
@@ -568,18 +772,31 @@ func _load_scenes() -> void:
 
 
 ## Con el reloj parado la escena entra en el acto, así que lo primero que se pinte ya es suyo.
-## La música, en cambio, espera a ese primer trazo o a Play.
+## La música, en cambio, espera a ese primer trazo o a Play. Al volver de la portada con un dibujo a medias,
+## la escena entra en su compás, como desde la tira, pero el lienzo se viste ya.
 func _on_welcome_chosen(biome: SceneLibrary.Biome) -> void:
-	_audio.set_scene(biome.next_scene())
-	_background.show_biome(biome, _welcome.takeoff())
+	if _background.biome == null:
+		_audio.set_scene(biome.next_scene())
+		_show_biome(biome, _welcome.takeoff())
+	elif biome != _dressed():
+		_on_biome_chosen(biome)
+		_dress(biome, _welcome.takeoff())
 
 
 func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
+	_toolbar.show_creature(biome)
+	_toolbar.await_creature()
 	_toolbar.visible = true
 	_toolbar.modulate.a = 0.0
 	create_tween().tween_property(_toolbar, "modulate:a", 1.0, 0.4)
-	_strip.toggle()
-	_strip.await_landing(biome)
+
+
+## Vuelve al panorama. El dibujo se queda y la música sigue.
+func _on_cover_chosen() -> void:
+	_finish_drawing()
+	_strip.fold()
+	_toolbar.visible = false
+	_welcome.open()
 
 
 ## Tocar el bioma que ya suena salta a otra de sus escenas o, si hay otro bioma en cola, lo
@@ -607,27 +824,42 @@ func _update_scene(delta: float) -> void:
 		_biomes[active].hear(active)
 		SceneLibrary.remember(_biomes[active], active, memory_path)
 		if _biomes[active] != before:
-			_dress(_biomes[active])
+			_dress(_biomes[active], _strip.center_of(active) if _strip.is_open else _toolbar.scenes_button_center())
 	var beat: float = _audio.get_clock_beat()
 	var phase := fposmod(beat, 1.0) if _playing else -1.0
 	_strip.update(delta, beat, _playing, active, pending)
 	_toolbar.animate(delta, phase)
-	_welcome.update(delta, phase, _strip.landing_center())
+	_welcome.update(delta, _toolbar.scenes_button_center())
 
 
-## El lienzo cambia de bioma: el fondo entra desde la tarjeta y los trazos, que siguen vivos,
-## toman los colores nuevos en una ola que sale de ella.
-func _dress(biome: SceneLibrary.Biome) -> void:
-	var palette := biome.palette
-	_toolbar.show_palette(palette)
+## El bioma del que van vestidos el lienzo y los trazos.
+func _dressed() -> SceneLibrary.Biome:
+	return _background.biome if _background.biome != null else _biomes[_scene]
+
+
+## El lienzo cambia de bioma: el fondo entra desde `origin` y los trazos, que siguen vivos, toman los colores
+## nuevos en una ola que sale de ahí.
+func _dress(biome: SceneLibrary.Biome, origin: Vector2) -> void:
 	_toolbar.show_creature(biome)
-	var origin := _strip.center_of(_scene) if _strip.is_open else _toolbar.scenes_button_center()
-	_background.show_biome(biome, origin)
+	if _background.biome != biome:
+		_show_biome(biome, origin)
 	var width := get_viewport_rect().size.x
 	for stroke in _strokes:
-		stroke.recolor(palette, WAVE_TIME * stroke.center().distance_to(origin) / width)
+		stroke.recolor(biome.palette, biome.ink, WAVE_TIME * stroke.center().distance_to(origin) / width)
 	if _drawing != null:
-		_drawing.recolor(palette, 0.0)
+		_drawing.recolor(biome.palette, biome.ink, 0.0)
+
+
+func _show_biome(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -> void:
+	_background.show_biome(biome, origin, at_once)
+	_toolbar.show_palette(biome.palette, biome.ink)
+	_picker.show_paper(biome.paper, _background.tint, biome)
+
+
+## Otro fondo para el mismo bioma: la música no se entera.
+func _change_paper(id: int, tint: int, origin: Vector2) -> void:
+	_background.show_paper(id, tint, origin)
+	_picker.show_paper(id, tint, _background.biome)
 
 
 # --- Sonido e imagen -------------------------------------------------------------
@@ -654,6 +886,10 @@ func _update_visuals(delta: float) -> void:
 	_toolbar.show_pulse(pulse)
 	_background.update(delta, pulse)
 	stroke_material.set_shader_parameter("matter", _background.matter())
+	for paint in [dry_material, water_material]:
+		paint.set_shader_parameter("swell", 0.5 - 0.5 * cos(TAU * fposmod(beat / SWELL_BEATS, 1.0)))
+		paint.set_shader_parameter("softness", _background.matter().x)
+	_show_skin()
 	var pending: int = _audio.get_pending_scene()
 	_toolbar.show_queued_scene(_biomes[pending].body if pending >= 0 else Color.TRANSPARENT, pulse)
 	_upload_fields()
@@ -661,6 +897,21 @@ func _update_visuals(delta: float) -> void:
 	_halo.position = _manual_field.position + _manual_field.drag
 	_halo.modulate.a = _manual_field.strength
 	_halo.visible = _manual_field.strength > 0.0
+	_halo_ink.position = _halo.position
+	_halo_ink.modulate = Color(0.30, 0.22, 0.42, 0.45 * _manual_field.strength)
+	_halo_ink.visible = _halo.visible
+
+
+## La barra y sus paneles acompañan al fondo: papel de día, papel oscuro de noche.
+func _show_skin() -> void:
+	var night := _background.darkness()
+	_eraser_cursor.night = night
+	var mute := Papers.at(maxi(_background.paper, 0)).mute
+	_toolbar.show_night(night, mute)
+	if _strip.night != night or _picker.night != night:
+		_strip.night = night
+		_picker.night = night
+		_hint.show_night(night)
 
 
 func _upload_fields() -> void:
@@ -675,6 +926,7 @@ func _upload_fields() -> void:
 		shapes[i] = Vector4(field.position.x, field.position.y, field.radius, field.strength)
 		drags[i] = field.drag
 		twists[i] = field.twist
-	stroke_material.set_shader_parameter("field_shape", shapes)
-	stroke_material.set_shader_parameter("field_drag", drags)
-	stroke_material.set_shader_parameter("field_twist", twists)
+	for paint in [stroke_material, dry_material, water_material]:
+		paint.set_shader_parameter("field_shape", shapes)
+		paint.set_shader_parameter("field_drag", drags)
+		paint.set_shader_parameter("field_twist", twists)

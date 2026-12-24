@@ -21,6 +21,16 @@ vec3 paint(vec2 p) {
 	float smoke = smoothstep(0.30, 0.72, fbm(q * 1.2 + 2.6 * curl));
 	color += vec3(0.125, 0.068, 0.082) * smoke * (0.40 + 0.75 * spot);
 	color += vec3(0.070, 0.036, 0.028) * spot;
+	float roof = floor(p.x / aspect * 11.0); // Tejados a tiza, con alguna ventana encendida
+	float across = (fract(p.x / aspect * 11.0) - 0.5) * aspect / 11.0;
+	float half_house = 0.0455 * aspect;
+	float top = 0.07 + 0.11 * hash(vec2(roof, 21.0)) + 0.045 * (1.0 - abs(across) / half_house) * step(0.5, hash(vec2(roof, 31.0)));
+	float wall = max(abs(across) - half_house, p.y - top);
+	color = mix(color, vec3(0.040, 0.022, 0.075), smoothstep(0.002, -0.002, wall) * 0.80);
+	color += vec3(0.24, 0.18, 0.36) * chalk(wall, p) * 0.62;
+	vec2 window = abs(vec2(across - 0.02 * (hash(vec2(roof, 41.0)) - 0.5), p.y - 0.055)) - vec2(0.012, 0.017);
+	color += vec3(0.42, 0.25, 0.09) * smoothstep(0.003, -0.001, max(window.x, window.y))
+			* step(0.45, hash(vec2(roof, 51.0))) * (0.6 + 0.4 * sin(clock * 0.4 + roof * 2.0));
 	return color;
 }
 

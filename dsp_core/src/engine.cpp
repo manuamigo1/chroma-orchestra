@@ -302,9 +302,14 @@ void Engine::set_gesture(std::size_t index, const LayerGesture& gesture) noexcep
     const LayerGesture before = layer.config.gesture;
     const LayerGesture now = limit_gesture(gesture, layer.config.instrument);
     layer.config.gesture = now;
-    if (before.register_shift == now.register_shift && before.time_scale == now.time_scale) return;
+    if (before.register_shift == now.register_shift && before.time_scale == now.time_scale && before.held == now.held) return;
     // Si aún no ha empezado (o está en pausa), lo hará ya con el gesto.
     if (layer.join || !was_playing_ || !breathes(layer)) return;
+    if (before.held != now.held) { // Una nota pedal no se mezcla con las que se mueven, ni al revés
+        for (auto& voice : voices_) {
+            if (voice.layer == index) voice.synth->release();
+        }
+    }
     // Las notas que suenan siguen hasta que las sustituyan las nuevas.
     const double beat = std::max(0.0, clock_.beats() - origin_);
     layer.breath.begin(breath_context(layer), kGestureGrid * std::ceil(beat / kGestureGrid), true);
@@ -554,11 +559,15 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     std::size_t sounding = 0;
     Voice* oldest_in_layer = nullptr;
     Voice* quietest_releasing = nullptr;
-    Voice* oldest = nullptr;
+    Voice* oldest = nullptr;       // Una nota pedal no vuelve en muchos compases: solo si no hay otra
+    const auto is_pedal = [this](const Voice& voice) {
+        const Layer& owner = layers_[voice.layer];
+        return owner.config.gesture.held && breathes(owner);
+    };
     for (auto& voice : voices_) {
         if (voice.synth->is_idle() || voice.synth->is_fading()) continue;
         ++sounding;
-        if (!oldest || voice.order < oldest->order) oldest = &voice;
+        if (!oldest || (is_pedal(voice) != is_pedal(*oldest) ? is_pedal(*oldest) : voice.order < oldest->order)) oldest = &voice;
         if (!voice.synth->is_held()) {
             if (!quietest_releasing ||
                 voice.synth->envelope() < quietest_releasing->synth->envelope()) {

@@ -29,7 +29,8 @@ public:
     void touch_layer(int layer_id); // Un trazo nuevo se ha unido a esa capa
     // Lo que dice la forma del trazo (gesture.h): peldaños de la escala en [-7, 7], figuras a
     // 0.5, 1 o 2 veces su velocidad y densidad en [0, 1]. Cada instrumento acepta lo suyo.
-    void set_layer_gesture(int layer_id, int register_shift, float time_scale, float gesture_density);
+    // Con `held`, una sola nota pedal que no se mueve en cuatro vueltas de la progresión.
+    void set_layer_gesture(int layer_id, int register_shift, float time_scale, float gesture_density, bool held);
     void clear_strokes();
     void set_layer_pan(int layer_id, float pan);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression,

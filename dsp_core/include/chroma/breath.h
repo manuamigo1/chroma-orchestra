@@ -31,12 +31,14 @@ struct BreathNote {
 //   velocidad   estira o encoge las figuras; la armonía sigue a su paso, así que una nota
 //               larga solo cruza un cambio de acorde si también pertenece al siguiente
 //   densidad    cuántas de las notas posibles suenan, y cuántas se subdividen
+// Y una nota pedal (`held`) lo sustituye todo por una sola nota durante kHeldCycles vueltas.
 //
 // Sin memoria dinámica: vale en el hilo de audio. Cada decisión sale de la semilla, la
 // vuelta y la nota; nunca del tamaño de bloque ni de cuántas veces se haya llamado.
 class LayerBreath {
 public:
     static constexpr std::size_t kMaxNotes = 96;
+    static constexpr int kHeldCycles = 4; // Vueltas de la progresión que dura una nota pedal
 
     struct Context {
         const LayerConfig& part;
@@ -78,6 +80,7 @@ private:
     void erase(std::size_t index) noexcept;
     void write_sustained(const Context& context) noexcept;
     void write_harp(const Context& context) noexcept;
+    void write_held(const Context& context, double beat) noexcept;
     void write_first_phrase(const Context& context, double beat) noexcept;
     void write_phrase(const Context& context, double beat) noexcept;
     std::size_t write_rhythm(const Context& context, double beat, int bars, std::uint32_t salt,

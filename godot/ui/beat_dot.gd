@@ -1,8 +1,15 @@
 extends Control
-## Punto luminoso que late con el reloj maestro.
+## Gota que late con el reloj maestro.
 
-const COLOR := Color(1.0, 0.86, 0.66)
+const PaperSheet := preload("res://ui/paper_sheet.gd")
 
+const COLOR := [Color("d2654a"), Color("ffd9a0")] # De día y de noche
+
+var night := 0.0:
+	set(value):
+		if night != value:
+			night = value
+			queue_redraw()
 var pulse := 0.0: ## 1 en el beat y decae hasta el siguiente
 	set(value):
 		if not is_equal_approx(pulse, value):
@@ -11,7 +18,6 @@ var pulse := 0.0: ## 1 en el beat y decae hasta el siguiente
 
 
 func _draw() -> void:
-	var center := size * 0.5
-	for i in 4:
-		draw_circle(center, 4.0 + 2.0 * i, Color(COLOR, 0.12 * pulse), true, -1.0, true)
-	draw_circle(center, 3.0 + 1.2 * pulse, Color(COLOR, 0.30 + 0.70 * pulse), true, -1.0, true)
+	var color := PaperSheet.shade(COLOR, night)
+	draw_circle(size * 0.5, 6.0 + 3.0 * pulse, Color(color, 0.20 * pulse), true, -1.0, true)
+	draw_circle(size * 0.5, 3.4 + 1.4 * pulse, Color(color, 0.40 + 0.60 * pulse), true, -1.0, true)

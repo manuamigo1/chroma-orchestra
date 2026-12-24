@@ -12,9 +12,22 @@
 [ext_resource type="PackedScene" path="res://ui/welcome.tscn" id="9"]
 [ext_resource type="Script" path="res://scripts/canvas_background.gd" id="10"]
 [ext_resource type="PackedScene" path="res://ui/hint.tscn" id="11"]
+[ext_resource type="PackedScene" path="res://ui/paper_picker.tscn" id="12"]
+[ext_resource type="Shader" path="res://shaders/vortex_ink.gdshader" id="13"]
+[ext_resource type="Shader" path="res://shaders/strokes/dry.gdshader" id="14"]
+[ext_resource type="Shader" path="res://shaders/strokes/water.gdshader" id="15"]
 
 [sub_resource type="ShaderMaterial" id="StrokeMaterial"]
 shader = ExtResource("3")
+
+[sub_resource type="ShaderMaterial" id="DryMaterial"]
+shader = ExtResource("14")
+
+[sub_resource type="ShaderMaterial" id="WaterMaterial"]
+shader = ExtResource("15")
+
+[sub_resource type="ShaderMaterial" id="VortexInkMaterial"]
+shader = ExtResource("13")
 
 [sub_resource type="ShaderMaterial" id="VortexMaterial"]
 shader = ExtResource("6")
@@ -57,38 +70,55 @@ fill_from = Vector2(0.5, 0.5)
 fill_to = Vector2(1, 0.5)
 
 [node name="MainCanvas" type="Node2D"]
+visibility_layer = 3
 script = ExtResource("1")
 stroke_material = SubResource("StrokeMaterial")
+dry_material = SubResource("DryMaterial")
+water_material = SubResource("WaterMaterial")
 
 [node name="AudioBridge" type="AudioBridge" parent="."]
 
 [node name="StylusInput" type="Node" parent="."]
 script = ExtResource("2")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Environment")
-
 [node name="Background" type="CanvasLayer" parent="."]
 layer = -1
 script = ExtResource("10")
+environment = SubResource("Environment")
 
 [node name="Vortices" type="Node2D" parent="."]
+visibility_layer = 3
 script = ExtResource("5")
 marker_material = SubResource("VortexMaterial")
+ink_material = SubResource("VortexInkMaterial")
 
 [node name="Strokes" type="Node2D" parent="."]
+visibility_layer = 3
 
 [node name="Halo" type="Sprite2D" parent="."]
 visible = false
+visibility_layer = 2
 material = SubResource("HaloMaterial")
 texture = SubResource("HaloTexture")
+
+[node name="HaloInk" type="Sprite2D" parent="."]
+visible = false
+texture = SubResource("HaloTexture")
+
+[node name="NightSheet" type="Node2D" parent="."]
 
 [node name="EraserCursor" type="Node2D" parent="."]
 script = ExtResource("8")
 
 [node name="UI" type="CanvasLayer" parent="."]
 
+[node name="Welcome" parent="UI" instance=ExtResource("9")]
+unique_name_in_owner = true
+
 [node name="SceneStrip" parent="UI" instance=ExtResource("7")]
+unique_name_in_owner = true
+
+[node name="PaperPicker" parent="UI" instance=ExtResource("12")]
 unique_name_in_owner = true
 
 [node name="Toolbar" parent="UI" instance=ExtResource("4")]
@@ -98,13 +128,10 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_top = -66.0
-offset_bottom = -20.0
+offset_top = -74.0
+offset_bottom = -18.0
 grow_horizontal = 2
 grow_vertical = 0
 
 [node name="Hint" parent="UI" instance=ExtResource("11")]
-unique_name_in_owner = true
-
-[node name="Welcome" parent="UI" instance=ExtResource("9")]
 unique_name_in_owner = true

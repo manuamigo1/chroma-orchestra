@@ -49,6 +49,10 @@ constexpr float kSongJoined = 0.60f, kSongSplit = 0.55f;
 constexpr double kSpareRest = 0.5, kExtraRest = 0.5;                  // El descanso crece o mengua hasta la mitad
 constexpr double kShortestSplitSeconds = 0.100;                       // Más deprisa ya no es un detalle, es ruido
 
+// Nota pedal.
+constexpr double kHeldStrikeBeats = 8.0; // Arpa y celesta no sostienen: la repiten
+constexpr float kHeldVelocity = 0.58f;
+
 // Decisiones independientes dentro de una misma vuelta.
 enum Item : std::uint32_t {
     kGain = 0x100, kLate, kLateVoice, kLateBeats, kDensity, kBars, kContour, kLift, kRest, kPitch, kSplit,
@@ -122,6 +126,27 @@ int nearest_tone(const Chord& chord, int midi) noexcept {
         if (in_chord(chord, midi - distance)) return midi - distance;
     }
     return midi;
+}
+
+// Lo bien que aguanta una nota quieta bajo toda la progresión, por beat: mejor si es del acorde,
+// pasa si es de su escala y molesta si roza una nota del acorde por un semitono.
+double pedal_score(const HarmonyEngine& harmony, int pc) noexcept {
+    double score = 0.0;
+    for (double beat = 0.0; beat < harmony.length_beats() - kEpsilon;) {
+        const Chord& chord = harmony.chord_at(beat + kEpsilon);
+        const double beats = std::max(0.25, harmony.beats_left(beat + kEpsilon));
+        const int interval = mod12(pc - chord.root_pc);
+        double fit = -2.0;
+        if (has_interval(chord, interval)) {
+            fit = 1.0;
+        } else if (std::find(chord.scale.begin(), chord.scale.end(), interval) != chord.scale.end()) {
+            fit = has_interval(chord, mod12(interval - 1)) ? -0.25 : 0.35;
+        }
+        score += fit * beats;
+        beat += beats;
+    }
+    score /= harmony.length_beats();
+    return score + (pc == mod12(harmony.chord_at(0.0).root_pc) ? 0.15 : 0.0); // La casa de la progresión
 }
 
 // Sube y baja por `size` peldaños sin repetir los extremos: 0 1 2 3 2 1 0...
@@ -237,6 +262,11 @@ void LayerBreath::begin(const Context& context, double beat, bool at_once) noexc
     const double bar = bar_of(beat);
     const double scale = context.part.gesture.time_scale;
     window_end_ = bar;
+    if (context.part.gesture.held) {
+        write_held(context, beat);
+        retake(context, beat);
+        return;
+    }
     switch (context.part.instrument) {
         case Instrument::Clarinet:
             if (scale == 1.0 && context.part.gesture.register_shift == 0) {
@@ -256,6 +286,7 @@ void LayerBreath::begin(const Context& context, double beat, bool at_once) noexc
 }
 
 void LayerBreath::touch(const Context& context, double beat) noexcept {
+    if (context.part.gesture.held) return; // Ya suena, y no debe moverse
     switch (context.part.instrument) {
         case Instrument::Clarinet:
             if (resting_) {
@@ -271,6 +302,10 @@ void LayerBreath::touch(const Context& context, double beat) noexcept {
 }
 
 void LayerBreath::advance(const Context& context, float agitation) noexcept {
+    if (context.part.gesture.held) {
+        write_held(context, window_end_);
+        return;
+    }
     switch (context.part.instrument) {
         case Instrument::Clarinet: {
             if (resting_) {
@@ -405,6 +440,33 @@ void LayerBreath::split_long_notes(const Context& context) noexcept {
         halves[added++] = half;
     }
     for (std::size_t i = 0; i < added; ++i) push(halves[i]);
+}
+
+// --- Nota pedal ---------------------------------------------------------------------------
+
+// La nota que mejor aguanta toda la progresión, en la octava grave del instrumento. Las
+// ventanas van desde el principio de la escena: todas las capas cambian a la vez. En las impares
+// toca la segunda mejor, si es casi tan buena.
+void LayerBreath::write_held(const Context& context, double beat) noexcept {
+    const double length = kHeldCycles * context.harmony.length_beats();
+    const double turn = std::floor(beat / length + kEpsilon);
+    window_end_ = turn * length;
+    open_window((turn + 1.0) * length);
+    std::array<double, 12> score{};
+    for (int pc = 0; pc < 12; ++pc) score[static_cast<std::size_t>(pc)] = pedal_score(context.harmony, pc);
+    const auto best = static_cast<std::size_t>(std::max_element(score.begin(), score.end()) - score.begin());
+    std::size_t second = best == 0 ? 1 : 0;
+    for (std::size_t pc = 0; pc < score.size(); ++pc) {
+        if (pc != best && score[pc] > score[second]) second = pc;
+    }
+    const bool other = std::fmod(turn, 2.0) == 1.0 && score[second] > 0.5;
+    const int low = gesture_range(context.part.instrument).low;
+    const int midi = low + mod12(static_cast<int>(other ? second : best) - low);
+    const bool struck = context.part.instrument == Instrument::Harp || context.part.instrument == Instrument::Celesta;
+    const double every = struck ? std::max(kHeldStrikeBeats, length / static_cast<double>(kMaxNotes)) : length;
+    for (double at = window_start_; at < window_end_ - kEpsilon; at += every) {
+        push({at, std::min(every, window_end_ - at) - kLegato, midi, kHeldVelocity});
+    }
 }
 
 // --- Cello y viola ----------------------------------------------------------------------

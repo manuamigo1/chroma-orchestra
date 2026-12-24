@@ -15,6 +15,7 @@ const ACCENT := 0.15 # Al unirse una; decae solo
 const ACCENT_TIME := 0.35 # Constantes de tiempo, en segundos
 const MAX_PRESENCE := 0.10 # Límite al que tiende con muchas pinceladas
 const PRESENCE_TIME := 0.35
+const WORN := 0.35 # Parte de la densidad que conserva una capa casi borrada
 const BLOOM := 0.14 # De la densidad que falta, lo que añade cada pincelada unida
 # La imagen de lo que suena. Nivel del motor con el que cada instrumento se ve del todo
 # encendido: a la misma sonoridad, sus picos son muy distintos.
@@ -22,6 +23,7 @@ const FULL_LEVEL: Array[float] = [0.24, 0.125, 0.16, 0.056, 0.045]
 const LEVEL_CURVE := 0.6
 const RISE_TIME := 0.05 # Constantes de tiempo, en segundos
 const FALL_TIME := 0.45
+const CALM_TIME := Vector2(0.30, 1.10) # En papel, al subir y al bajar: sin parpadeos
 const SPARK: Array[float] = [0.0, 0.0, 0.5, 0.0, 1.3] # Arpa y celesta chispean al atacar
 const SPARK_TIME := 0.28
 const SPARK_PAUSE := 0.07 # s entre dos chispazos
@@ -39,6 +41,7 @@ var _one := LayerModulation.new() # La de una pincelada
 var _accent := 0.0
 var _presence := 0.0
 var _activity := MusicalStroke.REST_ACTIVITY
+var _calm := MusicalStroke.REST_ACTIVITY
 var _level := 0.0 # El del fotograma anterior
 var _spark := 0.0
 var _since_spark := 1.0
@@ -66,9 +69,22 @@ func settle(stroke: MusicalStroke) -> void:
 		gesture = stroke.gesture
 
 
-## Cada pincelada unida acerca la densidad al máximo; al borrarla, vuelve atrás.
+## Cada pincelada unida acerca la densidad al máximo; al borrarla, vuelve atrás. Lo que la goma se lleva de
+## ellas también la aligera.
 func density() -> float:
-	return 1.0 - (1.0 - gesture.density) * (1.0 - BLOOM) ** (strokes.size() - 1)
+	var full := 1.0 - (1.0 - gesture.density) * (1.0 - BLOOM) ** (strokes.size() - 1)
+	var left := 0
+	var drawn := 0
+	for stroke in strokes:
+		left += stroke.points_left() if stroke.gesture != null else stroke.points.size()
+		drawn += stroke.points.size()
+	return full if left == drawn else snappedf(full * lerpf(WORN, 1.0, float(left) / drawn), 0.02)
+
+
+## Una nota pedal, que no se mueve mientras solo haya trazos largos y bajos. En cuanto se le une otro, la capa
+## echa a andar.
+func is_held() -> bool:
+	return strokes.all(func(stroke: MusicalStroke) -> bool: return stroke.gesture == null or stroke.gesture.held)
 
 
 ## `fields[0]` es el gesto manual; el resto, remolinos.
@@ -100,6 +116,7 @@ func show_level(delta: float, level: float, playing: bool) -> void:
 	level = pow(minf(level / FULL_LEVEL[role], 1.0), LEVEL_CURVE)
 	var target := level if playing else MusicalStroke.REST_ACTIVITY
 	_activity = lerpf(_activity, target, 1.0 - exp(-delta / (RISE_TIME if target > _activity else FALL_TIME)))
+	_calm = lerpf(_calm, _activity, 1.0 - exp(-delta / (CALM_TIME.x if _activity > _calm else CALM_TIME.y)))
 	_since_spark += delta
 	_spark *= exp(-delta / SPARK_TIME)
 	if playing and SPARK[role] > 0.0 and level > 1.15 * _level + 0.05 and _since_spark > SPARK_PAUSE:
@@ -108,7 +125,7 @@ func show_level(delta: float, level: float, playing: bool) -> void:
 		_strike = (_strike + 1) % STRIKES
 	_level = level
 	for stroke in strokes:
-		stroke.show_activity(_activity, _spark, _strike)
+		stroke.show_activity(_activity, _spark, _strike, _calm)
 
 
 func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:
@@ -131,6 +148,7 @@ func _center_pan() -> float:
 	var sum := 0.0
 	var weight := 0.0
 	for stroke in strokes:
-		sum += stroke.pan * stroke.points.size()
-		weight += stroke.points.size()
+		var size := stroke.points.size() - stroke.gone.count(1)
+		sum += stroke.pan * size
+		weight += size
 	return sum / weight

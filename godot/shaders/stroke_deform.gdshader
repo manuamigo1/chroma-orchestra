@@ -1,29 +1,18 @@
 shader_type canvas_item;
 render_mode unshaded, blend_add;
+// Los trazos de noche: luz que se suma. En papel los pinta strokes/dry.gdshader o strokes/water.gdshader.
+#include "res://shaders/strokes/ribbon.gdshaderinc"
 
-// Deben coincidir con force_field.gd: MAX_FIELDS y falloff().
-const int MAX_FIELDS = 12;
 const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde
 
-uniform vec4 field_shape[MAX_FIELDS]; // xy = centro, z = radio, w = fuerza [0, 1]
-uniform vec2 field_drag[MAX_FIELDS];  // Desplazamiento en el centro, en píxeles
-uniform float field_twist[MAX_FIELDS]; // Giro en el centro, en radianes
-uniform float beat_pulse = 0.0;       // 1 en cada beat y decae hasta el siguiente
-
+uniform float beat_pulse = 0.0; // 1 en cada beat y decae hasta el siguiente
 uniform float hdr_gain = 2.2;
 uniform float wander = 1.0; // Con 0, solo el nervio y justo en el eje: así miden los tests la deformación
 // De qué está hecho en este bioma, en [0, 1]: borde difuso, aspereza, chispas y nitidez.
 uniform vec4 matter = vec4(0.35, 1.0, 0.7, 0.5);
 
-// Propios de cada trazo; todos comparten el material y, con él, los campos.
 instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
 instance uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
-instance uniform float brightness = 1.0;
-instance uniform float vortex_influence = 1.0; // 0 mientras se dibuja
-instance uniform float seed = 0.0;
-instance uniform float activity = 0.6; // Lo que suena su capa, en [0, 1]
-instance uniform float spark = 0.0; // Se enciende al atacar una nota y decae
-instance uniform float strike = 0.0; // Cambia en cada ataque: reparte las chispas
 
 varying float half_width;
 varying float pressure;
@@ -34,93 +23,24 @@ varying float sway; // Vaivén del cuerpo
 varying vec2 ragged; // Deshilachado de cada borde
 varying vec3 vein; // Nervio: desvío, brillo y brillo del segundo
 
-float falloff(float distance_to_field, float radius) {
-	return 1.0 - smoothstep(0.0, radius, distance_to_field);
-}
-
-// Derivada de falloff() respecto a la distancia.
-float falloff_slope(float distance_to_field, float radius) {
-	float t = min(distance_to_field / radius, 1.0);
-	return -6.0 * t * (1.0 - t) / radius;
-}
-
-float hash(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-			mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-
 // Hebras a lo ancho del trazo. Donde serían más finas que un píxel se funden en su media: si
 // no, los tramos estrechos salen punteados.
 float strands(float u, float across, float count) {
 	return mix(0.5, noise(vec2(u, across * count)), smoothstep(1.2, 3.0, half_width / count));
 }
 
-float filament(float v, float center, float width) {
-	float d = (v - center) / width;
-	return exp(-d * d);
-}
-
 void vertex() {
 	// Se deforma el eje del trazo (la misma referencia que usa la CPU) y la cinta se
 	// reconstruye perpendicular a él: así conserva su grosor en las curvas.
 	vec2 offset = CUSTOM0.xy;
-	vec2 rest = VERTEX - offset;
 	float side = sign(UV.y);
 	float curvature = CUSTOM0.z;
-	vec2 tangent = vec2(-offset.y, offset.x) * side;
-	vec2 center = rest; // Los giros se encadenan: sumados, plegarían el trazo
-	vec2 bent = tangent;
-	vec2 pull = vec2(0.0); // Los arrastres se suman
-	vec2 pull_bend = vec2(0.0);
-	heat = 0.0;
-	for (int i = 0; i < MAX_FIELDS; i++) {
-		// El índice 0 es el gesto manual; el resto, remolinos.
-		float strength = field_shape[i].w * (i == 0 ? 1.0 : vortex_influence);
-		if (strength > 0.0) {
-			float radius = field_shape[i].z;
-			vec2 from_field = rest - field_shape[i].xy;
-			float d = length(from_field);
-			float weight = falloff(d, radius) * strength;
-			heat += weight;
-			pull += field_drag[i] * weight;
-			pull_bend += field_drag[i] * falloff_slope(d, radius) * strength
-					* dot(from_field / max(d, 0.001), tangent);
-			curvature += length(field_drag[i]) * 6.0 / (radius * radius) * weight; // Cota
-			if (field_twist[i] != 0.0) {
-				// Cada punto gira alrededor del centro, menos cuanto más lejos.
-				vec2 arm = center - field_shape[i].xy;
-				d = length(arm);
-				float angle = field_twist[i] * strength * falloff(d, radius);
-				float wind = field_twist[i] * strength * falloff_slope(d, radius); // rad/px
-				mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
-				vec2 turned = turn * arm;
-				bent = turn * bent
-						+ vec2(-turned.y, turned.x) * wind * dot(arm / max(d, 0.001), bent);
-				center = field_shape[i].xy + turned;
-				// Curvatura de un radio al enrollarse, el caso más cerrado. Pasado el borde
-				// se desvanece poco a poco para que la cinta no cambie de ancho de golpe.
-				float t = d / radius;
-				float bend = t < 1.0 ? t * abs(24.0 * t - 18.0) : 6.0 * (1.0 - smoothstep(1.0, 1.4, t));
-				curvature += abs(field_twist[i]) * strength * bend / radius + wind * wind * d;
-			}
-		}
-	}
-	center += pull;
-	bent += pull_bend;
-	heat = min(heat, 1.0);
-	// Mínimo suave entre el semiancho y el radio de curvatura: sin él la cinta se
-	// pliega sobre sí misma en las curvas cerradas.
+	vec2 bent = vec2(-offset.y, offset.x) * side;
+	float reached;
+	vec2 center = bend_axis(VERTEX - offset, bent, curvature, reached);
+	heat = reached;
 	half_width = length(offset);
-	half_width *= pow(1.0 + pow(1.1 * half_width * curvature, 4.0), -0.25);
+	half_width *= fit(half_width, curvature);
 	VERTEX = center + normalize(vec2(bent.y, -bent.x)) * side * half_width * REACH;
 	UV.y = side * half_width * REACH;
 	pressure = CUSTOM0.w;

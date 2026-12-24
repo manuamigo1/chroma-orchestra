@@ -25,6 +25,17 @@ vec3 paint(vec2 p) {
 		color += star * (0.13 + 0.42 * twinkle + 0.06 * beat_pulse) * (0.85 - 0.2 * f)
 				* mix(vec3(0.50, 0.42, 0.85), vec3(0.42, 0.62, 0.90), hash(cell + 1.0));
 	}
+	vec2 last = vec2(0.0); // Tres constelaciones a tiza
+	for (int i = 0; i < 9; i++) {
+		float f = float(i);
+		vec2 at = vec2((0.06 + 0.11 * f) * aspect, 0.22 + 0.58 * hash(vec2(f, 61.0)));
+		if (i % 3 != 0) {
+			vec2 w = at - last;
+			color += vec3(0.20, 0.17, 0.38) * chalk(length(p - last - w * clamp(dot(p - last, w) / dot(w, w), 0.0, 1.0)), p) * 0.55;
+		}
+		last = at;
+		color += vec3(0.40, 0.36, 0.62) * smoothstep(3.4, 1.6, length(p - at) * height);
+	}
 	return color;
 }
 

@@ -8,7 +8,7 @@
 namespace chroma {
 
 // Lo que la forma de un trazo dice sobre cómo toca su capa. La interfaz lo mide una sola
-// vez, al soltar el lápiz; aquí solo llegan los tres valores. Los valores por defecto son
+// vez, al soltar el lápiz; aquí solo llegan estos valores. Los valores por defecto son
 // neutros: la capa suena bit a bit como si no hubiera gesto.
 struct LayerGesture {
     // Peldaños de la escala que sube o baja la capa, en [-7, 7]; 7 son una octava. Las notas
@@ -16,6 +16,9 @@ struct LayerGesture {
     int register_shift = 0;
     float time_scale = 1.0f; // 0.5 = figuras el doble de largas; 2 = el doble de rápidas
     float density = 0.5f;    // [0, 1]: 0 = esqueleto, 1 = lleno de detalle
+    // Nota pedal: una sola, grave, que no se mueve con los acordes en varias vueltas de la
+    // progresión. Mientras dure, lo demás no cuenta.
+    bool held = false;
 
     bool operator==(const LayerGesture&) const = default;
 };
@@ -49,6 +52,7 @@ inline LayerGesture limit_gesture(LayerGesture gesture, Instrument instrument) n
     LayerGesture limited;
     limited.register_shift = shift;
     limited.time_scale = scale > 0.0f && scale < 0.75f ? 0.5f : scale >= 1.5f && !bowed ? 2.0f : 1.0f;
+    limited.held = gesture.held;
     if (!std::isnan(gesture.density)) limited.density = std::clamp(gesture.density, 0.0f, 1.0f);
     return limited;
 }

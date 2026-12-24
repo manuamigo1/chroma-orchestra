@@ -1,0 +1,9 @@
+shader_type canvas_item;
+render_mode unshaded, blend_mul;
+// Acuarela: la luz atraviesa el pigmento, así que multiplica lo que hay debajo.
+#include "res://shaders/strokes/ink.gdshaderinc"
+
+void fragment() {
+	vec2 m = material(1, UV.x, UV.y);
+	COLOR = vec4(pow(tempered(), vec3(m.x * m.y * 1.02 * brightness)), 1.0);
+}

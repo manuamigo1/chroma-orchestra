@@ -1,28 +1,37 @@
 extends Control
 ## Tira de biomas, sobre la barra, con una tarjeta por cada uno. Se abre y se cierra con un muelle; si las tarjetas no
-## caben, se desplaza arrastrando o con la rueda. Se pliega sola tras la bienvenida y al empezar
-## a pintar, para dejar libre el lienzo. Solo muestra el estado que le dan y avisa
-## del bioma elegido: quien manda es el motor.
+## caben, se desplaza arrastrando o con la rueda. Se pliega al empezar a pintar, para dejar libre el
+## lienzo. La primera tarjeta vuelve a la portada. Solo muestra el estado que le dan y avisa del bioma
+## elegido: quien manda es el motor.
 
 signal biome_chosen(biome: SceneLibrary.Biome)
+signal cover_chosen
 signal toggled(open: bool)
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
+const IconButton := preload("res://ui/icon_button.gd")
+const PaperSheet := preload("res://ui/paper_sheet.gd")
 
-const HEIGHT := 186.0
-const MARGIN := 24.0 # Del panel a las tarjetas
-const GAP := 18.0
+const HEIGHT := 128.0
+const MARGIN := 14.0 # Del panel a las tarjetas
+const GAP := 6.0
 const SCREEN_MARGIN := 12.0
 const DRAG_START := 10.0 # px; menos es el temblor del lápiz al tocar
 const WHEEL_STEP := 90.0
 const EDGE_FADE := 60.0
 const BEATS_PER_BAR := 4.0
-const FOLD_PAUSE := 0.8 # s que se queda abierta tras aterrizar la criatura
 
 @export var font: Font
 
 var is_open := false
+var night := 0.0: ## La piel: 0 papel, 1 noche
+	set(value):
+		night = value
+		if is_node_ready():
+			_sheet.night = value
+			_cover.night = value
+			_cover_name.add_theme_color_override("font_color", PaperSheet.ink_at(value))
 
 var _cards: Array[SceneCard] = []
 var _opening := 0.0 # 0 cerrada, 1 abierta; el muelle puede pasarse un poco
@@ -31,8 +40,6 @@ var _scroll := 0.0
 var _scroll_target := 0.0
 var _active := -1
 var _pending := -1
-var _awaited: SceneCard # Su sitio sigue vacío: viene volando desde la bienvenida
-var _fold_left := INF # s hasta plegarse sola
 var _queued_from := 0.0
 var _queued_to := 0.0
 
@@ -43,7 +50,10 @@ var _dragging := false
 var _press_x := 0.0
 var _press_scroll := 0.0
 
-@onready var _panel: ColorRect = $Panel
+@onready var _panel: Control = $Panel
+@onready var _sheet: PaperSheet = $Panel/Sheet
+@onready var _cover: IconButton = $Panel/Track/Cover
+@onready var _cover_name: Label = $Panel/Track/Cover/Name
 @onready var _track: Control = $Panel/Track
 
 
@@ -51,6 +61,7 @@ func _ready() -> void:
 	visible = false
 	_track.gui_input.connect(_on_track_input)
 	_track.mouse_exited.connect(func() -> void: _hovered = null)
+	_cover.pressed.connect(cover_chosen.emit)
 
 
 func setup(biomes: Array[SceneLibrary.Biome]) -> void:
@@ -73,33 +84,13 @@ func toggle() -> void:
 	var filter := MOUSE_FILTER_STOP if is_open else MOUSE_FILTER_IGNORE
 	_panel.mouse_filter = filter
 	_track.mouse_filter = filter
-	_fold_left = INF
 	toggled.emit(is_open)
 
 
-## El lienzo entero para pintar. Si la elegida aún viene volando, espera a que llegue.
+## El lienzo entero para pintar.
 func fold() -> void:
-	if _awaited != null:
-		_fold_left = 0.0
-	elif is_open:
+	if is_open:
 		toggle()
-
-
-## Con la bienvenida: enseña dónde vive la elegida y, en cuanto llega, se pliega.
-func await_landing(biome: SceneLibrary.Biome) -> void:
-	_awaited = _card_of(biome.scenes[0])
-	_fold_left = FOLD_PAUSE
-
-
-func landing_center() -> Vector2:
-	return _awaited.get_global_rect().get_center() if _awaited != null else Vector2.ZERO
-
-
-func land(flown: SceneCard) -> void:
-	if _awaited != null:
-		_awaited.take_over(flown)
-		_awaited.celebrate()
-	_awaited = null
 
 
 ## Centro en pantalla de la tarjeta de una escena.
@@ -122,18 +113,13 @@ func update(delta: float, beat: float, playing: bool, active: int, pending: int)
 	if not visible:
 		return
 
-	if _awaited == null and is_open:
-		_fold_left -= delta
-		if _pressed_here:
-			_fold_left = INF # La está usando: ya la cerrará
-		elif _fold_left <= 0.0:
-			toggle()
 	_move(delta)
 	var phase := fposmod(beat, 1.0) if playing else -1.0
 	var progress := clampf(inverse_lerp(_queued_from, _queued_to, beat), 0.0, 1.0)
 	for card in _cards:
 		card.hovered = card == _hovered and not _dragging
 		card.pressed = card == _pressed and card == _hovered and not _dragging
+		card.night = night
 		card.is_active = card.biome.scenes.has(_active)
 		card.is_queued = card.biome.scenes.has(_pending)
 		if card.visible:
@@ -157,23 +143,22 @@ func _move(delta: float) -> void:
 	_panel.size = Vector2(width, HEIGHT)
 	_panel.position = Vector2((size.x - width) * 0.5, (1.0 - _opening) * 34.0)
 	_track.size = Vector2(width - 6.0, HEIGHT)
-	var shown := clampf(_opening * 1.2, 0.0, 1.0)
-	_panel.material.set_shader_parameter("quad_size", _panel.size)
-	_panel.material.set_shader_parameter("fade", shown)
+	_panel.modulate.a = clampf(_opening * 1.2, 0.0, 1.0)
 
 	var furthest := _max_scroll()
 	if not _dragging:
 		_scroll_target = clampf(_scroll_target, 0.0, furthest)
 	_scroll = lerpf(_scroll, _scroll_target, 1.0 - exp(-16.0 * delta))
+	_cover.position = Vector2(MARGIN - _scroll - _track.position.x, MARGIN - 2.0)
 	for i in _cards.size():
 		var card := _cards[i]
 		var x := _card_x(i) - _scroll - _track.position.x
 		# Se abren en abanico, una detrás de otra.
-		var late := (1.0 - minf(_opening, 1.15)) * (16.0 + 9.0 * minf(i, 12))
-		card.position = Vector2(x, MARGIN + late)
+		var late := (1.0 - minf(_opening, 1.15)) * (12.0 + 5.0 * minf(i, 12))
+		card.position = Vector2(x, MARGIN - 2.0 + late)
 		var edge := minf(x + SceneCard.SIZE.x, _track.size.x - x) / EDGE_FADE
 		card.fade = clampf(_opening * 1.6 - 0.08 * minf(i, 7), 0.0, 1.0) * clampf(edge, 0.0, 1.0)
-		card.visible = card.fade > 0.0 and card != _awaited
+		card.visible = card.fade > 0.0
 
 
 func _content_width() -> float:
@@ -182,7 +167,7 @@ func _content_width() -> float:
 
 ## Dentro del panel, sin desplazar.
 func _card_x(index: int) -> float:
-	return MARGIN + index * (SceneCard.SIZE.x + GAP)
+	return MARGIN + (index + 1) * (SceneCard.SIZE.x + GAP)
 
 
 func _max_scroll() -> float:
@@ -204,10 +189,9 @@ func _card_of(id: int) -> SceneCard:
 	return null
 
 
-## Incluye el nombre, que también se puede tocar.
 func _card_at(pos: Vector2) -> SceneCard:
 	for card in _cards:
-		if card.visible and Rect2(card.position, SceneCard.SIZE + Vector2(0.0, 38.0)).grow(4.0).has_point(pos):
+		if card.visible and Rect2(card.position, SceneCard.SIZE).grow(3.0).has_point(pos):
 			return card
 	return null
 

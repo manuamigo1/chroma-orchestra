@@ -1,18 +1,19 @@
 extends Control
-## Tarjeta de un bioma. La criatura duerme en reposo, se despierta al acercar el lápiz,
-## salta con el pulso mientras espera en cola y se mece mientras suena una escena suya.
-## El dibujo es de shaders/scenes/; aquí solo se anima. El ratón lo gestiona quien la muestra:
-## scene_strip.gd o, ampliada, welcome.gd. En pequeño y sin nombre, es el botón de la barra.
+## Un bioma en la tira: su criatura y su nombre. Duerme en reposo, se despierta al acercar el lápiz, salta con el
+## pulso mientras espera en cola y se mece mientras suena una escena suya. El ratón lo gestiona scene_strip.gd.
+## Sin fuente, va sin nombre: así es el botón de la barra.
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
+const Creature := preload("res://ui/creature.gd")
+const PaperSheet := preload("res://ui/paper_sheet.gd")
 
-const SIZE := Vector2(104.0, 116.0)
-const QUAD := Vector2(188.0, 202.0) # Con sitio para el rebote, el anillo y el resplandor
-const TITLE_CENTER := 139.0 # Desde el borde superior de la tarjeta
+const SIZE := Vector2(92.0, 104.0)
+const UNIT := 29.0 # px de la criatura
+const BODY := Vector2(46.0, 42.0) # Su centro
+const TITLE_BASE := 93.0
 const TITLE_SIZE := 14
-const TITLE_INK := Color("1a1330")
 
-const HOVER_SCALE := 1.07
+const HOVER_SCALE := 1.12
 const PRESSED_SCALE := 0.90
 const SPRING := 520.0
 const SPRING_DAMPING := 15.0
@@ -22,62 +23,42 @@ const MAX_STEP := 1.0 / 60.0 # s; un tirón de fotogramas no debe disparar el mu
 var biome: SceneLibrary.Biome
 var hovered := false
 var pressed := false
-var peeking := false ## Abre los ojos sin que nadie se acerque
 var is_active := false
 var is_queued := false
 var fade := 1.0 ## Al abrir la tira y en sus bordes
+var night := 0.0
 
-var _material := ShaderMaterial.new()
-var _title := Control.new()
+var _creature := Creature.new()
 var _font: Font
-var _pill := StyleBoxFlat.new()
-
 var _zoom := 1.0
 var _hover := 0.0
 var _active := 0.0
 var _queued := 0.0
 var _flash := 0.0
-var _eyes := 0.0
 var _scale := 1.0
 var _speed := 0.0
-var _clock := randf_range(0.0, 60.0)
-var _blink := randf_range(0.5, 4.0)
-var _shown_title := Vector4(-1.0, 0.0, 0.0, 0.0)
+var _progress := 0.0
 
 
-## Sin fuente, la tarjeta va sin nombre.
 func setup(shown: SceneLibrary.Biome, font: Font) -> void:
 	biome = shown
 	_font = font
 	size = SIZE
 	mouse_filter = MOUSE_FILTER_IGNORE
-	_material.shader = biome.shader
-	material = _material
-	_material.set_shader_parameter("quad_size", QUAD)
-	for part: String in ["body", "shade", "sky_top", "sky_bottom"]:
-		var color: Color = biome.get(part)
-		_material.set_shader_parameter(part, Vector3(color.r, color.g, color.b))
-	_material.set_shader_parameter("flower_seed", biome.flower_seed)
-	_material.set_shader_parameter("petals", biome.petals)
-	_pill.anti_aliasing = true
-	_title.mouse_filter = MOUSE_FILTER_IGNORE
-	if font != null:
-		_title.draw.connect(_draw_title)
-	add_child(_title)
+	_creature.setup(biome, UNIT)
+	add_child(_creature)
 
 
 func set_zoom(zoom: float) -> void:
 	_zoom = zoom
 	size = SIZE * zoom
-	pivot_offset = 0.5 * size
-	queue_redraw()
-	_title.queue_redraw()
 
 
-## Sigue donde iba otra tarjeta de la misma criatura, que deja de verse.
-func take_over(other: Control) -> void:
-	for state: String in ["_hover", "_active", "_queued", "_flash", "_eyes", "_scale", "_speed", "_clock", "_blink"]:
-		set(state, other.get(state))
+## Sigue donde iba otra criatura igual, que deja de verse.
+func take_over(clock: float) -> void:
+	_creature.take_over(clock)
+	_hover = 1.0
+	_active = 1.0
 
 
 ## La escena acaba de entrar.
@@ -88,13 +69,11 @@ func celebrate() -> void:
 
 ## `beat_phase` va de 0 a 1 dentro del beat; negativo si el reloj está parado.
 func animate(delta: float, beat_phase: float, progress: float) -> void:
-	var awake := maxf(maxf(_hover, _active), _queued)
-	_hover = _approach(_hover, hovered or peeking, 11.0, delta)
+	_hover = _approach(_hover, hovered, 11.0, delta)
 	_active = _approach(_active, is_active, 9.0, delta)
 	_queued = _approach(_queued, is_queued, 14.0, delta)
-	_flash *= exp(-4.0 * delta)
-	_clock += delta * (0.45 + 0.75 * awake)
-
+	_flash *= exp(-2.5 * delta)
+	_progress = progress
 	var target := PRESSED_SCALE if pressed else (HOVER_SCALE if hovered else 1.0)
 	var left := minf(delta, 0.1)
 	while left > 0.0:
@@ -103,59 +82,39 @@ func animate(delta: float, beat_phase: float, progress: float) -> void:
 		_scale += _speed * step
 		left -= step
 
-	_blink -= delta
-	if _blink < -0.16:
-		_blink = randf_range(1.8, 4.8)
-	var closing := _blink < 0.0
-	_eyes = _approach(_eyes, awake > 0.4 and not closing, 40.0 if closing else 16.0, delta)
-
 	var hop := 0.0
 	var landing := 0.0
 	if beat_phase >= 0.0:
 		hop = sin(PI * minf(beat_phase * 1.35, 1.0))
 		landing = exp(-pow((beat_phase - 0.86) / 0.10, 2.0))
-	var height := 0.05 * _active * (1.0 - _queued) + 0.15 * _queued
-	var breath := sin(_clock * 1.7) * (1.0 - awake)
-
-	_material.set_shader_parameter("card_half", SIZE * 0.5 * _scale)
-	_material.set_shader_parameter("clock", _clock)
-	_material.set_shader_parameter("hover", _hover)
-	_material.set_shader_parameter("active", _active)
-	_material.set_shader_parameter("queued", _queued)
-	_material.set_shader_parameter("progress", progress)
-	_material.set_shader_parameter("beat_pulse", exp(-2.6 * beat_phase) if beat_phase >= 0.0 else 0.0)
-	_material.set_shader_parameter("flash", _flash)
-	_material.set_shader_parameter("eyes", _eyes)
-	_material.set_shader_parameter("jump", hop * height + 0.012 * breath)
-	_material.set_shader_parameter("squash",
-			1.0 + (0.49 * hop - 1.1 * landing) * height + 0.018 * breath + 0.02 * _speed)
-	_material.set_shader_parameter("fade", fade)
-
-	var title := Vector4(_active * (1.0 - _queued), maxf(_hover, _queued), fade, 0.0)
-	if not title.is_equal_approx(_shown_title):
-		_shown_title = title
-		_title.queue_redraw()
+	var height := 0.08 * _active * (1.0 - _queued) + 0.26 * _queued
+	_creature.awake = maxf(maxf(_hover, _active), _queued)
+	_creature.joy = maxf(_flash, _queued)
+	_creature.look = ((get_local_mouse_position() - BODY * _zoom) / 160.0).limit_length()
+	_creature.unit = UNIT * _zoom * _scale
+	_creature.position = (BODY - Vector2(0.0, hop * height * UNIT)) * _zoom
+	_creature.squash = 1.0 + (0.30 * hop - 0.70 * landing) * height + 0.015 * sin(1.4 * _creature.clock())
+	_creature.fade = fade
+	_creature.animate(delta)
+	queue_redraw()
 
 
 func _draw() -> void:
-	# El color no importa: lo pone el shader.
-	draw_rect(Rect2((SIZE - QUAD) * 0.5 * _zoom, QUAD * _zoom), Color.WHITE)
-
-
-func _draw_title() -> void:
-	var selected := _shown_title.x
-	var letters := roundi(TITLE_SIZE * _zoom)
-	var width := _font.get_string_size(biome.title, HORIZONTAL_ALIGNMENT_LEFT, -1, letters).x
-	var box := Rect2((SIZE.x * 0.5 - 11.0) * _zoom - width * 0.5, (TITLE_CENTER - 12.0) * _zoom,
-			width + 22.0 * _zoom, 24.0 * _zoom)
-	_pill.set_corner_radius_all(roundi(12.0 * _zoom))
-	_pill.bg_color = Color(biome.body, selected * fade)
-	_title.draw_style_box(_pill, box)
-	var ink := Color(1.0, 1.0, 1.0, 0.62 + 0.38 * _shown_title.y).lerp(TITLE_INK, selected)
-	ink.a *= fade
-	var baseline := TITLE_CENTER * _zoom + (_font.get_ascent(letters) - _font.get_descent(letters)) * 0.5
-	_title.draw_string(_font, Vector2(box.position.x + 11.0 * _zoom, baseline), biome.title,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, letters, ink)
+	if _font == null or fade <= 0.0:
+		return
+	var ink := PaperSheet.ink_at(night)
+	if _active > 0.01: # El que suena, sobre una pincelada
+		PaperSheet.paint(self, Rect2(Vector2.ZERO, SIZE).grow(-1.0), 20.0, biome.scenes[0], night,
+				Color(PaperSheet.shade(PaperSheet.PICKED, night), _active), fade)
+	if _queued > 0.01: # Un trazo de lápiz que se cierra al llegar el compás
+		var ring := PackedVector2Array()
+		for i in 49:
+			var a := i / 48.0
+			ring.append(BODY + Vector2.from_angle(-PI * 0.5 + TAU * a * _progress) * (39.0 + 0.8 * sin(a * 17.0)))
+		draw_polyline(ring, Color(ink, 0.85 * _queued * fade), 2.4, true)
+	var width := _font.get_string_size(biome.title, HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE).x
+	draw_string(_font, Vector2(0.5 * (SIZE.x - width), TITLE_BASE), biome.title, HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE,
+			Color(ink, (0.78 + 0.22 * maxf(_active, _hover)) * fade))
 
 
 static func _approach(value: float, on: bool, speed: float, delta: float) -> float:

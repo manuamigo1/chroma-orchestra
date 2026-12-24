@@ -1,0 +1,246 @@
+extends RefCounted
+## Una forma del paisaje mudo: mancha, cielo, colina, hierba o silueta. Como los trazos musicales, es un
+## objeto vectorial, pero no suena: no conoce el puente de audio ni tiene capa. Aquí está su geometría;
+## el color lo pone shaders/landscape.gdshader según el fondo.
+
+enum Tool { BLOT, SKY, HILL, GRASS, FIGURE }
+
+const TITLES: Array[String] = ["Mancha", "Cielo", "Colina", "Hierba", "Silueta"]
+const NATURAL_COLOR: Array[int] = [0, 0, 1, 2, 3] # Cuál de los cuatro pigmentos le va de entrada
+
+const MIN_STEP := 4.0 # px entre dos puntos
+const CLOSED_STEP := 6.0 # Lo mismo en las formas que se rellenan
+const MIN_LENGTH := 40.0 # Menos es un roce, salvo en mancha y cielo
+const FOLLOW := 0.8
+const PRESSURE_FOLLOW := 0.4
+const BLOT_RADIUS := Vector2(5.0, 74.0) # Según la presión
+const SKY_RADIUS := Vector2(40.0, 165.0)
+const SKY_STRETCH := Vector2(1.25, 0.80)
+const GRASS_HEIGHT := Vector2(12.0, 92.0)
+const SKY_STEP := 14.0 # px entre dos pasadas
+const BLADE_STEP := 2.6
+const ROOM := 26.0 # px de aire: el borde se corre al pintarlo
+const FLANK := 0.34 # Lo que se abre la falda de una colina, por px de altura
+
+var tool := Tool.BLOT
+var color := 0 ## De los cuatro pigmentos del fondo
+var seed_value := randf() * 50.0
+var points := PackedVector2Array()
+var pressures := PackedFloat32Array()
+
+var _screen := Vector2.ONE
+var _box := Rect2()
+var _stamps := PackedVector3Array() # Mancha y cielo: centro y radio
+var _blades := PackedVector2Array() # Hierba: triángulos
+var _stems := PackedVector2Array() # Y pie y punta de cada brizna, para la goma
+var _bodies: Array[PackedVector2Array] = [] # Colina y silueta: contornos sin cruces
+var _walked := 0.0
+
+
+func _init(kind: Tool, pigment: int, screen: Vector2) -> void:
+	tool = kind
+	color = pigment
+	_screen = screen
+
+
+func extend_to(pos: Vector2, pressure: float) -> bool:
+	if points.is_empty():
+		points.append(pos)
+		pressures.append(pressure)
+		_box = Rect2(pos, Vector2.ZERO)
+		if tool <= Tool.SKY:
+			_stamp(pos, pressure)
+		return true
+	var distance := points[-1].distance_to(pos)
+	if distance < (CLOSED_STEP if tool in [Tool.HILL, Tool.FIGURE] else MIN_STEP):
+		return false
+	var from := points[-1]
+	var pressed := pressures[-1]
+	points.append(from.lerp(pos, FOLLOW))
+	pressures.append(lerpf(pressed, pressure, PRESSURE_FOLLOW))
+	_walked += from.distance_to(points[-1])
+	_grow(from, pressed, points[-1], pressures[-1])
+	return true
+
+
+func is_long_enough() -> bool:
+	return tool <= Tool.SKY or _walked > MIN_LENGTH
+
+
+## La pantalla ha cambiado: las colinas siguen llegando hasta abajo.
+func fit(screen: Vector2) -> void:
+	_screen = screen
+	if tool == Tool.HILL:
+		_close()
+
+
+## Lo que ocupa en pantalla, con el aire que necesita su borde.
+func area() -> Rect2:
+	var full := _box.grow(ROOM).intersection(Rect2(Vector2.ZERO, _screen))
+	return Rect2(full.position.floor(), full.size.ceil().max(Vector2.ONE))
+
+
+## Pinta la máscara en `canvas`: blanco donde hay forma.
+func draw_mask(canvas: CanvasItem, soft: Texture2D) -> void:
+	match tool:
+		Tool.BLOT:
+			for stamp in _stamps:
+				canvas.draw_circle(Vector2(stamp.x, stamp.y), stamp.z, Color.WHITE)
+		Tool.SKY:
+			for i in _stamps.size():
+				var stamp := _stamps[i]
+				var reach := stamp.z * SKY_STRETCH
+				# Cada pasada pone poco: entre todas llegan casi a cubrir, como un aerógrafo.
+				var passes := maxf(2.0 * reach.x / SKY_STEP * 0.6, 1.0)
+				var amount := 0.5 if i == 0 else 1.0 - pow(0.06, 1.0 / passes)
+				canvas.draw_texture_rect(soft, Rect2(Vector2(stamp.x, stamp.y) - reach, 2.0 * reach), false, Color(1, 1, 1, amount))
+		Tool.GRASS:
+			if not _blades.is_empty():
+				RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), PackedInt32Array(range(_blades.size())),
+						_blades, PackedColorArray([Color.WHITE]))
+		_:
+			var top := _box.position.y
+			var drop := maxf(_screen.y - top, 1.0)
+			for body in _bodies:
+				var shades := PackedColorArray()
+				for point in body: # El pigmento se aclara hacia abajo
+					shades.append(Color(1.0, lerpf(1.0, 0.08, clampf((point.y - top) / drop, 0.0, 1.0)), 0.0))
+				canvas.draw_polygon(body, shades)
+
+
+
+## ¿Hay forma a menos de `radius` de ahí?
+func touches(pos: Vector2, radius: float) -> bool:
+	if not _box.grow(radius).has_point(pos):
+		return false
+	match tool:
+		Tool.BLOT, Tool.SKY:
+			for stamp in _stamps:
+				var to := pos - Vector2(stamp.x, stamp.y)
+				# El cielo se desvanece hacia fuera: cuenta donde se ve.
+				if (to.length() < stamp.z + radius if tool == Tool.BLOT
+						else (to / SKY_STRETCH).length() < 0.8 * stamp.z + radius):
+					return true
+		Tool.GRASS:
+			for i in range(0, _stems.size(), 2):
+				if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, _stems[i], _stems[i + 1])) < radius:
+					return true
+		_:
+			for body in _bodies:
+				if Geometry2D.is_point_in_polygon(pos, body):
+					return true
+				for i in body.size():
+					if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, body[i - 1], body[i])) < radius:
+						return true
+	return false
+
+
+func _grow(from: Vector2, pressed: float, to: Vector2, pressure: float) -> void:
+	var distance := from.distance_to(to)
+	match tool:
+		Tool.BLOT, Tool.SKY:
+			var steps := maxi(ceili(distance / (5.0 if tool == Tool.BLOT else SKY_STEP)), 1)
+			if tool == Tool.SKY and distance < SKY_STEP: # Las pasadas se reparten por distancia, no por muestra
+				var last := Vector2(_stamps[-1].x, _stamps[-1].y)
+				if last.distance_to(to) < SKY_STEP:
+					return
+			for i in range(1, steps + 1):
+				var t := float(i) / steps
+				_stamp(from.lerp(to, t), lerpf(pressed, pressure, t))
+		Tool.GRASS:
+			var lean_to := clampf((to.x - from.x) / 12.0, -1.0, 1.0)
+			for i in maxi(roundi(distance / BLADE_STEP), 1):
+				_blade(from.lerp(to, float(i) / maxf(distance / BLADE_STEP, 1.0)), pressure, lean_to)
+		_:
+			_close()
+
+
+func _stamp(pos: Vector2, pressure: float) -> void:
+	var margins := BLOT_RADIUS if tool == Tool.BLOT else SKY_RADIUS
+	var radius := lerpf(margins.x, margins.y, _felt(pressure))
+	_stamps.append(Vector3(pos.x, pos.y, radius))
+	var reach := radius * (SKY_STRETCH if tool == Tool.SKY else Vector2.ONE)
+	_box = _box.merge(Rect2(pos - reach, 2.0 * reach))
+
+
+func _blade(root: Vector2, pressure: float, lean_to: float) -> void:
+	var n := _stems.size() * 0.5 + seed_value * 31.0
+	root.y += 6.0 * _chance(n)
+	var height := lerpf(GRASS_HEIGHT.x, GRASS_HEIGHT.y, _felt(pressure)) * (0.5 + 0.75 * _chance(n * 1.7))
+	var lean := (lean_to * 0.32 + (_chance(n * 2.3) - 0.5) * 0.75) * height
+	var width := 1.5 + 0.034 * height
+	var tip := root + Vector2(lean, -height)
+	var before: Array[Vector2] = [root - Vector2(width, 0.0), root + Vector2(width, 0.0)]
+	for i in range(1, 6): # Los dos bordes, dos curvas que se juntan en la punta
+		var t := i / 5.0
+		var left := _bezier(root - Vector2(width, 0.0), root + Vector2(-0.4 * width + 0.22 * lean, -0.62 * height), tip, t)
+		var right := _bezier(root + Vector2(width, 0.0), root + Vector2(0.9 * width + 0.30 * lean, -0.55 * height), tip, t)
+		_blades.append_array([before[0], before[1], left, before[1], right, left])
+		before = [left, right]
+	_stems.append(root)
+	_stems.append(tip)
+	_box = _box.merge(Rect2(minf(root.x, tip.x) - width, tip.y, absf(lean) + 2.0 * width, height + 2.0))
+
+
+## Cierra el contorno: la silueta, sobre sí misma; la colina, bajando hasta el suelo por los dos lados.
+func _close() -> void:
+	var line := points
+	if tool == Tool.HILL:
+		line = _down_to_ground()
+	if line.size() < 3:
+		return
+	var smooth := PackedVector2Array([line[0]])
+	for i in range(1, line.size() - 1):
+		var start := smooth[-1]
+		var middle := 0.5 * (line[i] + line[i + 1])
+		smooth.append(_bezier(start, line[i], middle, 0.5))
+		smooth.append(middle)
+	smooth.append(line[-1])
+	_bodies.clear()
+	# Un contorno que se cruza no se puede rellenar tal cual: se separa en partes sin cruces, y los huecos
+	# que deja una lazada cuentan como forma. Al repasar el contorno, unir deja en blanco lo que se rodea dos
+	# veces; ensanchar una pizca, no: entre los dos lo llenan todo.
+	var parts := Geometry2D.merge_polygons(smooth, PackedVector2Array())
+	parts.append_array(Geometry2D.offset_polygon(smooth, 0.1))
+	for part in parts:
+		if not Geometry2D.is_polygon_clockwise(part) and not Geometry2D.triangulate_polygon(part).is_empty():
+			_bodies.append(part)
+	_box = Rect2(line[0], Vector2.ZERO)
+	for point in line:
+		_box = _box.expand(point)
+
+
+func _down_to_ground() -> PackedVector2Array:
+	var top := points.duplicate()
+	if top[0].x > top[-1].x:
+		top.reverse()
+	var ground := _screen.y + 30.0
+	var line := PackedVector2Array()
+	var start := top[0]
+	var end := top[-1]
+	if start.x > 30.0:
+		for i in 13:
+			var t := i / 12.0
+			line.append(Vector2(start.x - (_screen.y - start.y) * FLANK * pow(1.0 - t, 1.6), lerpf(ground, start.y, pow(t, 0.75))))
+	else:
+		line.append_array([Vector2(-30.0, ground), Vector2(-30.0, start.y)])
+	line.append_array(top)
+	if end.x < _screen.x - 30.0:
+		for i in range(1, 13):
+			var t := i / 12.0
+			line.append(Vector2(end.x + (_screen.y - end.y) * FLANK * pow(t, 1.6), lerpf(end.y, ground, 1.0 - pow(1.0 - t, 0.75))))
+	else:
+		line.append_array([Vector2(_screen.x + 30.0, end.y), Vector2(_screen.x + 30.0, ground)])
+	return line
+
+
+static func _felt(pressure: float) -> float:
+	return pow(clampf(pressure, 0.0, 1.0), 0.84)
+
+
+static func _chance(n: float) -> float:
+	return fposmod(sin(n * 127.1 + 311.7) * 43758.5453, 1.0)
+
+
+static func _bezier(a: Vector2, b: Vector2, c: Vector2, t: float) -> Vector2:
+	return a.lerp(b, t).lerp(b.lerp(c, t), t)

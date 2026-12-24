@@ -1,0 +1,10 @@
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+// Carboncillo, plumilla, lápiz y gouache: tapan lo que hay debajo.
+#include "res://shaders/strokes/ink.gdshaderinc"
+
+void fragment() {
+	vec2 m = material(int(medium), UV.x, UV.y);
+	float a = max(m.x, splash(UV.x, UV.y)) * brightness;
+	COLOR = vec4(pow(tempered(), vec3(m.y)) * a, a);
+}

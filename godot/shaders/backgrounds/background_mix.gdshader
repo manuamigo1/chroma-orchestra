@@ -1,45 +1,42 @@
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
-// El fondo que se ve: los dos biomas, que llegan a baja resolución, más la viñeta y el sustrato
-// a resolución completa. El nuevo entra como tinta en agua desde `origin`.
+// El fondo de noche que se ve: los dos biomas, que llegan a baja resolución, el paisaje pintado y, encima,
+// la viñeta y el sustrato a resolución completa.
+#include "res://shaders/noise.gdshaderinc"
+#include "res://shaders/reveal.gdshaderinc"
 
-uniform sampler2D before : filter_linear, repeat_disable;
+uniform sampler2D before : filter_linear, repeat_disable; // En lineal
 uniform sampler2D after : filter_linear, repeat_disable;
-uniform vec2 size = vec2(1152.0, 648.0); // px
-uniform vec2 origin = vec2(0.5, 1.0); // En UV
-uniform float wave = 1.0; // 0 = solo el anterior, 1 = solo el nuevo
-uniform float level = 1.0;
+uniform sampler2D land_before : filter_linear, repeat_disable; // En sRGB, premultiplicado
+uniform sampler2D land_after : filter_linear, repeat_disable;
+uniform sampler2D land_live : filter_linear, repeat_disable; // La forma que se está dibujando
+uniform float live = 0.0;
+uniform float shown = 1.0; // Como en canvas_day
+uniform float clock = 0.0;
 
-float hash(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-			mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+vec3 over(vec3 c, vec4 paint) {
+	return paint.a > 0.0 ? to_linear(clamp(paint.rgb + to_srgb(c) * (1.0 - paint.a), 0.0, 1.0)) : c;
 }
 
 void fragment() {
-	vec3 color;
-	if (wave >= 1.0) {
-		color = texture(after, UV).rgb;
-	} else {
-		vec2 p = UV * vec2(size.x / size.y, 1.0);
-		float ink = 0.60 * noise(p * 2.2) + 0.30 * noise(p * 5.1 + 7.0) + 0.10 * noise(p * 11.0);
-		float front = smoothstep(0.0, 0.45, wave * 1.85 - 0.05 - 0.75 * length(UV - origin) - 0.35 * ink);
-		color = mix(texture(before, UV).rgb, texture(after, UV).rgb, front);
+	vec2 px = UV * size;
+	vec2 lean = UV + (vec2(noise(px * 0.0042 + vec2(clock * 0.17, 0.0)), noise(px * 0.0042 + vec2(40.0, clock * 0.14))) - 0.5) * 3.2 / size;
+	float f = shown < 0.5 ? 0.0 : (shown > 1.5 ? 1.0 : front(UV));
+	vec3 color = vec3(0.0);
+	if (f > 0.0) {
+		color = over(texture(after, UV).rgb, texture(land_after, lean));
+		if (live > 0.5) {
+			color = over(color, texture(land_live, lean));
+		}
+	}
+	if (f < 1.0) {
+		color = mix(over(texture(before, UV).rgb, texture(land_before, lean)), color, f);
 	}
 	vec2 q = UV - 0.5;
 	float light = 1.0 - 0.75 * dot(q, q);
 	// Sustrato: fibra y grano fijos, como un papel oscuro.
-	vec2 px = floor(UV * size);
 	float fibre = noise(px * mat2(vec2(0.10, 0.31), vec2(-0.42, 0.13)))
 			+ noise(px * mat2(vec2(0.26, -0.07), vec2(0.10, 0.32)));
-	light *= 1.0 + 0.09 * (fibre - 1.0) + 0.15 * (hash(px) - 0.5);
-	COLOR = vec4(color * pow(light, 2.2) * level, 1.0); // Las proporciones son de sRGB; esto es lineal
+	light *= 1.0 + 0.09 * (fibre - 1.0) + 0.15 * (hash(floor(px)) - 0.5);
+	COLOR = vec4(color * pow(light, 2.2), 1.0); // Las proporciones son de sRGB; esto es lineal
 }

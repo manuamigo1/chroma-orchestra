@@ -28,7 +28,7 @@ func _check_bridge() -> void:
 	for id in 12: # Todas las capas, con los cinco patrones
 		_check(audio.add_stroke(id, id % 5, id / 5.5 - 1.0), "add_stroke %d" % id)
 		audio.touch_layer(id)
-		audio.set_layer_gesture(id, id - 5, [0.5, 1.0, 2.0][id % 3], id / 11.0)
+		audio.set_layer_gesture(id, id - 5, [0.5, 1.0, 2.0][id % 3], id / 11.0, id % 4 == 0)
 		audio.set_layer_pan(id, 0.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
 	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, casi inaudible

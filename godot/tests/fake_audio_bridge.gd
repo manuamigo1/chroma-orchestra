@@ -13,6 +13,7 @@ class Layer:
 	var register_shift := 0
 	var time_scale := 1.0
 	var density := 0.5
+	var held := false
 	var gestures := 0 # Veces que ha recibido uno
 
 var layers := {} # layer_id -> Layer
@@ -73,7 +74,7 @@ func touch_layer(id: int) -> void:
 	touched += 1
 
 
-func set_layer_gesture(id: int, register_shift: int, time_scale: float, density: float) -> void:
+func set_layer_gesture(id: int, register_shift: int, time_scale: float, density: float, held := false) -> void:
 	if (not layers.has(id) or absi(register_shift) > 7 or time_scale not in [0.5, 1.0, 2.0]
 			or density < 0.0 or density > 1.0):
 		errors += 1
@@ -82,6 +83,7 @@ func set_layer_gesture(id: int, register_shift: int, time_scale: float, density:
 	layer.register_shift = register_shift
 	layer.time_scale = time_scale
 	layer.density = density
+	layer.held = held
 	layer.gestures += 1
 
 

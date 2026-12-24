@@ -6,6 +6,7 @@ extends Node2D
 
 const ForceField := preload("res://scripts/force_field.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
+const CanvasBackground := preload("res://scripts/canvas_background.gd")
 
 const MAX_VORTICES := ForceField.MAX_FIELDS - 1 # El campo 0 es el gesto manual
 const GRAB_DISTANCE := 32.0 # px desde el núcleo
@@ -15,11 +16,12 @@ signal added(vortex: VortexField)
 signal removed(vortex: VortexField)
 signal rejected ## No caben más
 
-@export var marker_material: ShaderMaterial
+@export var marker_material: ShaderMaterial ## De noche, luz
+@export var ink_material: ShaderMaterial ## En papel, lápiz
 
 var fields: Array[VortexField] = [] ## Incluye los que aún se están apagando
 
-var _markers := {} # VortexField -> ColorRect
+var _markers := {} # VortexField -> [ColorRect, ColorRect]: de noche y en papel
 var _held: VortexField
 var _is_new := false # El contacto que lo creó sigue apoyado
 var _dragging := false
@@ -30,18 +32,16 @@ var _grab_offset := Vector2.ZERO
 func update(delta: float, beat: float) -> void:
 	for vortex: VortexField in fields.duplicate():
 		vortex.update(delta, beat)
-		var marker: ColorRect = _markers[vortex]
 		if vortex.is_gone():
-			fields.erase(vortex)
-			_markers.erase(vortex)
-			marker.queue_free()
+			_drop(vortex)
 			continue
-		marker.size = Vector2.ONE * 2.0 * vortex.radius
-		marker.position = vortex.position - marker.size * 0.5
-		marker.set_instance_shader_parameter(&"spin", vortex.spin)
-		marker.set_instance_shader_parameter(&"tightness", vortex.push)
-		marker.set_instance_shader_parameter(&"level", vortex.strength)
-		marker.set_instance_shader_parameter(&"radius", vortex.radius)
+		for marker: ColorRect in _markers[vortex]:
+			marker.size = Vector2.ONE * 2.0 * vortex.radius
+			marker.position = vortex.position - marker.size * 0.5
+			marker.set_instance_shader_parameter(&"spin", vortex.spin)
+			marker.set_instance_shader_parameter(&"tightness", vortex.push)
+			marker.set_instance_shader_parameter(&"level", vortex.strength)
+			marker.set_instance_shader_parameter(&"radius", vortex.radius)
 
 
 func count() -> int:
@@ -103,6 +103,32 @@ func remove(vortex: VortexField) -> void:
 	removed.emit(vortex)
 
 
+## Borra el que tenga el núcleo a menos de `reach`, sin avisar: quien lo pide lo guarda para restore().
+func erase_at(pos: Vector2, reach: float) -> VortexField:
+	var vortex := _core_at(pos, reach)
+	if vortex != null:
+		vortex.vanishing = true
+	return vortex
+
+
+func restore(vortex: VortexField) -> void:
+	vortex.vanishing = false
+	if vortex in fields:
+		return
+	for other: VortexField in fields.duplicate():
+		if fields.size() >= MAX_VORTICES and other.vanishing: # Uno que aún se apagaba le deja el sitio
+			_drop(other)
+	fields.append(vortex)
+	_add_markers(vortex)
+
+
+func _drop(vortex: VortexField) -> void:
+	for marker: ColorRect in _markers[vortex]:
+		marker.queue_free()
+	fields.erase(vortex)
+	_markers.erase(vortex)
+
+
 func clear() -> void:
 	for vortex in fields:
 		remove(vortex)
@@ -115,19 +141,26 @@ func _create(pos: Vector2) -> VortexField:
 	var vortex := VortexField.new()
 	vortex.position = pos
 	fields.append(vortex)
-	var marker := ColorRect.new()
-	marker.material = marker_material
-	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	marker.set_instance_shader_parameter(&"level", 0.0)
-	_markers[vortex] = marker
-	add_child(marker)
+	_add_markers(vortex)
 	added.emit(vortex)
 	return vortex
 
 
-func _core_at(pos: Vector2) -> VortexField:
+func _add_markers(vortex: VortexField) -> void:
+	_markers[vortex] = []
+	for paint: Array in [[marker_material, CanvasBackground.LIGHT_LAYER], [ink_material, CanvasBackground.INK_LAYER]]:
+		var marker := ColorRect.new()
+		marker.material = paint[0]
+		marker.visibility_layer = paint[1]
+		marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		marker.set_instance_shader_parameter(&"level", 0.0)
+		_markers[vortex].append(marker)
+		add_child(marker)
+
+
+func _core_at(pos: Vector2, reach := GRAB_DISTANCE) -> VortexField:
 	var nearest: VortexField = null
-	var best := GRAB_DISTANCE
+	var best := reach
 	for vortex in fields:
 		var distance := vortex.position.distance_to(pos)
 		if not vortex.vanishing and distance <= best:

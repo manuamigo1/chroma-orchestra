@@ -1,7 +1,7 @@
 // Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
 // Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
-// gesto, compas, borrar, contraste y mezcla7. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// gesto, compas, borrar, contraste, mezcla7, actividad y pedal. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -2855,6 +2855,107 @@ void render_gestures(const char* name, const Scene& scene, const std::vector<Ges
     check(write_wav(wav_path, out), "  WAV", wav_path);
 }
 
+// --- Nota pedal: trazos largos y bajos -----------------------------------------------------------
+
+// Lo que decide LayerBreath: una nota, grave, quieta cuatro vueltas y compatible con los acordes.
+void test_held_rules(const char* name, const Scene& scene) {
+    LayerGesture held{-7, 0.5f, 0.1f};
+    held.held = true;
+    const Scene shaped = with_gesture(scene, held);
+    const double turn = LayerBreath::kHeldCycles * scene.harmony.length_beats();
+    int moved = 0, high = 0, outside = 0, late = 0, notes_per_turn = 0;
+    double rubbing = 0.0, gap = 0.0;
+    std::string pitches;
+    for (int role = 0; role < kRoleCount; ++role) {
+        const LayerConfig& part = shaped.parts[static_cast<std::size_t>(role)];
+        const int low = gesture_range(part.instrument).low;
+        for (const double born : {0.0, 5.3, turn - 0.7, turn + 21.9}) {
+            const auto notes = perform(shaped, role, 7, 2.5 * turn, born).notes;
+            late += notes.empty() || notes.front().start > born + 1e-6;
+            gap = std::max(gap, widest_gap(notes) - born);
+            for (std::size_t i = 0; i < notes.size(); ++i) {
+                const BreathNote& note = notes[i];
+                high += note.midi < low || note.midi >= low + 12;
+                moved += i > 0 && note.midi != notes[i - 1].midi && std::floor(note.start / turn + 1e-6) == std::floor(notes[i - 1].start / turn + 1e-6);
+                if (role < 2 && born == 0.0) notes_per_turn = std::max(notes_per_turn, static_cast<int>(std::count_if(notes.begin(), notes.end(), [&](const BreathNote& n) { return n.start < turn - 1e-6; })));
+            }
+            if (born > 0.0 || notes.empty()) continue;
+            pitches += text(" %d", notes.front().midi);
+            int samples = 0, out = 0;
+            for (double beat = 0.0; beat < scene.harmony.length_beats(); beat += 0.25, ++samples) out += !scale_has(scene.harmony.chord_at(beat), notes.front().midi);
+            outside += out;
+            rubbing = std::max(rubbing, static_cast<double>(out) / samples);
+        }
+    }
+    check(moved == 0 && notes_per_turn == 1, "Pedal: una sola nota, quieta cuatro vueltas de la progresion", text("%s, %.0f beats; notas%s", name, turn, pitches.c_str()));
+    check(high == 0 && late == 0 && gap < 0.05, "  en la octava grave del instrumento, sonando ya y sin huecos", text("%d fuera, %d tarde, hueco %.3f beats", high, late, gap));
+    check(outside == 0, "  y siempre dentro de la escala de cada acorde", text("%.0f %% del tiempo fuera", 100.0 * rubbing));
+}
+
+void test_held_audio(const std::string& folder) {
+    const Scene embers = *own_scene(0), tide = *own_scene(3);
+    LayerGesture held{-7, 0.5f, 0.1f};
+    held.held = true;
+    const auto dry = [](Engine& engine) {
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine.modulation(l).reverb_send = 0.0f;
+            engine.modulation(l).filter_cutoff = 1.0f;
+            engine.modulation(l).expression = 0.55f;
+        }
+    };
+    // Sostenida de verdad: tan presente a los 30 s como al principio.
+    for (const int role : {0, 1, 3}) {
+        auto engine = make_breathing_engine(embers);
+        dry(*engine);
+        engine->set_layer(0, gesture_layer(role, held));
+        const auto x = channel(render(*engine, 31 * 48000, {512}), 0);
+        const double early = db(rms(x, 1.0, 4.0)), late = db(rms(x, 27.0, 30.0));
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)];
+        check(std::abs(early - late) < 2.0 && early > -45.0 && silences(x, 0.1).empty(), "Pedal: se sostiene 30 s sin apagarse", text("%s: %.1f y %.1f dBFS", name, early, late));
+    }
+    // Entrar y salir de ella en marcha: sin clicks, y al salir no se queda colgada.
+    for (int role = 0; role < kRoleCount; ++role) {
+        auto engine = make_breathing_engine(embers);
+        dry(*engine);
+        engine->set_layer(0, role_layer(role));
+        int most = 0;
+        const auto x = channel(render(*engine, 12 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            const std::uint32_t k = frame / (131 * kGrid);
+            if (k > 0 && frame % (131 * kGrid) == 0) e.set_gesture(0, k % 2 ? held : LayerGesture{});
+            if (role < 2) most = std::max(most, e.feedback().active_voices.load());
+        }), 0);
+        const ClickReport click = worst_click(x, kSampleRate);
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)];
+        if (role != 2 && role != 4) check(click.ratio < kClickThreshold, "Pedal: entrar y salir no chasquea", text("%s: peor ratio %.2f en %.2f s", name, click.ratio, click.seconds));
+        if (role < 2) check(most <= 6, "  ni deja voces colgadas", text("%s: %d a la vez", name, most));
+    }
+    // Con el lienzo lleno y robo de voces continuo, el pedal no se pierde.
+    const auto session = [&](Engine& e, std::uint32_t frame) {
+        if (frame != 0) return;
+        dry(e);
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            e.modulation(l).expression = 1.0f;
+            e.set_layer(l, l == 0 ? gesture_layer(0, held) : gesture_layer(1 + static_cast<int>(l) % 4, {static_cast<int>(l) - 6, 2.0f, 1.0f}));
+        }
+    };
+    float quietest = 1.0f;
+    int most = 0;
+    const auto run = [&](const std::vector<std::uint32_t>& blocks) {
+        return render(*make_breathing_engine(tide), 20 * 48000, blocks, [&](Engine& e, std::uint32_t frame) {
+            session(e, frame);
+            if (frame > 48000) quietest = std::min(quietest, e.feedback().layer_level[0].load());
+            most = std::max(most, e.feedback().active_voices.load());
+        });
+    };
+    const auto full = run({512});
+    check(quietest > 0.01f && most > 20 && most <= static_cast<int>(Engine::kMaxVoices), "Pedal: con 12 capas y robo de voces sigue sonando", text("nivel minimo %.3f, %d voces", quietest, most));
+    check(all_finite(full) && run({1, 37, 211, 480, 7, 128}) == full, "  identico bit a bit con bloques irregulares");
+    // Para escuchar: la orquesta crece sobre dos notas pedal.
+    render_gestures("pedal", *own_scene(1), {{0, held, 0.0, 60.0, 0.0f}, {1, held, 8.0, 60.0, -0.25f}, {2, {-3, 0.5f, 0.2f}, 18.0, 60.0, -0.45f},
+                                             {3, {0, 1.0f, 0.5f}, 28.0, 60.0, 0.2f}, {4, {4, 1.0f, 0.5f}, 38.0, 60.0, 0.6f}}, 63.0,
+                    folder + "test_held_build_60s.wav");
+}
+
 } // namespace
 
 // --- Nivel de cada capa, para la imagen ------------------------------------------------------
@@ -2955,7 +3056,7 @@ int main(int argc, char** argv) {
         !runs("lienzo") && !runs("escenas") && !runs("cambio") && !runs("escena1") && !runs("escena2") &&
         !runs("escena3") && !runs("escena4") && !runs("densa") &&
         !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3") &&
-        !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad")) {
+        !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad") && !runs("pedal")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -3046,6 +3147,10 @@ int main(int argc, char** argv) {
     }
     if (runs("compas")) test_gesture_time_and_density();
     if (runs("actividad")) test_layer_levels();
+    if (runs("pedal")) {
+        for (int id = 0; id < kOwnSceneCount; ++id) test_held_rules(kOwnSceneNames[id], *own_scene(id));
+        test_held_audio(folder);
+    }
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

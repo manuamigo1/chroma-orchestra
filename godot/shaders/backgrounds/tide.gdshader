@@ -11,7 +11,8 @@ vec3 paint(vec2 p) {
 				+ 0.016 * sin(p.x * (4.7 - 0.6 * f) - clock * 0.11 + f);
 		float under = level - p.y;
 		color += vec3(0.020, 0.105, 0.150) * exp(-max(under, 0.0) * 9.0) * smoothstep(-0.006, 0.006, under) * (0.80 - 0.12 * f);
-		color += vec3(0.060, 0.190, 0.210) * exp(-abs(under) * 45.0) * 0.20;
+		color += vec3(0.060, 0.190, 0.210) * exp(-abs(under) * 45.0) * 0.12;
+		color += vec3(0.12, 0.30, 0.32) * chalk(under, p) * 0.45;
 	}
 	// La luz de la superficie, que baja en haces anchos y se mece.
 	float slant = p.x + 0.35 * p.y + 0.03 * sin(p.y * 4.0 + clock * 0.2);

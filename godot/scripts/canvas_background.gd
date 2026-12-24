@@ -1,74 +1,146 @@
 extends CanvasLayer
-## Fondo vivo del bioma, detrás de los trazos. Cada bioma tiene su shader en
-## shaders/backgrounds/, que se calcula a baja resolución y menos veces por segundo que la
-## pantalla; background_mix lo amplía y añade el grano. Antes de elegir bioma no hay nada: negro.
+## El fondo y las dos pieles del lienzo, detrás de los trazos. Cada fondo (papers.gd) es de día o de noche:
+##
+##   Día:   se pinta una vez a resolución de pantalla y se guarda; en cada fotograma solo se desliza un
+##          poco (canvas_day.gdshader). No pasa por el Bloom ni por el tono de película.
+##   Noche: se calcula a baja resolución, menos veces por segundo que la pantalla. Se ve en una hoja aparte
+##          (`night_sheet`), con su propio Environment, que tapa el papel; los trazos se dibujan en ella como luz.
+##
+## Entre un fondo y otro, el nuevo se extiende como agua. Los trazos no se mueven: solo cambian de piel.
+## Antes de elegir no hay nada: la portada lo tapa todo.
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
+const Papers := preload("res://scripts/papers.gd")
+const Landscape := preload("res://scripts/landscape.gd")
 
-const DETAIL := 0.5 # Resolución de los biomas respecto a la pantalla
+const INK_LAYER := 1 ## Capas de visibilidad: lo que se ve en papel
+const LIGHT_LAYER := 2 ## y lo que se ve en la hoja de noche
+
+const NIGHT_DETAIL := 0.6 # Resolución de los fondos de noche respecto a la pantalla
 const STEP := 1.0 / 36.0 # s entre dos cálculos: se mueven tan despacio que no se nota
-const WAVE_TIME := 2.6 # s que tarda el nuevo en ocupar la pantalla
+const WAVE_TIME := 1.8 # s que tarda el nuevo en ocupar la pantalla
 const HURRY := 3.0 # Con otro esperando, el que entra se da prisa
+const HILLS := ["res://art/papers/hills_sky.webp", "res://art/papers/hills_land.webp"]
+const CLOUDS := "res://art/papers/hills_clouds.webp"
 
-var biome: SceneLibrary.Biome ## El que se ve, o el que está entrando
+@export var environment: Environment ## El de la noche: tono de película y Bloom
+
+## Un fondo a la vista: el que entra o el que se va.
+class Slot:
+	var biome: SceneLibrary.Biome
+	var paper := -1
+	var tint := 0
+	var stage := SubViewport.new()
+	var view := ColorRect.new()
+
+var biome: SceneLibrary.Biome ## El último que se ha pedido vestir
+var paper := -1 ## El fondo que se ve, o el que está entrando
+var tint := 0 ## Color de la hoja en «Papel»: un índice de Papers.TINTS
 var wave := 1.0 ## Avance de la entrada, en [0, 1]
+var landscape := Landscape.new()
+var night_stage := SubViewport.new() ## El mundo de noche, con su Bloom
+var night_sheet := ColorRect.new() ## Lo enseña por encima del papel; va en el lienzo, tras los trazos
 
 var _matter := Vector4.ZERO
 var _matter_before := Vector4.ZERO
-var _next: SceneLibrary.Biome # Llegó otro antes de terminar de entrar el actual
-var _next_origin := Vector2.ZERO
+var _next := [] # Llegó otro antes de terminar de entrar el actual: [bioma, fondo, color, origen]
 var _clock := randf_range(0.0, 600.0)
 var _since_step := 0.0
-var _front := 0 # Cuál de los dos lienzos es el del bioma actual
-
-var _stages: Array[SubViewport] = []
-var _views: Array[ColorRect] = []
-var _mix := ColorRect.new()
+var _slots: Array[Slot] = [Slot.new(), Slot.new()]
+var _front := 0
+var _day := ColorRect.new()
+var _night := ColorRect.new()
 var _size := Vector2.ONE # px
 
 
 func _ready() -> void:
-	for i in 2:
-		var stage := SubViewport.new()
-		stage.disable_3d = true
-		stage.use_hdr_2d = true # Con 8 bits, unos tonos tan oscuros saldrían a bandas
-		stage.gui_disable_input = true
-		stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		add_child(stage)
-		var view := ColorRect.new()
-		view.color = Color.BLACK
-		stage.add_child(view)
-		_stages.append(stage)
-		_views.append(view)
-	_mix.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_mix.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mix.material = ShaderMaterial.new()
-	_mix.material.shader = preload("res://shaders/backgrounds/background_mix.gdshader")
-	add_child(_mix)
+	add_child(landscape)
+	for slot in _slots:
+		slot.stage.disable_3d = true
+		slot.stage.gui_disable_input = true
+		slot.stage.transparent_bg = true # El alfa dice dónde hay cielo
+		slot.stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		slot.view.color = Color.BLACK
+		slot.stage.add_child(slot.view)
+		add_child(slot.stage)
+	_day.material = _new_material(preload("res://shaders/canvas_day.gdshader"))
+	_day.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_day)
+
+	night_stage.disable_3d = true
+	night_stage.own_world_3d = true # El Environment es del mundo 3D: compartido, teñiría también el papel
+	night_stage.use_hdr_2d = true
+	night_stage.gui_disable_input = true
+	night_stage.canvas_cull_mask = LIGHT_LAYER
+	night_stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(night_stage)
+	var lit := WorldEnvironment.new()
+	lit.environment = environment
+	night_stage.add_child(lit)
+	var behind := CanvasLayer.new()
+	behind.layer = -1
+	night_stage.add_child(behind)
+	_night.material = _new_material(preload("res://shaders/backgrounds/background_mix.gdshader"))
+	_night.visibility_layer = LIGHT_LAYER
+	behind.add_child(_night)
+
+	night_sheet.material = _new_material(preload("res://shaders/night_sheet.gdshader"))
+	night_sheet.material.set_shader_parameter("stage", night_stage.get_texture())
+	night_sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	get_viewport().canvas_cull_mask &= ~LIGHT_LAYER
+	night_stage.world_2d = get_viewport().find_world_2d() # Los mismos trazos, vistos con otros ojos
 	get_viewport().size_changed.connect(_fit)
 	_fit()
+	_show_wave()
 
 
-## Trae el fondo de un bioma desde un punto de la pantalla; `at_once`, sin transición.
+func is_night() -> bool:
+	return paper >= 0 and Papers.at(paper).night
+
+
+## Lo que de verdad se ve ahora, a mitad de una transición: 0 de día, 1 de noche.
+func darkness() -> float:
+	return lerpf(_night_of(_slots[1 - _front]), _night_of(_slots[_front]), smoothstep(0.15, 0.65, wave))
+
+
+## Viste el lienzo como propone un bioma, desde un punto de la pantalla; `at_once`, sin transición.
 func show_biome(shown: SceneLibrary.Biome, origin := Vector2.ZERO, at_once := false) -> void:
-	if wave < 1.0 and not at_once:
-		_next = shown if shown != biome else null
-		_next_origin = origin
-		return
-	if shown == biome:
-		return
-	_next = null
-	_matter_before = _matter if biome != null else shown.matter
-	_matter = shown.matter
+	_show(shown, shown.paper, tint, origin, at_once)
+
+
+## Otro fondo para el mismo bioma.
+func show_paper(id: int, new_tint: int, origin := Vector2.ZERO, at_once := false) -> void:
+	_show(biome, id, new_tint, origin, at_once)
+
+
+func _show(shown: SceneLibrary.Biome, id: int, new_tint: int, origin: Vector2, at_once: bool) -> void:
 	biome = shown
-	wave = 1.0 if at_once else 0.0
+	if wave < 1.0 and not at_once:
+		_next = [shown, id, new_tint, origin]
+		return
+	_next = []
+	var same_paint := shown == _slots[_front].biome or id < Papers.PETALS # Solo «Pétalos» cambia con el bioma
+	if id == paper and same_paint and (id != Papers.SHEET or new_tint == tint):
+		_matter_before = matter()
+		_matter = shown.matter
+		_slots[_front].biome = shown
+		return
+	var first := paper < 0
+	_matter_before = _matter if not first else shown.matter
+	_matter = shown.matter
+	paper = id
+	tint = new_tint
 	_front = 1 - _front
-	_dress(_views[_front], shown)
-	_mix.material.set_shader_parameter("before", _stages[1 - _front].get_texture())
-	_mix.material.set_shader_parameter("after", _stages[_front].get_texture())
-	_mix.material.set_shader_parameter("origin", origin / _size)
-	_mix.material.set_shader_parameter("wave", wave)
-	_render()
+	wave = 1.0 if at_once or first else 0.0
+	var slot := _slots[_front]
+	slot.biome = shown
+	slot.paper = id
+	slot.tint = new_tint
+	_paint(slot)
+	landscape.dress(id)
+	for sheet: ColorRect in [_day, _night, night_sheet]:
+		sheet.material.set_shader_parameter("origin", origin / _size)
+	_show_wave()
 
 
 ## De qué están hechos los trazos en este bioma (Biome.matter); acompaña a la transición.
@@ -77,50 +149,102 @@ func matter() -> Vector4:
 
 
 func update(delta: float, pulse: float) -> void:
-	if biome == null:
+	landscape.update()
+	if paper < 0:
 		return
 	_clock += delta
 	if wave < 1.0:
-		wave = minf(wave + delta * (HURRY if _next != null else 1.0) / WAVE_TIME, 1.0)
-		_mix.material.set_shader_parameter("wave", wave)
-		if wave == 1.0 and _next != null:
-			show_biome(_next, _next_origin)
+		wave = minf(wave + delta * (HURRY if not _next.is_empty() else 1.0) / WAVE_TIME, 1.0)
+		_show_wave()
+		if wave == 1.0 and not _next.is_empty():
+			var next := _next
+			_show(next[0], next[1], next[2], next[3], false)
+	for sheet in [_day, _night]:
+		sheet.material.set_shader_parameter("clock", _clock)
+		sheet.material.set_shader_parameter("live", 1.0 if landscape.is_live() else 0.0)
 	_since_step += delta
 	if _since_step < STEP:
 		return
 	_since_step = fmod(_since_step, STEP)
-	for view in _views:
-		if view.material != null:
-			view.material.set_shader_parameter("clock", _clock)
-			view.material.set_shader_parameter("beat_pulse", pulse)
-	_render()
+	for slot in _slots:
+		if _night_of(slot) > 0.0 and (slot == _slots[_front] or wave < 1.0):
+			slot.view.material.set_shader_parameter("clock", _clock)
+			slot.view.material.set_shader_parameter("beat_pulse", pulse)
+			slot.stage.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-## El que ya no se ve no se calcula.
-func _render() -> void:
-	_stages[_front].render_target_update_mode = SubViewport.UPDATE_ONCE
-	if wave < 1.0:
-		_stages[1 - _front].render_target_update_mode = SubViewport.UPDATE_ONCE
+func _night_of(slot: Slot) -> float:
+	return 1.0 if slot.paper >= 0 and Papers.at(slot.paper).night else 0.0
 
 
-func _dress(view: ColorRect, shown: SceneLibrary.Biome) -> void:
-	var paint := ShaderMaterial.new()
-	paint.shader = shown.background
-	paint.set_shader_parameter("clock", _clock)
-	paint.set_shader_parameter("aspect", _size.x / _size.y)
-	for part: String in ["body", "shade", "sky_top", "sky_bottom"]:
-		var color: Color = shown.get(part)
-		paint.set_shader_parameter(part, Vector3(color.r, color.g, color.b))
-	view.material = paint
+## Qué hojas hacen falta y qué parte de la ola ve cada una. La que no se ve no cuesta nada.
+func _show_wave() -> void:
+	var before := _slots[1 - _front]
+	var after := _slots[_front]
+	var night_before := _night_of(before) if wave < 1.0 else _night_of(after)
+	var night_after := _night_of(after)
+	for sheet: ColorRect in [_day, _night, night_sheet]:
+		var paint: ShaderMaterial = sheet.material
+		paint.set_shader_parameter("wave", wave)
+		if sheet == night_sheet:
+			paint.set_shader_parameter("night_before", night_before)
+			paint.set_shader_parameter("night_after", night_after)
+			continue
+		var mine := 1.0 if sheet == _night else 0.0
+		paint.set_shader_parameter("shown", 1.0 if night_before == night_after else (2.0 if night_after == mine else 0.0))
+		paint.set_shader_parameter("before", before.stage.get_texture())
+		paint.set_shader_parameter("after", after.stage.get_texture())
+		paint.set_shader_parameter("land_before", landscape.texture(false))
+		paint.set_shader_parameter("land_after", landscape.texture(true))
+		paint.set_shader_parameter("land_live", landscape.live_texture())
+	for part: Array in [["before", before], ["after", after]]:
+		var shown := Papers.at(maxi(part[1].paper, 0))
+		_day.material.set_shader_parameter("air_" + part[0], shown.air)
+		_day.material.set_shader_parameter("veil_" + part[0], Papers.raw(shown.veil))
+	var any_night := maxf(night_before, night_after) > 0.0
+	_day.visible = paper >= 0 and minf(night_before, night_after) < 1.0
+	night_sheet.visible = any_night
+	night_stage.render_target_update_mode = SubViewport.UPDATE_ALWAYS if any_night else SubViewport.UPDATE_DISABLED
+
+
+## Un fondo de día se pinta aquí, una vez. El de noche se seguirá calculando en update().
+func _paint(slot: Slot) -> void:
+	var shown := Papers.at(slot.paper)
+	slot.stage.use_hdr_2d = shown.night # Con 8 bits, unos tonos tan oscuros saldrían a bandas
+	slot.stage.size = Vector2i((_size * (NIGHT_DETAIL if shown.night else 1.0)).ceil())
+	slot.view.size = slot.stage.size
+	var paint := _new_material(load(shown.shader_path))
+	if shown.night:
+		paint.set_shader_parameter("clock", _clock)
+		paint.set_shader_parameter("aspect", _size.x / _size.y)
+		paint.set_shader_parameter("height", _size.y)
+		for part: String in ["body", "shade", "sky_top", "sky_bottom"]:
+			paint.set_shader_parameter(part, Papers.raw(slot.biome.get(part)))
+	else:
+		paint.set_shader_parameter("size", _size)
+		paint.set_shader_parameter("tint", Papers.raw(Color(Papers.TINTS[slot.tint][1])))
+		if slot.paper == Papers.HILLS:
+			paint.set_shader_parameter("sky", load(HILLS[0]))
+			paint.set_shader_parameter("land", load(HILLS[1]))
+			_day.material.set_shader_parameter("clouds", load(CLOUDS))
+	slot.view.material = paint
+	slot.stage.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _fit() -> void:
 	_size = get_viewport().get_visible_rect().size
-	_mix.material.set_shader_parameter("size", _size)
-	for i in 2:
-		_stages[i].size = Vector2i((_size * DETAIL).ceil())
-		_views[i].size = _stages[i].size
-		if _views[i].material != null:
-			_views[i].material.set_shader_parameter("aspect", _size.x / _size.y)
-	if biome != null:
-		_render()
+	for sheet: ColorRect in [_day, _night, night_sheet]:
+		sheet.size = _size
+		sheet.material.set_shader_parameter("size", _size)
+	night_stage.size = Vector2i(_size.ceil())
+	landscape.resize(_size)
+	for slot in _slots:
+		if slot.paper >= 0:
+			_paint(slot)
+
+
+static func _new_material(shader: Shader) -> ShaderMaterial:
+	var paint := ShaderMaterial.new()
+	paint.shader = shader
+	Papers.dress_noise(paint)
+	return paint

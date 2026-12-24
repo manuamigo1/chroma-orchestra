@@ -4,6 +4,7 @@ extends RefCounted
 ## las de un género comparten criatura y paleta.
 
 const Palette := preload("res://scripts/stroke_palette.gd")
+const Papers := preload("res://scripts/papers.gd")
 
 const FOLDER := "Chroma Orchestra/scenes"
 const EXTENSION := "chroma-scene"
@@ -18,15 +19,15 @@ class Biome:
 	var title := ""
 	var scenes := PackedInt32Array() ## Los ids del puente
 	var names := {} ## id -> nombre de la escena, que no cambia de un día a otro
-	var shader: Shader
-	var body: Color ## Criatura: color y sombra
-	var shade: Color
+	var creature := "" ## Su hoja de dibujos en art/creatures/
+	var body: Color ## El color de la criatura
+	var petals_tint := Color.WHITE ## La flor de los géneros sin criatura se pinta en blanco y se tiñe
+	var shade: Color ## Los tonos del fondo «Pétalos»; los demás fondos no los usan
 	var sky_top: Color
 	var sky_bottom: Color
-	var flower_seed := 0.0 ## Solo los géneros sin criatura
-	var petals := 0.0
-	var palette: PackedColorArray
-	var background: Shader
+	var palette: PackedColorArray ## Los trazos, de noche
+	var ink: PackedColorArray ## Y en papel
+	var paper := 0 ## El fondo que propone: un id de papers.gd
 	## La materia de los trazos, en [0, 1]: borde difuso, aspereza, chispas y nitidez.
 	var matter := Vector4(0.4, 0.5, 0.6, 0.5)
 	var _heard: Array[int] = [] # En la vuelta actual
@@ -54,40 +55,30 @@ class Biome:
 				return id != _last and (complete or id not in _heard))
 		return waiting.pick_random() if not waiting.is_empty() else _last
 
-# Para cambiar una criatura basta con su shader y sus cuatro colores: criatura, sombra y cielo.
-# Detrás van su fondo y la materia de los trazos en él (Biome.matter).
-const EMBERS := [preload("res://shaders/scenes/embers.gdshader"), "ff8a1f", "e0263a", "2a0a26", "7a1626",
-		preload("res://shaders/backgrounds/embers.gdshader"), Vector4(0.35, 1.0, 0.7, 0.5)]
-const DAWN := [preload("res://shaders/scenes/dawn.gdshader"), "ffc04d", "ff6a5a", "3a2478", "f0788c",
-		preload("res://shaders/backgrounds/dawn.gdshader"), Vector4(0.55, 0.75, 0.5, 0.35)]
-const MIST := [preload("res://shaders/scenes/mist.gdshader"), "d3eef5", "6fa3bf", "24404f", "5c8c9c",
-		preload("res://shaders/backgrounds/mist.gdshader"), Vector4(1.0, 0.35, 0.25, 0.15)]
-const TIDE := [preload("res://shaders/scenes/tide.gdshader"), "3fe6dc", "1470e0", "0a1f5c", "0a5c9c",
-		preload("res://shaders/backgrounds/tide.gdshader"), Vector4(0.80, 0.20, 0.55, 0.40)]
-const CONSTELLATION := [preload("res://shaders/scenes/constellation.gdshader"), "c9b2ff", "6a42e8", "140c3c", "3c1f7e",
-		preload("res://shaders/backgrounds/constellation.gdshader"), Vector4(0.15, 0.45, 1.0, 1.0)]
-const SNAIL := [preload("res://shaders/scenes/classical.gdshader"), "b4e07a", "2f8f56", "06302c", "1f6b50",
-		preload("res://shaders/backgrounds/classical.gdshader"), Vector4(0.45, 0.60, 0.45, 0.60)]
-const CAT := [preload("res://shaders/scenes/jazz.gdshader"), "8f9bff", "3430b4", "120a30", "6b2a4a",
-		preload("res://shaders/backgrounds/jazz.gdshader"), Vector4(0.70, 0.80, 0.45, 0.30)]
-const POPCORN := [preload("res://shaders/scenes/pop.gdshader"), "ffb0dc", "f0469e", "2a1470", "1f7fd0",
-		preload("res://shaders/backgrounds/pop.gdshader"), Vector4(0.25, 0.10, 0.90, 0.70)]
-const FLOWER := preload("res://shaders/scenes/flower.gdshader")
-const PETALS := preload("res://shaders/backgrounds/flower.gdshader")
+# Criatura, su color, fondo propio y la materia de los trazos de noche (Biome.matter).
+const EMBERS := ["flame", "ff8a1f", Papers.EMBERS, Vector4(0.35, 1.0, 0.7, 0.5)]
+const DAWN := ["sun", "ffc04d", Papers.HILLS, Vector4(0.55, 0.75, 0.5, 0.35)]
+const MIST := ["cloud", "d3eef5", Papers.MIST, Vector4(1.0, 0.35, 0.25, 0.15)]
+const TIDE := ["jelly", "3fe6dc", Papers.REEF, Vector4(0.80, 0.20, 0.55, 0.40)]
+const CONSTELLATION := ["star", "c9b2ff", Papers.STARS, Vector4(0.15, 0.45, 1.0, 1.0)]
+const SNAIL := ["snail", "b4e07a", Papers.GARDEN, Vector4(0.45, 0.60, 0.45, 0.60)]
+const CAT := ["cat", "8f9bff", Papers.CLUB, Vector4(0.70, 0.80, 0.45, 0.30)]
+const POPCORN := ["popcorn", "ffb0dc", Papers.CONFETTI, Vector4(0.25, 0.10, 0.90, 0.70)]
+const FLOWER := "flower"
 
 # En el orden de own_scenes.h.
 const OWN_LOOKS: Array[Array] = [EMBERS, DAWN, MIST, TIDE, CONSTELLATION]
 
-# género: [título, criatura, paleta]. El orden es el de la bienvenida, de más a menos calma.
+# género: [título, criatura, luces, tintas]. El orden es el de la bienvenida, de más a menos calma.
 const GENRES := {
-	"Ambient & Downtempo": ["Ambient", MIST, Palette.OWN[2]],
-	"Classical": ["Clásica", SNAIL, Palette.CLASSICAL],
-	"Neo-Soul": ["Neo-Soul", TIDE, Palette.OWN[3]],
-	"Folk": ["Folk", DAWN, Palette.OWN[1]],
-	"Gospel": ["Gospel", EMBERS, Palette.OWN[0]],
-	"Jazz": ["Jazz", CAT, Palette.JAZZ],
-	"Pop & Future Pop": ["Pop", POPCORN, Palette.POP],
-	"Techno & Melodic Techno": ["Techno", CONSTELLATION, Palette.OWN[4]],
+	"Ambient & Downtempo": ["Ambient", MIST, Palette.OWN[2], Palette.OWN_INK[2]],
+	"Classical": ["Clásica", SNAIL, Palette.CLASSICAL, Palette.CLASSICAL_INK],
+	"Neo-Soul": ["Neo-Soul", TIDE, Palette.OWN[3], Palette.OWN_INK[3]],
+	"Folk": ["Folk", DAWN, Palette.OWN[1], Palette.OWN_INK[1]],
+	"Gospel": ["Gospel", EMBERS, Palette.OWN[0], Palette.OWN_INK[0]],
+	"Jazz": ["Jazz", CAT, Palette.JAZZ, Palette.JAZZ_INK],
+	"Pop & Future Pop": ["Pop", POPCORN, Palette.POP, Palette.POP_INK],
+	"Techno & Melodic Techno": ["Techno", CONSTELLATION, Palette.OWN[4], Palette.OWN_INK[4]],
 }
 
 
@@ -174,7 +165,7 @@ static func _own(info: Dictionary) -> Biome:
 	var biome := Biome.new()
 	biome.title = info.name
 	biome.scenes = [info.id]
-	_dress(biome, OWN_LOOKS[info.id], Palette.OWN[info.id])
+	_dress(biome, OWN_LOOKS[info.id], Palette.OWN[info.id], Palette.OWN_INK[info.id])
 	return biome
 
 
@@ -184,29 +175,27 @@ static func _biome_of(genre: String) -> Biome:
 	biome.genre = genre
 	biome.title = _genre_title(genre)
 	if GENRES.has(genre):
-		_dress(biome, GENRES[genre][1], GENRES[genre][2])
+		_dress(biome, GENRES[genre][1], GENRES[genre][2], GENRES[genre][3])
 		return biome
 	var random := RandomNumberGenerator.new()
 	random.seed = genre.hash()
 	var hue := random.randf()
 	biome.palette = Palette.generated(hue)
-	biome.shader = FLOWER
-	biome.background = PETALS
+	biome.ink = Palette.generated(hue, true)
+	biome.creature = FLOWER
+	biome.paper = Papers.PETALS
 	biome.body = Color.from_ok_hsl(hue, 0.95, 0.76)
 	biome.shade = Color.from_ok_hsl(fposmod(hue - 0.05, 1.0), 0.85, 0.48)
 	biome.sky_top = Color.from_ok_hsl(fposmod(hue - 0.06, 1.0), 0.70, 0.16)
 	biome.sky_bottom = Color.from_ok_hsl(fposmod(hue - 0.02, 1.0), 0.60, 0.36)
-	biome.flower_seed = random.randf_range(0.0, 20.0)
-	biome.petals = random.randi_range(5, 8)
+	biome.petals_tint = Color.from_ok_hsl(hue, 0.95, 0.80)
 	return biome
 
 
-static func _dress(biome: Biome, look: Array, palette: PackedColorArray) -> void:
-	biome.palette = palette
-	biome.shader = look[0]
+static func _dress(biome: Biome, look: Array, light: PackedColorArray, ink: PackedColorArray) -> void:
+	biome.palette = light
+	biome.ink = ink
+	biome.creature = look[0]
 	biome.body = Color(look[1])
-	biome.shade = Color(look[2])
-	biome.sky_top = Color(look[3])
-	biome.sky_bottom = Color(look[4])
-	biome.background = look[5]
-	biome.matter = look[6]
+	biome.paper = look[2]
+	biome.matter = look[3]

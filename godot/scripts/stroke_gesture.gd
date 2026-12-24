@@ -4,6 +4,7 @@ extends RefCounted
 ##   Altura en el lienzo -> registro: arriba agudo, abajo grave, en el centro tal cual
 ##   Tamaño              -> velocidad: corto, el doble; largo y amplio, la mitad
 ##   Sinuosidad          -> densidad: liso, un esqueleto; rizado o quebrado, lleno de detalle
+##   Largo, bajo y liso  -> una nota pedal: suena sin moverse varias vueltas, para construir encima
 
 const MAX_REGISTER := 7 # Peldaños de la escala: una octava
 # Distancia al centro del lienzo, de 0 a 1 en el borde: hasta aquí no cambia nada y, a partir
@@ -17,10 +18,15 @@ const LONG := 0.55
 const GENTLE := 1.25 # Una curva suave: la densidad neutra
 const CURLY := 2.5 # Desde aquí, la máxima
 const STRAIGHT_DENSITY := 0.1
+# Nota pedal: en el tercio de abajo, de casi medio lienzo de largo y sin rizos.
+const HELD_HEIGHT := 0.66 # Del alto
+const HELD_LENGTH := 0.45 # Del ancho
+const HELD_SINUOSITY := 1.6
 
 var register_shift := 0 ## Peldaños, en [-7, 7]
 var time_scale := 1.0 ## 0.5, 1 o 2
 var density := 0.5 ## [0, 1]
+var held := false ## Nota pedal
 
 
 static func measure(points: PackedVector2Array, canvas: Vector2) -> RefCounted:
@@ -49,4 +55,5 @@ static func measure(points: PackedVector2Array, canvas: Vector2) -> RefCounted:
 		gesture.density = remap(maxf(sinuosity, 1.0), 1.0, GENTLE, STRAIGHT_DENSITY, 0.5)
 	else:
 		gesture.density = minf(remap(log(sinuosity), log(GENTLE), log(CURLY), 0.5, 1.0), 1.0)
+	gesture.held = height > HELD_HEIGHT * canvas.y and bounds.size.x > HELD_LENGTH * canvas.x and sinuosity < HELD_SINUOSITY
 	return gesture
