@@ -1,7 +1,7 @@
 # CLAUDE.md — Chroma Orchestra (App de Pintura Musical Generativa)
 
 ## Visión del proyecto
-App interactiva de pintura musical multiplataforma (prototipo en escritorio con Wacom Intuos; objetivo final Android e iOS). El usuario dibuja trazos luminosos estilo Flame Painter sobre fondo negro; cada trazo es un objeto vivo vinculado a una capa orquestal generativa sincronizada a un reloj maestro y una armonía global. En modo reproducción, deformar el lienzo manualmente (lápiz/dedo) o con moduladores anclados (remolinos) deforma visualmente solo los trazos cercanos y modula su audio en tiempo real.
+App interactiva de pintura musical multiplataforma (prototipo en escritorio con Wacom Intuos; objetivo final Android e iOS). El usuario dibuja trazos luminosos estilo Flame Painter sobre fondo negro; cada trazo es un objeto vivo vinculado a una capa orquestal generativa sincronizada a un reloj maestro y una armonía global. En modo reproducción, deformar el lienzo con el lápiz o el dedo deforma visualmente solo los trazos cercanos y modula su audio en tiempo real.
 
 ## Stack fijo
 - **Gráficos, Input y App:** **Godot 4.8 estándar** (renderer `Mobile`, `hdr_2d = true` para Bloom 2D). `GODOTCPP_API_VERSION` está fijada a `4.8` en `gdextension/CMakeLists.txt` (`godot-cpp` 10.0.1); si cambia una versión, cambian las dos.
@@ -16,14 +16,14 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 2. **Audio Real-Time Safe:** Dentro de `process()` y del callback de audio está estrictamente prohibido: `new`, `delete`, `malloc`, `free`, `std::vector::push_back` con realocación, `std::mutex`, syscalls o logs. Toda memoria de voces, patrones y líneas de retardo se pre-asigna al arrancar.
 3. **Comunicación Lock-Free:**
    - **Eventos discretos (UI → Audio):** crear/borrar trazo, cambiar progresión, etc., EXCLUSIVAMENTE por una cola SPSC lock-free. Un único hilo productor (el principal de Godot).
-   - **Parámetros continuos (UI → Audio):** NUNCA por la cola. Un struct `LayerModulation` por capa con `std::atomic<float>` en `[0.0, 1.0]`: `filter_cutoff`, `reverb_send`, `tremolo`, `pitch_wobble`, `expression`; más `pan` en `[-1.0, 1.0]`. Solo importa el último valor. El hilo de audio los acota y los suaviza por muestra (one-pole) para evitar *clicks*.
+   - **Parámetros continuos (UI → Audio):** NUNCA por la cola. Un struct `LayerModulation` por capa con `std::atomic<float>` en `[0.0, 1.0]`: `filter_cutoff`, `reverb_send`, `tremolo`, `pitch_wobble`, `expression`, `send_water`, `send_echo`, `send_breeze`; más `pan` en `[-1.0, 1.0]`. Solo importa el último valor. El hilo de audio los acota y los suaviza por muestra (one-pole) para evitar *clicks*.
    - **Canal de vuelta (Audio → UI):** `std::atomic` para la posición del reloj en beats, el número de voces activas, la etiqueta de la escena que suena (`scene_tag`) y el nivel reciente de cada capa (`layer_level`).
    - **Memoria compartida:** slots fijos pre-asignados que se reutilizan. El hilo de audio marca un slot como libre; nunca lo libera con `free`/`delete`.
 4. **Trazos vectoriales, nunca bitmaps:** Cada pincelada es un objeto `MusicalStroke` (spline, grosor, ID de instrumento, patrón rítmico-melódico relativo al acorde). Los efectos visuales se calculan en GPU mediante shaders deformados por un array de hasta 12 `ForceField` (manuales o automáticos). El peso de cada campo sobre cada capa se calcula en CPU con la MISMA fórmula de caída que el shader, según la distancia al trazo; cada `ForceField` declara qué parámetros de `LayerModulation` afecta.
 5. **Presupuesto móvil:**
    - Máximo 12 capas simultáneas activas y **24 voces activas en total**.
    - **Robo de voces:** primero la voz en *release* con menor nivel; si no hay, la más antigua. La voz robada se apaga con un fundido de 5 ms, nunca de golpe.
-   - Cada capa tiene FX ligeros de inserción (filtro SVF, trémolo AM, pitch wobble por delay modulado) y envíos (*sends*) a una única Reverb y un único Delay globales compartidos.
+   - Cada capa tiene FX ligeros de inserción (filtro SVF, trémolo AM, pitch wobble por delay modulado) y envíos (*sends*) a buses globales compartidos: una única Reverb (el Agua del Slice 12 entra por ella), un único Delay (Eco) y un chorus (Brisa). Ningún otro efecto por capa.
 6. **Abstracción de entrada:** Toda interacción pasa por `stylus_input.gd` normalizando ratón, Wacom Intuos, Apple Pencil y pantalla táctil a `(pos, pressure, tilt, velocity, is_down)`.
 
 ## Contrato DSP (`dsp_core`)
@@ -43,10 +43,10 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 9 instrumentos a la vez si el hito activo no lo pide.
 - Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
 - Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
-- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) un solo de `cello`, `harp`, `clarinet` y `celesta`, `test_scene_<escena>.wav`, `test_scene_transition.wav` y `test_breath_<escena>_60s.wav`, `test_gesture_contrast.wav`, `test_gesture_ensemble.wav`, `test_held_build_60s.wav` y `test_slice11_tools_and_mask.wav` (estos seis, con respiración; los demás, sin ella). En Debug, `ctest` tarda unos dos minutos.
+- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) un solo de `cello`, `harp`, `clarinet` y `celesta`, `test_scene_<escena>.wav`, `test_scene_transition.wav` y `test_breath_<escena>_60s.wav`, `test_gesture_contrast.wav`, `test_gesture_ensemble.wav`, `test_held_build_60s.wav`, `test_slice11_tools_and_mask.wav` y `test_slice12_fx.wav` (estos siete, con respiración; los demás, sin ella). En Debug, `ctest` tarda unos dos minutos.
   - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
   - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
-- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader`, `shaders/strokes/` o `force_field.gd`. Con `-- --only=<grupo>` (`trazos`, `capas`, `herramientas`, `remolinos`, `escenas`, `biomas`, `portada`, `gestos`, `goma`, `fondos`, `papel`, `paisaje` o `arranque`) se pasa por grupos, que sin ventana pueden ir en paralelo; con GPU, nunca dos ventanas a la vez y siempre con `timeout`. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
+- **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader`, `shaders/strokes/` o `force_field.gd`. Con `-- --only=<grupo>` (`trazos`, `capas`, `herramientas`, `matices`, `escenas`, `biomas`, `portada`, `gestos`, `goma`, `fondos`, `papel`, `paisaje` o `arranque`) se pasa por grupos, que sin ventana pueden ir en paralelo; con GPU, nunca dos ventanas a la vez y siempre con `timeout`. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
 
 ## Armonía y patrones
 - **La progresión gobierna:** `HarmonyEngine` mantiene un único acorde global. Las progresiones importadas alimentan ese acorde global; no suenan como una capa más.
@@ -76,11 +76,8 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Gesto:** empuje → filtro y reverb; velocidad → trémolo y wobble; presión → intensidad del campo y expresión.
 - **No tocar sin pedirlo:** la curva de presión y el comportamiento de `stylus_input.gd` están validados con la Wacom.
 
-## Slice 3, completado ("Remolinos anclados"), probado a mano: mover, borrar y solapar varios
-- **Campo:** `vortex_field.gd` gira el lienzo alrededor de su centro (`twist`, en radianes) y se aprieta y afloja siguiendo `get_clock_beat()`; en pausa se queda quieto. Filtro, reverb, trémolo y wobble crecen con el giro. El tamaño marca el ciclo: 2, 4 u 8 beats.
-- **Gesto (`vortices.gd`, botón de la espiral):** tocar un hueco crea (arrastrar da el tamaño), arrastrar el núcleo mueve y tocarlo borra. Hasta 11: el índice 0 sigue siendo el gesto manual. Deshacer y Limpiar los incluyen.
-- **Shader:** los giros se encadenan (sumados, plegarían los trazos) y los arrastres se suman. El audio usa siempre la distancia al trazo en reposo.
-- **Al pintar:** los remolinos no actúan sobre el trazo en curso (`vortex_influence`), para que la tinta siga al lápiz; entran al soltar.
+## Slice 3, retirado ("Remolinos anclados")
+Los sustituyen los matices del Slice 12. Donde un slice hable de remolinos o de `twist`, ya no existen. De los 12 `ForceField` solo se usa el índice 0, el gesto manual.
 
 ## Slice 4a, completado ("Cinco instrumentos", solo `dsp_core`), escuchado y aprobado
 - **Papeles (`role_layers.h`):** 0 cello (una octava por debajo de su patrón), 1 viola, 2 arpa, 3 clarinete, 4 celesta. Los patrones son los de `stroke_patterns.h`.
@@ -217,9 +214,23 @@ La herramienta decide el papel y el color, sus notas; lo que la goma se lleva se
 - **Tests:** grupos `color`, `acorde`, `motivo`, `mascara`, `huecos`, `herramientas` y `slice11` de `dsp_test` (el último escribe el render) y `herramientas` del lienzo.
 - **No tocar sin pedirlo:** las cuatro herramientas, las cajas de 15 colores (música y paisaje), los cortes de longitud del motivo y el silencio están validados con la Wacom.
 
+## Slice 12, completado («Matices»), probado con la Wacom
+Agua, Eco y Brisa se pintan encima de los trazos con un pincel (botón «Matices») y sustituyen a los remolinos. Empujar con el lápiz sigue igual.
+- **Motor (`send_fx.h`):** tres buses globales con un envío por capa, suavizado por muestra (`SendSmoother`, que llega a 0 exacto para que el bus se duerma). Agua: *shimmer* de octava con paso-banda en el lazo y techo lento a la entrada, hacia la Reverb de siempre. Eco: 3/4 de beat, ping-pong; al cambiar el tempo funde dos lecturas (180 ms), nunca estira la cinta. Brisa: chorus lento.
+- **A 0:** idéntico bit a bit al Slice 11. Una capa nueva nunca hereda envíos.
+- **Puente:** `set_layer_sends(id, agua, eco, brisa)`, cada fotograma y por `std::atomic`.
+- **Trazo (`shades` en `musical_stroke.gd`):** una lista por matiz con lo que lleva cada punto; no se modifica, se sustituye, y así Deshacer guarda solo la anterior. La presión pone el tope y repasar no suma. La capa toma el pico de sus trazos.
+- **Dibujo (`stroke_shades.gd`):** la rejilla de alrededor la calcula `StrokeHalo` (C++, en la GDExtension, porque son miles de distancias por trazo). De noche, una sola pasada de luz (`aura.gdshader`); en papel, cerco de aguada, borde peinado y la propia cinta repetida tres veces. Todo viaja con el trazo al empujarlo.
+- **De noche:** donde coinciden dos o tres matices, cada uno cede. La Brisa se abre a favor del viento y nunca cierra un contorno, que eso es el Eco. En papel, la Brisa no puede llevar pelillos sueltos.
+- **Goma:** con Matices en la mano quita solo el matiz elegido y deja el trazo (`_shade_to` en `main_canvas.gd`). La goma normal se lleva el trozo con sus matices. Deshacer devuelve las dos cosas.
+- **Costura (`brink` en `ink.gdshaderinc`):** en una vuelta cerrada los dos brazos se solapan a propósito y ahí se funden; si no, la acuarela sacaba una rayita. `FAR` y `SEAM` se repiten en el shader y en `musical_stroke.gd`. El pivote de un giro no respira.
+- **Coste en el PC (128 trazos, 32 con los tres matices):** 0,3 ms de CPU por fotograma; en la GPU, 6,2 ms de noche y 4,0 ms en papel. Rehacer los matices de un trazo, 0,5 ms.
+- **Tests:** grupos `agua`, `eco`, `brisa`, `matices` y `slice12` de `dsp_test` (el último escribe el render) y `matices` del lienzo.
+- **No tocar sin pedirlo:** los tres matices y la goma selectiva están validados con la Wacom.
+
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 12, efectos reales y visuales (`dsp_core` y Godot):** pinceles de inserción y nodos de envío dibujados a mano, en lugar de los remolinos.
+- **Slice 12b, espejo (`dsp_core` y Godot):** un trazo simétrico es una sola capa; el eco espacial usa el bus de Eco.
 - **Slice 13, suites A–A–B–A (`dsp_core` y `tools/`):** 16-24 compases, con progresiones compatibles emparejadas offline por el importador.
 - **Slice 14, mezcla, línea de tiempo y exportación (`dsp_core` y Godot):** nivel por instrumento, la pieza animándose en el tiempo, y exportar audio y vídeo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

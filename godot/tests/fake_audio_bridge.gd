@@ -10,6 +10,7 @@ class Layer:
 	var expression := -1.0
 	var tremolo := -1.0
 	var wobble := -1.0
+	var sends := Vector3.ZERO
 	var register_shift := 0
 	var cycle := 0.0
 	var tone := 0
@@ -129,6 +130,14 @@ func update_layer_modulation(id: int, cutoff: float, reverb: float, expression: 
 	layer.expression = expression
 	layer.tremolo = tremolo
 	layer.wobble = wobble
+
+
+func set_layer_sends(id: int, water: float, echo: float, breeze: float) -> void:
+	var sends := Vector3(water, echo, breeze)
+	if not layers.has(id) or not sends.is_finite() or sends.clampf(0.0, 1.0) != sends:
+		errors += 1
+		return
+	layers[id].sends = sends
 
 
 func get_clock_beat() -> float:

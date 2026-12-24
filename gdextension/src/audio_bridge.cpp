@@ -104,6 +104,14 @@ void AudioBridge::update_layer_modulation(int layer_id, float cutoff, float reve
     modulation->pitch_wobble.store(pitch_wobble, std::memory_order_relaxed);
 }
 
+void AudioBridge::set_layer_sends(int layer_id, float water, float echo, float breeze) {
+    chroma::LayerModulation* modulation = audio_->modulation(layer_id);
+    ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
+    modulation->send_water.store(water, std::memory_order_relaxed);
+    modulation->send_echo.store(echo, std::memory_order_relaxed);
+    modulation->send_breeze.store(breeze, std::memory_order_relaxed);
+}
+
 double AudioBridge::get_clock_beat() const {
     return audio_->feedback().beat_position.load(std::memory_order_relaxed);
 }
@@ -173,6 +181,7 @@ void AudioBridge::_bind_methods() {
         D_METHOD("update_layer_modulation", "layer_id", "cutoff", "reverb_send", "expression",
                  "tremolo", "pitch_wobble"),
         &AudioBridge::update_layer_modulation, DEFVAL(0.0f), DEFVAL(0.0f));
+    ClassDB::bind_method(D_METHOD("set_layer_sends", "layer_id", "water", "echo", "breeze"), &AudioBridge::set_layer_sends);
     ClassDB::bind_method(D_METHOD("add_stroke", "layer_id", "pattern_id", "pan"),
                          &AudioBridge::add_stroke);
     ClassDB::bind_method(D_METHOD("touch_layer", "layer_id"), &AudioBridge::touch_layer);

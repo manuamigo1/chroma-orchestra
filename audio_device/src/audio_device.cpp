@@ -289,6 +289,9 @@ bool AudioDevice::add_stroke(int layer, const LayerConfig& config, float pan) {
     target.tremolo = defaults.tremolo.load();
     target.pitch_wobble = defaults.pitch_wobble.load();
     target.expression = defaults.expression.load();
+    target.send_water = defaults.send_water.load();
+    target.send_echo = defaults.send_echo.load();
+    target.send_breeze = defaults.send_breeze.load();
     target.pan = pan;
 
     slot->config = config;

@@ -5,9 +5,10 @@ extends Node2D
 ## hay: la capa (`layer_id`) es del trazo, y una copia visual no abriría otra.
 
 const Palette := preload("res://scripts/stroke_palette.gd")
-const ForceField := preload("res://scripts/force_field.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const Brushes := preload("res://scripts/brushes.gd")
+const Shades := preload("res://scripts/shades.gd")
+const StrokeShades := preload("res://scripts/stroke_shades.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -38,11 +39,13 @@ const HALF_TURN := 3.3 # rad, con algo de margen
 const PIN_LAG := 12.0 # px
 const SEAM := 2.4 # px que se solapan los dos brazos: sin ellos asomaría el papel entre los triángulos
 # px de aire alrededor de la tinta, por material: plumilla y gotas se salen más. Igual que pad_of() en ink.gdshaderinc.
+const FAR := 1024.0 # px: más lejos no llega ninguna cinta. Igual que en ink.gdshaderinc
 const FAN_STEP := 0.30 # rad entre dos secciones al girar: una esquina o una vuelta atrás quedan redondas
 const FAN_TRAVEL := 0.35 # Del ancho del material, lo que avanza su grano por radián: sin ello haría anillos
 const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0]
 const OVERFLOW := 200.0 # px que un campo puede sacar la cinta de su caja
 const BODY := 0.7 # Del medio ancho, lo que está claramente pintado
+const BRUSHED := 0.75 # Y lo que cuenta para un pincel de matices, que es más blando
 const MIN_PIECE := 3 # Puntos: lo menos que deja la goma
 const SPANS := 32 # En los que se reparte el recorrido para callar lo borrado: un bit cada uno
 const CUT_TIP := 3.0 # Puntos en los que se cierra la cinta junto a un corte
@@ -72,14 +75,16 @@ var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
-var vortex_influence := 0.0 ## 0 mientras se dibuja, para que la tinta siga al lápiz
 var gesture: StrokeGesture ## Su forma, medida al terminarlo; antes, null
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 var gone := PackedByteArray() ## Por punto, 1 si la goma se lo ha llevado. No se modifica: se sustituye
+var shades: Array[PackedFloat32Array] = [] ## Cuánto lleva cada punto de cada matiz (shades.gd). Tampoco se modifica
+var sends := Vector3.ZERO ## Lo que manda por ello a cada bus del motor, en [0, 1]
 
 var _finished := false
 var _reshape_due := false
+var _shades_due := false
 var _flame := Color.WHITE
 var _edge := Color.WHITE
 var _recolor: Tween
@@ -92,15 +97,13 @@ var _shown := Vector3(-1.0, 0.0, 0.0) # Actividad, chispa y ataque que ya conoce
 var _calm := -1.0 # La actividad en papel: la misma, sin sobresaltos
 var _pigment := Color.BLACK
 var _bounds := Rect2()
-# Distancia a cada campo: solo se recalcula cuando el campo se mueve.
-var _field_positions := PackedVector2Array()
-var _field_distances := PackedFloat32Array()
 var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
 var _last_pos := Vector2.ZERO
 var _last_pressure := 0.0
 
 var _light := Node2D.new() # Los dos dibujos de la misma cinta
 var _ink := Node2D.new()
+var _halo := StrokeShades.new() # Los matices, debajo
 var _materials: Array[ShaderMaterial] = []
 var _mesh := ArrayMesh.new() # De noche
 var _ink_mesh := ArrayMesh.new()
@@ -115,6 +118,7 @@ var _ink_custom := PackedFloat32Array() # Medio ancho, carga, alcance de ese lad
 var _ink_indices := PackedInt32Array()
 var _sections := PackedInt32Array() # La primera sección de cada punto
 var _travel := PackedFloat32Array() # Longitud recorrida en cada punto, con lo que suman los giros
+var _light_widths := PackedFloat32Array() # Medio ancho en cada punto, de noche y en papel
 var _ink_widths := PackedFloat32Array()
 var _loads := PackedFloat32Array()
 var _radii := PackedFloat32Array() # Radio de curvatura en cada punto
@@ -122,11 +126,13 @@ var _headings := PackedFloat32Array() # Rumbo de cada tramo, sin saltos de vuelt
 var _indices := PackedInt32Array()
 
 
-## Los materiales que comparten todos los trazos: luz, seco y acuarela. Las capas de visibilidad dicen en qué
-## hoja se ve cada dibujo.
+## Los materiales que comparten todos los trazos: luz, seco, acuarela y los de los matices (StrokeShades.Paint). Las
+## capas de visibilidad dicen en qué hoja se ve cada dibujo.
 func setup(materials: Array[ShaderMaterial], light_layer: int, ink_layer: int) -> void:
 	_materials = materials
 	visibility_layer = light_layer | ink_layer
+	_halo.setup(materials.slice(3), light_layer, ink_layer)
+	add_child(_halo)
 	_light.material = materials[0]
 	_light.visibility_layer = light_layer
 	_ink.visibility_layer = ink_layer
@@ -148,7 +154,6 @@ func begin(pos: Vector2, pressure: float) -> void:
 	pan = _pan_at(pos.x)
 	opening = pressure
 	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
-	_tell(&"vortex_influence", 0.0)
 	_tell(&"seed", _seed)
 	_ink.set_instance_shader_parameter(&"fresh", 1.0)
 	show_activity(REST_ACTIVITY, 0.0, 0.0, REST_ACTIVITY)
@@ -167,6 +172,7 @@ func set_brush(brush: int, pigment_id: int, palette: PackedColorArray, ink: Pack
 	pigment = pigment_id
 	_ink.material = _materials[2 if medium == WATERCOLOR else 1]
 	_ink.set_instance_shader_parameter(&"medium", float(medium))
+	_halo.tell_ink(&"medium", float(medium))
 	_wear(palette, ink)
 
 
@@ -215,7 +221,6 @@ func recolor(palette: PackedColorArray, ink: PackedColorArray, delay: float) -> 
 
 
 ## Lleva el sonido hacia su destino: el lápiz mientras se dibuja, el reposo después.
-## Al terminar, también deja entrar poco a poco a los remolinos.
 func update_sound(delta: float) -> void:
 	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
 	if _finished:
@@ -225,9 +230,6 @@ func update_sound(delta: float) -> void:
 			_ink.set_instance_shader_parameter(&"fresh", _wet)
 		opening = lerpf(opening, 0.0, settle)
 		expression = lerpf(expression, REST_EXPRESSION, settle)
-		if vortex_influence < 1.0:
-			vortex_influence = minf(lerpf(vortex_influence, 1.01, settle), 1.0)
-			_tell(&"vortex_influence", vortex_influence)
 	else:
 		opening = lerpf(opening, _last_pressure, settle)
 		expression = lerpf(expression,
@@ -241,9 +243,11 @@ func show_activity(activity: float, spark: float, strike: float, calm: float) ->
 	if absf(now.x - _shown.x) > 0.004:
 		_shown.x = now.x
 		_light.set_instance_shader_parameter(&"activity", now.x)
+		_halo.tell_light(&"activity", now.x)
 	if absf(calm - _calm) > 0.004:
 		_calm = calm
 		_ink.set_instance_shader_parameter(&"activity", calm)
+		_halo.tell_ink(&"activity", calm)
 	if absf(now.y - _shown.y) > 0.004:
 		_shown.y = now.y
 		_tell(&"spark", now.y)
@@ -316,9 +320,6 @@ func finish() -> void:
 		_bounds = _bounds.expand(point)
 	pan = _pan_at(sum / points.size())
 	gesture = StrokeGesture.measure(points, get_viewport_rect().size)
-	_field_positions.resize(ForceField.MAX_FIELDS)
-	_field_positions.fill(Vector2.INF)
-	_field_distances.resize(ForceField.MAX_FIELDS)
 
 
 func center() -> Vector2:
@@ -343,19 +344,6 @@ func distance_to(pos: Vector2, reach := INF) -> float:
 	return sqrt(nearest)
 
 
-## Lo mismo para el campo que ocupa el índice `slot`, de alcance `reach`. Con muchos trazos,
-## los remolinos quietos no cuestan nada.
-func distance_to_field(slot: int, pos: Vector2, reach: float) -> float:
-	if not _finished:
-		return distance_to(pos, reach)
-	if not _bounds.grow(reach).has_point(pos):
-		return INF
-	if _field_positions[slot] != pos:
-		_field_positions[slot] = pos
-		_field_distances[slot] = distance_to(pos)
-	return _field_distances[slot]
-
-
 ## Borra el trozo de trazo que toca la goma en `pos`, de lado a lado: cuenta la cinta que se ve, no solo su eje.
 ## Devuelve si ha quitado algo. Lo borrado es una marca por punto: el trazo conserva su sitio y su capa.
 func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
@@ -377,6 +365,107 @@ func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
 	_drop_crumbs(left)
 	show_only(left)
 	return true
+
+
+## Pinta un matiz en la parte del trazo que toca el pincel. La presión pone el tope, así que repasar no lo suma.
+## Devuelve si ha cambiado algo.
+func paint_shade(kind: int, pos: Vector2, radius: float, pressure: float, in_ink: bool) -> bool:
+	var top := Shades.strength_at(pressure, FULL_PRESSURE)
+	return _change_shade(kind, pos, radius, in_ink, func(value: float, away: float) -> float:
+			return maxf(value, top * smoothstep(1.05, 0.45, away)))
+
+
+## Lo contrario: la goma, con un pincel de matices en la mano. El trazo se queda.
+func lift_shade(kind: int, pos: Vector2, radius: float, in_ink: bool) -> bool:
+	if shades.is_empty():
+		return false
+	return _change_shade(kind, pos, radius, in_ink, func(value: float, away: float) -> float:
+			value *= smoothstep(0.55, 1.05, away)
+			return value if value > 0.05 else 0.0)
+
+
+## `change` recibe lo que lleva un punto y a qué distancia está del pincel (1 = en su borde).
+func _change_shade(kind: int, pos: Vector2, radius: float, in_ink: bool, change: Callable) -> bool:
+	var widest := INK_HALF_WIDTH[medium].y if in_ink else LIGHT_HALF_WIDTH.y
+	if points.size() < 2 or not _bounds.grow(1.2 * widest + radius).has_point(pos):
+		return false
+	var changed: PackedFloat32Array # Una copia, como en cut()
+	for i in points.size():
+		var away := pos.distance_to(points[i])
+		if gone[i] or away > radius + widest:
+			continue
+		var reach := radius + BRUSHED * half_width_at(i, in_ink)
+		if away >= reach:
+			continue
+		var before := shades[kind][i] if not shades.is_empty() else 0.0
+		var after: float = change.call(before, away / reach)
+		if absf(after - before) > 0.004:
+			if changed.is_empty():
+				changed = _shade(kind).duplicate()
+			changed[i] = after
+	if changed.is_empty():
+		return false
+	var all := shades.duplicate()
+	if all.is_empty():
+		for other in Shades.COUNT:
+			all.append(_shade(other))
+	all[kind] = changed
+	show_shades(all)
+	return true
+
+
+## Lo que lleva cada punto de un matiz, también si no se ha pintado ninguno.
+func _shade(kind: int) -> PackedFloat32Array:
+	if not shades.is_empty():
+		return shades[kind]
+	var none := PackedFloat32Array()
+	none.resize(points.size())
+	return none
+
+
+## Lleva estos matices; vacío, ninguno.
+func show_shades(values: Array[PackedFloat32Array]) -> void:
+	shades = values
+	_measure_sends()
+	if not _shades_due: # Una vez por fotograma, como _reshape()
+		_shades_due = true
+		_rebuild_shades.call_deferred()
+
+
+## Lo pintado, en proporción a lo que queda del trazo: un matiz a medias se oye a medias.
+func _measure_sends() -> void:
+	sends = Vector3.ZERO
+	for kind in shades.size():
+		var sum := 0.0
+		for i in points.size():
+			if not gone[i]:
+				sum += shades[kind][i]
+		sends[kind] = pow(sum / maxi(points_left(), 1), Shades.SEND_CURVE)
+
+
+func _rebuild_shades() -> void:
+	_shades_due = false
+	if is_gone() or _sections.is_empty():
+		return
+	var none := shades.is_empty()
+	var painted: Array[PackedFloat32Array] = []
+	for kind in Shades.COUNT:
+		painted.append(_shade(kind))
+	var until_cut := _until_cut()
+	_halo.rebuild_halo(false, points, _light_widths, _loads, until_cut, painted)
+	_halo.rebuild_halo(true, points, _ink_widths, _loads, until_cut, painted)
+	if none or painted[Shades.ECHO].count(0.0) == points.size():
+		_halo.rebuild_echo([], Vector2.ZERO)
+		return
+	var amounts := PackedColorArray()
+	amounts.resize(_ink_axis.size())
+	for i in points.size():
+		var amount := Color(1.0, 1.0, 1.0, painted[Shades.ECHO][i] * smoothstep(0.0, 5.0, until_cut[i]))
+		for vertex in range(2 * _sections[i], 2 * _sections[i + 1] if i + 1 < points.size() else amounts.size()):
+			amounts[vertex] = amount
+	var arrays := _ink_arrays()
+	arrays[Mesh.ARRAY_COLOR] = amounts
+	_halo.rebuild_echo(arrays, StrokeShades.echo_step(points, _ink_widths, gone))
 
 
 ## Un resto de un par de puntos no es un trazo: es una mota.
@@ -405,7 +494,7 @@ func show_only(left: PackedByteArray) -> void:
 		_bounds = Rect2(points[i], Vector2.ZERO) if first else _bounds.expand(points[i])
 		first = false
 	pan = _pan_at(sum / points_left())
-	_field_positions.fill(Vector2.INF)
+	_measure_sends()
 	if not _reshape_due: # Una vez por fotograma, por muchas muestras que lleguen del lápiz
 		_reshape_due = true
 		_reshape.call_deferred()
@@ -435,12 +524,14 @@ func _is_cut(i: int) -> bool:
 
 
 func half_width_at(i: int, in_ink: bool) -> float:
-	return _ink_widths[i] if in_ink else absf(_uvs[2 * i].y)
+	return _ink_widths[i] if in_ink else _light_widths[i]
 
 
 func _tell(parameter: StringName, value: float) -> void:
 	_light.set_instance_shader_parameter(parameter, value)
 	_ink.set_instance_shader_parameter(parameter, value)
+	_halo.tell_light(parameter, value)
+	_halo.tell_ink(parameter, value)
 
 
 func _show_colors(flame: Color, edge: Color, ink: Color) -> void:
@@ -450,6 +541,8 @@ func _show_colors(flame: Color, edge: Color, ink: Color) -> void:
 	_light.set_instance_shader_parameter(&"flame_color", flame)
 	_light.set_instance_shader_parameter(&"edge_color", edge)
 	_ink.set_instance_shader_parameter(&"pigment", ink)
+	_halo.tell_light(&"flame_color", flame)
+	_halo.tell_ink(&"pigment", ink)
 
 
 func _pan_at(x: float) -> float:
@@ -474,6 +567,7 @@ func _rebuild() -> void:
 	_vertices.resize(count * 2)
 	_uvs.resize(count * 2)
 	_custom.resize(count * 8)
+	_light_widths.resize(count)
 	_ink_widths.resize(count)
 	_loads.resize(count)
 	_headings.resize(count - 1)
@@ -500,6 +594,7 @@ func _rebuild() -> void:
 		var width := minf(pressures[i] / FULL_PRESSURE, 1.0) * hand * end
 		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta
 		var half_width := maxf(LIGHT_HALF_WIDTH.x * tip + (LIGHT_HALF_WIDTH.y - LIGHT_HALF_WIDTH.x) * width, TIP_HALF_WIDTH)
+		_light_widths[i] = half_width
 		var ink := INK_HALF_WIDTH[medium]
 		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
 		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
@@ -535,6 +630,8 @@ func _rebuild() -> void:
 	_mesh.custom_aabb = _mesh.get_aabb().grow(OVERFLOW) # Los campos la mueven en la GPU
 	_light.queue_redraw()
 	_rebuild_ink(first)
+	if not shades.is_empty():
+		_rebuild_shades()
 
 
 ## Puntos que hay de cada uno al corte más próximo.
@@ -596,13 +693,7 @@ func _rebuild_ink(first: int) -> void:
 				_join()
 		_travel[i] += extra
 
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = _ink_axis
-	arrays[Mesh.ARRAY_TEX_UV] = _ink_uvs
-	arrays[Mesh.ARRAY_CUSTOM0] = _ink_out
-	arrays[Mesh.ARRAY_CUSTOM1] = _ink_custom
-	arrays[Mesh.ARRAY_INDEX] = _ink_indices
+	var arrays := _ink_arrays()
 	_ink_mesh.clear_surfaces()
 	_ink_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
 			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
@@ -611,15 +702,28 @@ func _rebuild_ink(first: int) -> void:
 	_ink.queue_redraw()
 
 
+func _ink_arrays() -> Array:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _ink_axis
+	arrays[Mesh.ARRAY_TEX_UV] = _ink_uvs
+	arrays[Mesh.ARRAY_CUSTOM0] = _ink_out
+	arrays[Mesh.ARRAY_CUSTOM1] = _ink_custom
+	arrays[Mesh.ARRAY_INDEX] = _ink_indices
+	return arrays
+
+
 func _add_section(i: int, heading: float, travel: float) -> void:
 	var normal := Vector2.from_angle(heading).orthogonal()
+	var furthest := 1.45 * _ink_widths[i] + 16.0
+	var reach := [_reach_at(i, -normal, furthest), _reach_at(i, normal, furthest)]
 	for edge in 2:
 		var side := -1.0 if edge == 0 else 1.0
 		var out := normal * side
 		_ink_axis.append(points[i])
-		_ink_uvs.append(Vector2(travel, side))
+		_ink_uvs.append(Vector2(travel, side * (1.0 + reach[1 - edge] / FAR))) # El signo es el lado; el resto, hasta dónde llega el otro
 		_ink_out.append_array(PackedFloat32Array([out.x, out.y, 0.0, 0.0]))
-		_ink_custom.append_array(PackedFloat32Array([_ink_widths[i], _loads[i], _reach_at(i, out, 1.45 * _ink_widths[i] + 16.0), 0.0]))
+		_ink_custom.append_array(PackedFloat32Array([_ink_widths[i], _loads[i], reach[edge], 0.0]))
 
 
 ## Une la última sección con la anterior. El tramo se parte por la diagonal que no deja un triángulo del revés.
@@ -706,6 +810,7 @@ func _pin(edge: int, at: Vector2, across: float, travel: float) -> void:
 	var out := Vector2(_ink_out[4 * vertex], _ink_out[4 * vertex + 1])
 	var arm := at - _ink_axis[vertex]
 	_ink_uvs[vertex].x = clampf(travel, _ink_uvs[vertex].x - PIN_LAG, _ink_uvs[vertex].x + PIN_LAG)
+	_ink_uvs[vertex ^ 1].y = signf(_ink_uvs[vertex ^ 1].y) # El otro lado ya no tiene costura enfrente
 	_ink_out[4 * vertex + 2] = across
 	# Si el centro del giro queda casi dentro de la mancha, el agua se junta y lo llena (2).
 	_ink_out[4 * vertex + 3] = 2.0 if absf(across) < 1.4 * _ink_custom[4 * vertex] else 1.0

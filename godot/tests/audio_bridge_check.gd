@@ -32,6 +32,7 @@ func _check_bridge() -> void:
 		audio.set_layer_mask(id, 0xFFFF0000 if id != 1 else 0xFFFFFFFF)
 		audio.set_layer_pan(id, 0.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
+	audio.set_layer_sends(0, 1.0, 0.5, 0.2) # Sobre una capa callada
 	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, casi inaudible
 
 	await create_timer(0.2).timeout

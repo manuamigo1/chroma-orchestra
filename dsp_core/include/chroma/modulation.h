@@ -18,6 +18,10 @@ struct LayerModulation {
     std::atomic<float> pitch_wobble{0.0f};  // 1 = la afinación oscila unos 45 cents
     std::atomic<float> expression{0.8f};
     std::atomic<float> pan{0.0f}; // [-1, 1]; -1 = izquierda
+    // Los matices pintados sobre el trazo (send_fx.h). A 0, sus buses no existen para la capa.
+    std::atomic<float> send_water{0.0f};
+    std::atomic<float> send_echo{0.0f};
+    std::atomic<float> send_breeze{0.0f};
 };
 
 // Canal de vuelta Audio -> UI.

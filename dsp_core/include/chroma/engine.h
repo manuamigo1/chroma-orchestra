@@ -22,6 +22,7 @@
 #include "chroma/modulation.h"
 #include "chroma/reverb.h"
 #include "chroma/scene.h"
+#include "chroma/send_fx.h"
 #include "chroma/smoother.h"
 #include "chroma/svf.h"
 
@@ -99,7 +100,7 @@ private:
         std::uint64_t loop = 0;
         std::uint64_t next_sample = 0;
         LayerBreath breath;            // Sustituye a next_event y loop si la capa respira
-        float agitation = 0.0f;        // [0, 1]; cuánto la están moviendo el gesto y los remolinos
+        float agitation = 0.0f;        // [0, 1]; cuánto la está moviendo el gesto
         float travel = 0.0f, last_expression = 0.0f, last_cutoff = 0.0f;
         float level = 0.0f;            // Pico de su salida, que decae solo
         BodyFilter body;
@@ -110,6 +111,7 @@ private:
         ModDelay wobble_line;
         Lfo tremolo_lfo, wobble_lfo;
         OnePoleSmoother cutoff, send, expression, tremolo, wobble, left, right;
+        SendSmoother water, echo, breeze;    // Envíos a los buses globales (send_fx.h)
     };
     // Cada slot tiene ya creados los cinco instrumentos; `synth` apunta al que suena.
     struct Voice {
@@ -157,6 +159,9 @@ private:
     bool has_next_scene_ = false;
     double origin_ = 0.0;         // Beat en el que empezó la escena: progresión y patrones cuentan desde él
     Reverb reverb_;
+    WaterBus water_; // Desemboca en reverb_
+    EchoBus echo_;
+    BreezeBus breeze_;
     // Respuestas de caja adaptadas al sample_rate, por instrumento; vacía si no tiene.
     std::array<std::vector<float>, kInstrumentCount> body_irs_;
     std::array<Layer, kMaxLayers> layers_{};

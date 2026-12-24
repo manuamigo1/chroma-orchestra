@@ -2,7 +2,8 @@ extends PanelContainer
 ## Barra inferior: un papel recortado, claro de día y oscuro de noche. Solo muestra el estado y avisa de lo que
 ## se pulsa. Lo que hace cada botón lo cuenta hint.gd con los textos de aquí. La música tiene cuatro herramientas
 ## y una gota con el pigmento cargado, que abre la caja de acuarelas (paint_box.gd). Al pintar el paisaje dejan su
-## sitio a las herramientas mudas; la gota sigue ahí, con los colores del paisaje.
+## sitio a las herramientas mudas; la gota sigue ahí, con los colores del paisaje. Con los matices, a los tres pinceles
+## que se pasan por encima de los trazos, que no llevan color.
 
 signal brush_selected(brush: int)
 signal pigment_pressed
@@ -10,7 +11,8 @@ signal land_pressed
 signal tool_selected(tool: int)
 signal paper_pressed
 signal mode_pressed
-signal vortex_pressed
+signal shades_pressed
+signal shade_selected(kind: int)
 signal erase_pressed
 signal undo_pressed
 signal clear_pressed
@@ -19,9 +21,9 @@ signal sound_pressed
 signal scenes_pressed
 signal touch_start_toggled(enabled: bool)
 
-enum Mode { PAINT, DEFORM, VORTEX, ERASE }
+enum Mode { PAINT, DEFORM, ERASE }
 
-const MODE_NAMES: Array[String] = ["Pintar", "Deformar", "Remolino", "Borrar"]
+const MODE_NAMES: Array[String] = ["Pintar", "Deformar", "Borrar"]
 
 const IconButton := preload("res://ui/icon_button.gd")
 const BeatDot := preload("res://ui/beat_dot.gd")
@@ -32,6 +34,7 @@ const PaperSheet := preload("res://ui/paper_sheet.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
 const Papers := preload("res://scripts/papers.gd")
+const Shades := preload("res://scripts/shades.gd")
 
 # Lo que se hace con cada cosa, en pocas palabras y sin tecnicismos.
 const BRUSH_HINTS: Array[String] = ["los graves; uno largo y bajo lo sostiene todo",
@@ -43,7 +46,9 @@ const LAND_PIGMENT_HINT := "suaves, para que la música se vea; toca para abrir 
 const TOOL_HINTS: Array[String] = ["una aguada libre", "pasadas anchas y suaves", "dibuja la cima y se rellena sola",
 		"arrastra y crece", "dibuja un contorno y se rellena solo"]
 const MODE_HINTS: Array[String] = ["toca y empuja con el lápiz lo que has pintado", "empuja los trazos; toca para volver a pintar",
-		"toca para volver a pintar", "toca para volver a pintar"]
+		"toca para volver a pintar"]
+const SHADE_HINTS: Array[String] = ["pásala por encima de un trazo: lo moja y le da espacio", "pásalo por encima de un trazo: se repite y se aleja",
+		"pásala por encima de un trazo: tiembla y se despeina"]
 const CREATURE_ZOOM := 0.72
 
 const RECOLOR_TIME := 0.5
@@ -53,7 +58,7 @@ const RECOLOR_TIME := 0.5
 @onready var _land_button: IconButton = %LandButton
 @onready var _paper_button: IconButton = %PaperButton
 @onready var _mode_button: IconButton = %ModeButton
-@onready var _vortex_button: IconButton = %VortexButton
+@onready var _shades_button: IconButton = %ShadesButton
 @onready var _erase_button: IconButton = %EraseButton
 @onready var _undo_button: IconButton = %UndoButton
 @onready var _clear_button: IconButton = %ClearButton
@@ -74,6 +79,8 @@ var _light := Palette.box(Palette.OWN[0]) # Los pigmentos del bioma, de noche y 
 var _ink := Palette.box(Palette.OWN_INK[0], true)
 var _land := Papers.at(0).land # Los del paisaje en este fondo
 var _on_land := false
+var _on_shades := false
+var _shade := 0
 var _tool := 0
 var _land_pigment := LandShape.NATURAL_COLOR[0]
 var _brush := 0
@@ -96,10 +103,15 @@ func _ready() -> void:
 			tool.icon_kind = IconButton.Icon.BLOT + id as IconButton.Icon
 			_explain(tool, LandShape.TITLES[id], TOOL_HINTS[id])
 			tool.pressed.connect(tool_selected.emit.bind(id)))
+	_fill(%Shades, Shades.COUNT, func(brush: IconButton, kind: int) -> void:
+			brush.icon_kind = IconButton.Icon.WATER + kind as IconButton.Icon
+			brush.icon_size = 30.0
+			_explain(brush, Shades.TITLES[kind], SHADE_HINTS[kind])
+			brush.pressed.connect(shade_selected.emit.bind(kind)))
 	_land_button.pressed.connect(land_pressed.emit)
 	_paper_button.pressed.connect(paper_pressed.emit)
 	_mode_button.pressed.connect(mode_pressed.emit)
-	_vortex_button.pressed.connect(vortex_pressed.emit)
+	_shades_button.pressed.connect(shades_pressed.emit)
 	_erase_button.pressed.connect(erase_pressed.emit)
 	_undo_button.pressed.connect(undo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
@@ -109,14 +121,13 @@ func _ready() -> void:
 	%TouchButton.toggled.connect(func(on: bool) -> void:
 			_explain_touch(on)
 			touch_start_toggled.emit(on))
-	_explain(_vortex_button, "Remolino", "toca el lienzo para dejar uno girando; tócalo otra vez para quitarlo")
-	_explain(_erase_button, "Goma", "frota para borrar y aprieta para abarcar más; o da la vuelta al lápiz")
 	_explain(_paper_button, "Fondo", "cambia de papel o de cielo; la música sigue igual")
 	_explain(_undo_button, "Deshacer", "vuelve un paso atrás")
 	_explain(_scenes_button, "Biomas", "toca la criatura activa para otra melodía")
 	_explain_touch(true)
 	show_mode(Mode.PAINT)
 	show_land(false)
+	show_shades(false, 0)
 	show_muted(false)
 	_wear()
 
@@ -156,7 +167,10 @@ func hint_of(control: Control) -> Array:
 
 
 func _show_name() -> void:
-	_instrument_label.text = LandShape.TITLES[_tool] if _on_land else _brush_title(_brush)
+	if _on_shades:
+		_instrument_label.text = Shades.TITLES[_shade]
+	else:
+		_instrument_label.text = LandShape.TITLES[_tool] if _on_land else _brush_title(_brush)
 
 
 func _brush_title(brush: int) -> String:
@@ -210,23 +224,49 @@ func _loaded_color() -> Color:
 func show_mode(mode: Mode) -> void:
 	_mode_button.set_pressed_no_signal(mode == Mode.DEFORM)
 	_explain(_mode_button, "Deformar", MODE_HINTS[mode] if mode <= Mode.DEFORM else MODE_HINTS[Mode.PAINT])
-	_vortex_button.set_pressed_no_signal(mode == Mode.VORTEX)
 	_erase_button.set_pressed_no_signal(mode == Mode.ERASE)
 
 
 ## Se pinta el paisaje mudo o la música.
 func show_land(on: bool) -> void:
 	_on_land = on
-	%Swatches.visible = not on
-	%Tools.visible = on
+	_show_row()
 	_tint_brushes()
 	_land_button.set_pressed_no_signal(on)
 	if on:
 		_explain(_land_button, "Volver a la música", "los trazos vuelven a sonar")
 	else:
 		_explain(_land_button, "Paisaje", "pinta el fondo en silencio, por debajo de la música")
-	_explain(_clear_button, "Limpiar", "borra el paisaje; la música se queda" if on else "borra los trazos y sus remolinos; el paisaje se queda")
+	_explain(_clear_button, "Limpiar", "borra el paisaje; la música se queda" if on else "borra los trazos con sus matices; el paisaje se queda")
 	_show_name()
+
+
+## Se pintan matices sobre los trazos, y con cuál.
+func show_shades(on: bool, shade: int) -> void:
+	_on_shades = on
+	_shade = shade
+	_show_row()
+	_mark(%Shades, shade)
+	_shades_button.set_pressed_no_signal(on)
+	if on:
+		_explain(_shades_button, "Volver a pintar", "los matices se quedan en sus trazos")
+		_explain(_erase_button, "Goma", "quita solo %s; el trazo se queda" % _named(shade))
+	else:
+		_explain(_shades_button, "Matices", "agua, eco y brisa para los trazos que ya has pintado")
+		_explain(_erase_button, "Goma", "frota para borrar y aprieta para abarcar más; o da la vuelta al lápiz")
+	_show_name()
+
+
+func _named(shade: int) -> String:
+	return ["el agua", "el eco", "la brisa"][shade]
+
+
+## Los pinceles que tocan: los de la música, los del paisaje o los de los matices.
+func _show_row() -> void:
+	%Swatches.visible = not _on_land and not _on_shades
+	%Tools.visible = _on_land
+	%Shades.visible = _on_shades
+	_pigment_button.visible = not _on_shades
 
 
 func show_papers_open(open: bool) -> void:
@@ -360,11 +400,6 @@ func show_shape_count(count: int, maximum: int) -> void:
 	_explain(_count_label, "Paisaje", "las formas no suenan. Caben %d" % maximum)
 
 
-func show_vortex_count(count: int, maximum: int) -> void:
-	_count_label.text = "%d/%d" % [count, maximum]
-	_explain(_count_label, "Remolinos", "caben %d girando a la vez" % maximum)
-
-
 func show_can_undo(can_undo: bool, can_clear: bool) -> void:
 	_undo_button.disabled = not can_undo
 	_clear_button.disabled = not can_clear
@@ -381,6 +416,13 @@ func flash_count() -> void:
 	_count_label.modulate = Color(1.0, 0.35, 0.25)
 	_alert = create_tween()
 	_alert.tween_property(_count_label, "modulate", Color.WHITE, 0.6)
+
+
+## Un matiz ha pasado por donde no había nada que tocar.
+func announce_missed(shade: int, lifting: bool) -> void:
+	announcement = [Shades.TITLES[shade], "aquí no hay nada que quitar" if lifting else "se pinta encima de un trazo"]
+	announced_at = %Shades.get_child(shade)
+	announced.emit()
 
 
 ## Lo que se acaba de limpiar, para decirlo junto al botón.

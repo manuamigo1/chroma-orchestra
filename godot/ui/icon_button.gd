@@ -5,7 +5,7 @@ extends Button
 
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 
-enum Icon { PLAY, PAUSE, LAND, PAPER, ERASER, UNDO, CLEAR, BLOT, SKY, HILL, GRASS, FIGURE, BOOK, DEFORM, VORTEX, TOUCH, NONE, SOUND, MUTED }
+enum Icon { PLAY, PAUSE, LAND, PAPER, ERASER, UNDO, CLEAR, BLOT, SKY, HILL, GRASS, FIGURE, BOOK, DEFORM, SHADES, TOUCH, NONE, SOUND, MUTED, WATER, ECHO, BREEZE }
 
 const ICONS := preload("res://art/ui/icons.png")
 const MARKS := preload("res://art/ui/marks.png")

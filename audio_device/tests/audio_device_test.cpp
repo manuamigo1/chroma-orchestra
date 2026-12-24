@@ -142,6 +142,13 @@ void test_commands() {
     const bool again = audio.add_stroke(7, viola_pattern_layer(2), -0.5f);
     check(cleared && again && audio.modulation(7)->pan == -0.5f && !audio.modulation(0),
           "Capas: clear_strokes las libera y se elige una concreta con su paneo");
+    LayerModulation& tinted = *audio.modulation(7);
+    tinted.send_water = tinted.send_echo = tinted.send_breeze = 1.0f;
+    audio.remove_stroke(7);
+    pump(audio, 9600);
+    const bool reborn = audio.add_stroke(7, viola_pattern_layer(2), -0.5f);
+    check(reborn && audio.modulation(7)->send_water == 0.0f && audio.modulation(7)->send_echo == 0.0f && audio.modulation(7)->send_breeze == 0.0f,
+          "Capas: una capa nueva no hereda los matices de la anterior");
     pump(audio, 4800);
     check(audio.feedback().active_voices.load() >= 1 && audio.feedback().active_voices.load() <= 2,
           "Capas: tras limpiar solo suena la nueva");

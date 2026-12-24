@@ -6,3 +6,4 @@ var reverb := 0.0
 var expression := 0.0
 var tremolo := 0.0
 var wobble := 0.0
+var sends := Vector3.ZERO ## Agua, eco y brisa: lo que llevan pintado sus trazos

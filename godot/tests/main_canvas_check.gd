@@ -5,13 +5,12 @@ extends SceneTree
 ## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=<grupo>` pasa solo uno de GROUPS, y se pueden
 ## lanzar a la vez.
 
-const Vortices := preload("res://scripts/vortices.gd")
+const MainCanvas := preload("res://scripts/main_canvas.gd")
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const AudioLayer := preload("res://scripts/audio_layer.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const RoleSound := preload("res://scripts/role_sound.gd")
-const VortexField := preload("res://scripts/vortex_field.gd")
 const Palette := preload("res://scripts/stroke_palette.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
@@ -26,7 +25,7 @@ const SceneCard := preload("res://ui/scene_card.gd")
 const IconButton := preload("res://ui/icon_button.gd")
 const CanvasBackground := preload("res://scripts/canvas_background.gd")
 
-const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "remolinos", "escenas", "biomas", "portada", "gestos", "goma",
+const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "escenas", "biomas", "portada", "gestos", "goma",
 		"fondos", "papel", "paisaje", "arranque"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
@@ -74,9 +73,11 @@ func _initialize() -> void:
 		await _check_brushes()
 		await _check_brush_shapes()
 		await _check_masks()
-	if _only in ["", "remolinos"]:
-		await _check_vortices()
-		await _check_vortex_editing()
+	if _only in ["", "matices"]:
+		await _check_shades()
+		await _check_shades_in_groups()
+		await _check_shades_load()
+		await _check_shades_look()
 	if _only in ["", "escenas"]:
 		_check_library()
 		await _check_scene_change()
@@ -95,7 +96,6 @@ func _initialize() -> void:
 	if _only in ["", "goma"]:
 		await _check_eraser()
 		await _check_cutting()
-		await _check_vortex_eraser()
 		await _check_pen_eraser()
 	if _only in ["", "fondos"]:
 		await _check_backgrounds()
@@ -103,7 +103,7 @@ func _initialize() -> void:
 	if _only in ["", "papel"]:
 		await _check_paper_choice()
 		await _check_ink()
-		_check_tight_turns()
+		await _check_tight_turns()
 		await _check_calm_ink()
 	if _only in ["", "paisaje"]:
 		await _check_land()
@@ -115,7 +115,6 @@ func _initialize() -> void:
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
-		await _check_gpu_twist()
 		await _check_gpu_paper()
 	DirAccess.remove_absolute(_memory())
 	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
@@ -311,115 +310,188 @@ func _check_temporary_deform() -> void:
 	await _seconds(0.5)
 
 
-func _check_vortices() -> void:
+## Los matices: se pintan encima de los trazos, mandan a su bus y se quitan sin tocar el trazo.
+func _check_shades() -> void:
 	_canvas.clear()
 	await _pick(3)
 	_line(Vector2(200, 180), Vector2(950, 180), 0.6)
 	await _pick(1)
 	_line(Vector2(200, 480), Vector2(950, 480), 0.6)
-	await _seconds(2.5)
+	await _seconds(0.5)
 	var near: FakeAudioBridge.Layer = _audio.layers[0]
 	var far: FakeAudioBridge.Layer = _audio.layers[1]
+	var stroke: MusicalStroke = _canvas._strokes[0]
+	_check(near.sends == Vector3.ZERO and stroke.shades.is_empty(), "Un trazo nace sin matices")
+	await _click(_ui("ShadesButton"))
+	_check(_ui("Shades").visible and not _ui("Swatches").visible and not _ui("PigmentButton").visible and _ui("InstrumentLabel").text == "Agua",
+			"Matices cambia las herramientas por Agua, Eco y Brisa")
+	_hover_at(Vector2(400, 300))
+	await _frames(20)
+	_check(_cursor().visible and _cursor().wet, "  y el pincel enseña lo que abarca")
 
-	_audio.beat = 6.0 # Mitad del ciclo de 4 beats: el momento más apretado
-	await _click(_ui("VortexButton"))
-	_check(_mode() == "Remolino" and _ui("CountLabel").text == "0/11", "Modo Remolino")
-	_tap(Vector2(560, 180))
-	await _frames(1)
-	_check(_opening(near) < 0.35, "Un remolino nace sin salto")
-	await _seconds(0.8)
-	_check(_audio.layers.size() == 2 and _canvas._vortices.count() == 1, "Tocar un hueco crea un remolino, no un trazo")
-	_check(_opening(near) > 0.7 and near.reverb > MusicalStroke.REST_REVERB + 0.25
-			and near.tremolo > 0.5 and near.wobble > 0.3,
-			"Solo, abre filtro (%.2f) y reverb (%.2f) y trae tremolo (%.2f) y wobble (%.2f)"
-			% [near.cutoff, near.reverb, near.tremolo, near.wobble])
-	_check(_opening(far) < 0.02 and far.tremolo == 0.0, "El trazo lejano no cambia")
-	await _shot("3_remolino_apretado")
-
-	var tight := _opening(near)
-	_audio.beat = 8.0
-	await _seconds(0.5)
-	_check(_opening(near) < tight - 0.5, "Al compas del reloj se afloja (%.2f a %.2f del recorrido)" % [tight, _opening(near)])
-	var vortex: VortexField = _canvas._vortices.fields[0]
-	var still := vortex.twist
-	await _seconds(0.2)
-	_check(absf(vortex.twist - still) < 0.001, "Con el reloj parado, el remolino se queda quieto")
-	await _shot("4_remolino_flojo")
-
-	# Mover: ahora le toca al otro trazo.
-	_audio.beat = 6.0
-	_line(Vector2(565, 185), Vector2(565, 485), 0.6)
-	await _seconds(0.5)
-	_check(vortex.position.distance_to(Vector2(560, 480)) < 0.1 and _canvas._vortices.count() == 1, "Arrastrar el nucleo lo mueve")
-	_check(far.tremolo > 0.5 and near.tremolo == 0.0, "  y modula al trazo que tiene ahora cerca")
-
-	# Pintar encima: la tinta sigue al lápiz y el remolino entra al soltar.
-	await _pick(0)
-	_check(_mode() == "Pintar", "Elegir un color vuelve a Pintar")
-	_button(Vector2(400, 440), true)
-	for x in range(400, 720, 10):
-		_motion(Vector2(x, 440), 0.6)
-	await _seconds(0.2)
-	_check(_canvas._drawing.vortex_influence == 0.0 and _audio.layers[2].tremolo == 0.0, "Mientras se pinta, el remolino no actua")
-	_button(Vector2(720, 440), false)
+	# Un trozo, después todo.
+	var history: int = _canvas._history.size()
+	_line(Vector2(200, 180), Vector2(420, 180), 0.6)
 	await _frames(2)
-	_check(_audio.layers[2].tremolo < 0.2, "  al soltar entra poco a poco")
-	await _seconds(2.0)
-	_check(_audio.layers[2].tremolo > 0.4, "  hasta su efecto completo (%.2f)" % _audio.layers[2].tremolo)
+	var some := near.sends.x
+	_check(_canvas._strokes.size() == 2 and _canvas._history.size() == history + 1 and some > 0.1 and some < 0.6, "Pintar Agua en un trozo manda algo a su bus (%.2f)" % some)
+	_check(near.sends.y == 0.0 and near.sends.z == 0.0 and far.sends == Vector3.ZERO, "  solo Agua y solo en su capa")
+	_line(Vector2(200, 180), Vector2(420, 180), 0.6)
+	await _frames(2)
+	_check(is_equal_approx(near.sends.x, some) and _canvas._history.size() == history + 1, "  repasar igual no lo suma ni ocupa un Deshacer")
+	_line(Vector2(180, 180), Vector2(970, 180), 0.99)
+	await _frames(2)
+	_check(near.sends.x > 0.95 and near.sends.x <= 1.0, "Entero y apretando, llega al tope (%.2f)" % near.sends.x)
+	_line(Vector2(180, 180), Vector2(970, 180), 0.2)
+	await _frames(2)
+	_check(near.sends.x > 0.95, "  y un roce encima no lo rebaja")
+	await _click(_ui("Shades").get_child(1))
+	_line(Vector2(180, 180), Vector2(970, 180), 0.6)
+	await _click(_ui("Shades").get_child(2))
+	_line(Vector2(180, 180), Vector2(970, 180), 0.6)
+	await _frames(2)
+	_check(_ui("InstrumentLabel").text == "Brisa" and near.sends.x > 0.95 and near.sends.y > 0.5 and near.sends.z > 0.5, "Los tres caben en el mismo trazo %s" % near.sends)
+	var before := near.sends
+	var painted := stroke.shades
+
+	# La goma, con un matiz en la mano.
+	await _click(_ui("EraseButton"))
+	_check(_mode() == "Borrar" and "la brisa" in _hint_text("EraseButton"), "Con Matices, la goma avisa de lo que quita")
+	_line(Vector2(180, 180), Vector2(970, 180), 0.99)
+	await _frames(2)
+	_check(near.sends.z == 0.0 and near.sends.x == before.x and near.sends.y == before.y and not stroke.gone.has(1), "La goma quita solo la Brisa: ni el trazo ni los otros dos")
+	await _seconds(0.05)
+	_check(stroke._halo._breeze == null or not stroke._halo._breeze.visible, "  y no queda su dibujo")
+	_key(KEY_Z, true, true)
+	await _frames(2)
+	_check(stroke.shades == painted and near.sends == before, "  Deshacer la devuelve, punto a punto")
+
+	# La goma de siempre se lleva el trozo con sus matices.
+	await _click(_ui("ShadesButton"))
+	await _click(_ui("EraseButton"))
+	_line(Vector2(180, 180), Vector2(560, 180), 0.99)
+	await _frames(3)
+	_check(stroke.gone.has(1) and stroke.shades == painted and near.sends.x > 0.95, "La goma normal quita el trozo; lo que queda sigue mojado")
+	var ghosts := 0
+	for mesh: ArrayMesh in stroke._halo._meshes:
+		if mesh.get_surface_count() > 0:
+			var arrays := mesh.surface_get_arrays(0)
+			for index: int in arrays[Mesh.ARRAY_INDEX]: # Solo lo que se dibuja
+				ghosts += int(arrays[Mesh.ARRAY_VERTEX][index].x < 420.0)
+	_check(ghosts == 0, "  y donde ya no hay trazo no queda matiz (%d vertices)" % ghosts)
+	_line(Vector2(540, 180), Vector2(980, 180), 0.99)
+	await _frames(2)
+	_check(_canvas._strokes.size() == 1 and _audio.layers.size() == 1, "  al irse entero, calla su capa")
+	_key(KEY_Z, true, true)
+	_key(KEY_Z, true, true)
+	await _frames(3)
+	_check(_canvas._strokes[0] == stroke and stroke.shades == painted and not stroke.gone.has(1) and _audio.layers[0].sends.is_equal_approx(before), "  y vuelve con sus tres matices, en el dibujo y en el motor")
+
+	# Deshacer, en orden, hasta un trazo limpio.
+	while _canvas._history[-1] is MainCanvas.Shading:
+		_key(KEY_Z, true, true)
+	await _frames(3)
+	_check(_audio.layers[0].sends == Vector3.ZERO and stroke.shades.is_empty() and not stroke._halo.get_children().any(func(n: Node2D) -> bool: return n.visible), "Deshacer uno a uno los quita todos, sin rastro")
+	await _click(_ui("EraseButton"))
 	_canvas.clear()
-	await _seconds(1.5)
-	_check(_canvas._vortices.fields.is_empty() and _canvas._vortices.get_child_count() == 0, "Limpiar quita tambien los remolinos")
+	await _seconds(0.3)
 
-
-func _check_vortex_editing() -> void:
+	# Una capa nueva en el mismo sitio empieza limpia.
+	await _pick(3)
 	_line(Vector2(200, 180), Vector2(950, 180), 0.6)
-	await _click(_ui("VortexButton"))
-	_line(Vector2(300, 180), Vector2(300, 280), 0.6)
-	_line(Vector2(700, 200), Vector2(700, 600), 0.6)
-	var small: VortexField = _canvas._vortices.fields[0]
-	var large: VortexField = _canvas._vortices.fields[1]
-	_check(is_equal_approx(small.target_radius, 100.0) and large.target_radius == VortexField.MAX_RADIUS,
-			"Arrastrar al crear decide el tamano, con tope")
-	_check(small.cycle_beats() == 2.0 and large.cycle_beats() == 8.0, "  y el tamano, el ritmo")
-
-	# Un gesto manual temporal no toca los remolinos ni cambia el modo.
-	_key(KEY_SPACE, true)
-	_line(Vector2(300, 180), Vector2(340, 180), 0.6)
-	_key(KEY_SPACE, false)
-	_check(_canvas._vortices.count() == 2 and small.position == Vector2(300, 180)
-			and _mode() == "Remolino", "Espacio deforma y vuelve a Remolino")
-
-	await _seconds(0.5)
-	_tap(Vector2(305, 185))
-	_check(_canvas._vortices.count() == 1 and small.vanishing, "Tocar el nucleo lo borra")
+	await _click(_ui("ShadesButton"))
+	_line(Vector2(180, 180), Vector2(970, 180), 0.99)
+	_canvas.clear()
+	_check(_canvas._history.is_empty(), "Limpiar se lleva los trazos con sus matices")
+	await _click(_ui("ShadesButton"))
+	_line(Vector2(200, 180), Vector2(950, 180), 0.6)
 	await _frames(2)
-	_check(small.strength > 0.3, "  con fundido")
-	_key(KEY_Z, true, true)
-	_check(_canvas._vortices.count() == 0 and _canvas._strokes.size() == 1, "Deshacer quita lo ultimo: el remolino")
-	_key(KEY_Z, true, true)
-	_check(_canvas._strokes.is_empty() and _ui("UndoButton").disabled, "  y despues el trazo")
-	await _seconds(1.5)
+	_check(_audio.layers[0].sends == Vector3.ZERO, "  y la capa que nace después no hereda nada")
 
-	for i in 12:
-		_tap(Vector2(120 + 180 * (i % 6), 150 + 250 * (i / 6)))
-	_check(_canvas._vortices.count() == 11 and _ui("CountLabel").text == "11/11", "Caben 11 remolinos y el 12 se rechaza")
-	await _click(_ui("ModeButton"))
-	_check(_mode() == "Pintar", "El boton de modo sale de Remolino")
-	await _shot("5_remolinos")
+
+func _check_shades_in_groups() -> void:
+	_canvas.clear()
+	await _seconds(0.3)
+	await _pick(1)
+	_line(Vector2(300, 200), Vector2(700, 200), 0.5)
+	_line(Vector2(300, 330), Vector2(700, 330), 0.5)
+	_check(_audio.layers.size() == 1, "Dos trazos en una capa")
+	await _click(_ui("ShadesButton"))
+	await _click(_ui("Shades").get_child(0))
+	_line(Vector2(280, 200), Vector2(720, 200), 0.99)
+	await _frames(2)
+	_check(_audio.layers[0].sends.x > 0.95 and _canvas._strokes[1].sends == Vector3.ZERO, "  basta con mojar uno para que suene toda")
+	await _shot("3_agua_en_uno")
+
+	# Modos: el paisaje y los matices no se mezclan, y Espacio sigue empujando.
+	_key(KEY_SPACE, true)
+	_line(Vector2(300, 330), Vector2(340, 360), 0.6)
+	_check(_canvas._strokes[1].shades.is_empty() and _canvas.is_deforming(), "Espacio empuja, no pinta matices")
+	_key(KEY_SPACE, false)
+	await _click(_ui("LandButton"))
+	_check(_ui("Tools").visible and not _ui("Shades").visible and not _ui("ShadesButton").button_pressed, "El paisaje guarda los matices")
+	await _click(_ui("ShadesButton"))
+	_check(_ui("Shades").visible and not _ui("Tools").visible and not _ui("LandButton").button_pressed, "  y al reves")
+
+	# Fuera de los trazos no pasa nada, pero se dice.
+	var history: int = _canvas._history.size()
+	var strokes: int = _canvas._strokes.size()
+	_line(Vector2(300, 520), Vector2(600, 520), 0.6)
+	var bar: Toolbar = _canvas.get_node("%Toolbar")
+	_check(_canvas._history.size() == history and _canvas._strokes.size() == strokes and bar.announcement[1] == "se pinta encima de un trazo", "En el vacio no pinta nada, y lo cuenta")
+
+	# El lápiz, que se sabe del revés cuando ya ha tocado.
+	_button(Vector2(320, 330), true)
+	_motion(Vector2(325, 330), 0.6)
+	_check(not _canvas._strokes[1].shades.is_empty(), "Al apoyar, moja")
+	for i in 6:
+		_motion(Vector2(330 + 5 * i, 330), 0.6, MOUSE_BUTTON_MASK_LEFT, true)
+	_button(Vector2(355, 330), false)
+	_check(_canvas._strokes[1].shades.is_empty() and _canvas._history.size() == history and not _canvas._strokes[1].gone.has(1), "  pero si era la goma, se retira y no borra el trazo")
+	for i in 40:
+		_motion(Vector2(280 + 11 * i, 200), 0.95, 0 if i == 0 else MOUSE_BUTTON_MASK_LEFT, true)
+		if i == 0:
+			_button(Vector2(280, 200), true)
+	_button(Vector2(720, 200), false)
+	await _frames(2)
+	_check(_audio.layers[0].sends.x < 0.1 and _canvas._strokes.size() == 2 and not _canvas._strokes[0].gone.has(1), "Con el lapiz invertido se quita el agua, no el trazo (%.2f)" % _audio.layers[0].sends.x)
+	_hover_at(Vector2(500, 420))
+	await _frames(2)
+	await _click(_ui("ShadesButton"))
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+## Muchos trazos, y bastantes con los tres matices.
+func _check_shades_load() -> void:
+	await _pick(1)
 	for i in 128:
-		_line(Vector2(80, 60 + 4 * i), Vector2(1070, 80 + 4 * i), 0.5, 10)
-		if i % 16 == 0:
-			await _frames(1)
-	await _seconds(2.0)
-	_check(_canvas._strokes.size() == 128, "Caben 128 trazos con 11 remolinos")
+		if i % 32 == 0:
+			await _pick([1, 0, 3, 2][i / 32])
+		_line(Vector2(80 + 330 * (i % 3), 60 + 4 * i), Vector2(380 + 330 * (i % 3), 80 + 4 * i), 0.5, 10)
+	await _frames(3)
+	for i in range(0, 128, 4): # Uno de cada cuatro
+		var stroke: MusicalStroke = _canvas._strokes[i]
+		for kind in 3:
+			for x in range(0, 320, 16):
+				stroke.paint_shade(kind, stroke.points[0] + Vector2(x, x / 16.0), 30.0, 0.7, true)
+	await _seconds(0.5)
+	_check(_canvas._strokes.size() == 128 and _canvas._strokes[4].sends.x > 0.7, "128 trazos, 32 de ellos con los tres matices")
 	var start := Time.get_ticks_usec()
 	for i in 20:
 		_canvas._process(0.0)
-	print("       128 trazos y 11 remolinos: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 20000.0))
+	print("       128 trazos, 32 con matices: %.2f ms de CPU por fotograma" % ((Time.get_ticks_usec() - start) / 20000.0))
+	var longest: MusicalStroke = _canvas._strokes[0]
+	start = Time.get_ticks_usec()
+	for i in 20:
+		longest._rebuild_shades()
+	print("       rehacer los matices de un trazo de %d puntos: %.2f ms" % [longest.points.size(), (Time.get_ticks_usec() - start) / 20000.0])
 	if DisplayServer.get_name() != "headless":
 		await _measure("de noche")
+		await _shot("5_lleno_noche")
 		_canvas._background.show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
 		await _measure("en papel")
+		await _shot("6_lleno_papel")
 		_canvas._background.show_biome(_brasas(), Vector2.ZERO, true)
 	_key(KEY_SPACE, true)
 	_button(Vector2(500, 300), true)
@@ -430,9 +502,86 @@ func _check_vortex_editing() -> void:
 	print("       lo mismo arrastrando el lapiz: %.2f ms" % ((Time.get_ticks_usec() - start) / 20000.0))
 	_button(Vector2(690, 300), false)
 	_key(KEY_SPACE, false)
-	await _shot("6_todo_lleno")
 	_canvas.clear()
-	await _seconds(1.5)
+	await _seconds(0.5)
+
+
+## Cada herramienta sola, con cada matiz y con los tres: para mirarlo. Y lo que se puede medir: el centro del trazo no
+## se quema de noche y en papel nada se mueve solo.
+func _check_shades_look() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_canvas.get_node("UI").visible = false
+	for skin: Array in [[Papers.SHEET, "papel"], [Papers.MIST, "niebla"], [Papers.STARS, "noche"]]:
+		_canvas.clear()
+		_canvas._background.show_paper(skin[0], 0, Vector2.ZERO, true)
+		var in_ink: bool = skin[1] != "noche"
+		for row in 4:
+			_canvas._on_brush_selected(row)
+			for column in 5:
+				var from := Vector2(50 + 225 * column, 95 + 150 * row)
+				_button(from, true)
+				for i in range(1, 41):
+					var t := i / 40.0
+					_motion(from + Vector2(140.0 * t, -24.0 * sin(t * 2.6) ** 2 * cos(t * 1.5)), 0.24 + 0.22 * sin(PI * t))
+				_button(from + Vector2(140, 0), false)
+				var stroke: MusicalStroke = _canvas._strokes[-1]
+				for kind in 3:
+					if column == kind + 1 or column == 4:
+						for i in stroke.points.size():
+							stroke.paint_shade(kind, stroke.points[i], 30.0, 0.7, in_ink)
+		_audio.beat = 8.6
+		await _seconds(2.2)
+		await _shot("60_matices_" + skin[1])
+		if skin[1] == "papel": # La niebla se mueve sola
+			for stroke: MusicalStroke in _canvas._strokes:
+				stroke.update_sound(60.0)
+			await _seconds(4.0) # Lo que falta para que seque
+			var first := _screen()
+			await _seconds(0.7)
+			var changed := _difference(first, _screen())
+			_check(changed < 0.001, "Con la musica quieta, en papel los matices no se mueven (%.4f)" % changed)
+		elif not in_ink:
+			var image := _screen()
+			var burnt := [0, 0]
+			var centre := [0.0, 0.0]
+			for row in 4:
+				for column in [0, 4]:
+					var stroke: MusicalStroke = _canvas._strokes[5 * row + column]
+					var side := int(column == 4)
+					for i in range(4, stroke.points.size() - 4):
+						var colour := image.get_pixelv(Vector2i(stroke.points[i]))
+						burnt[side] += int(minf(colour.r, minf(colour.g, colour.b)) > 0.93)
+						centre[side] += colour.get_luminance()
+			_check(burnt[1] <= burnt[0] + 2 and centre[1] < 1.45 * centre[0], "Con los tres matices el centro no se quema (blanco en %d puntos, %d sin ellos; brillo x%.2f)" % [burnt[1], burnt[0], centre[1] / centre[0]])
+
+	# De cerca, para la vista: un trazo que se cruza, uno vertical y un giro muy cerrado.
+	for skin: Array in [[Papers.SHEET, "papel"], [Papers.STARS, "noche"]]:
+		_canvas.clear()
+		_canvas._background.show_paper(skin[0], 0, Vector2.ZERO, true)
+		var loop := func(t: float) -> Vector2: return Vector2(150 + 330 * t, 200) + 90.0 * Vector2.from_angle(-1.2 + t * 7.5)
+		var upright := func(t: float) -> Vector2: return Vector2(660 + 14 * sin(t * 5.0), 80 + 420 * t)
+		var hook := func(t: float) -> Vector2: return Vector2(800 + 260 * (1.0 - absf(1.0 - 2.0 * t)), 170 + 60 * smoothstep(0.45, 0.55, t))
+		for shape: Array in [[loop, 1], [upright, 0], [hook, 1]]:
+			_canvas._on_brush_selected(shape[1])
+			var path := _sampled(shape[0])
+			_button(path[0], true)
+			for point in path:
+				_motion(point, 0.42)
+			_button(path[-1], false)
+		for pair: Array in [[0, 0], [0, 2], [1, 2], [2, 1]]:
+			var stroke: MusicalStroke = _canvas._strokes[pair[0]]
+			for point in stroke.points:
+				stroke.paint_shade(pair[1], point, 30.0, 0.8, skin[1] == "papel")
+		await _seconds(2.5)
+		await _shot("61_formas_" + skin[1])
+	_canvas.clear()
+	_canvas._background.show_biome(_brasas(), Vector2.ZERO, true)
+	_canvas.get_node("UI").visible = true
+	await _click(_ui("ShadesButton"))
+	await _shot("62_barra_matices")
+	await _click(_ui("ShadesButton"))
+	await _seconds(0.3)
 
 
 func _check_toolbar() -> void:
@@ -1116,49 +1265,6 @@ func _check_cutting() -> void:
 	_check(bites[0] > 0 and bites[1] > bites[0] and bites[2] > bites[1], "Apretando la goma se borra mas de una vez %s" % [bites])
 
 
-## Los remolinos se borran pasando por su núcleo, y también vuelven con Deshacer.
-func _check_vortex_eraser() -> void:
-	_canvas.clear()
-	await _seconds(0.5)
-	var vortices: Vortices = _canvas._vortices
-	await _click(_ui("VortexButton"))
-	_tap(Vector2(300, 300))
-	_tap(Vector2(800, 300))
-	await _seconds(0.4)
-	await _click(_ui("EraseButton"))
-	var vortex: VortexField = vortices.fields[1]
-	_line(Vector2(800, 380), Vector2(860, 380), 0.3)
-	_check(vortices.count() == 2, "Lejos del nucleo, la goma no toca el remolino")
-	_line(Vector2(700, 300), Vector2(900, 300), 0.3)
-	_check(vortices.count() == 1 and vortex.vanishing, "Pasar la goma por el nucleo quita ese remolino y ningun otro")
-	_key(KEY_Z, true, true)
-	_check(vortices.count() == 2 and not vortex.vanishing and vortices.fields.count(vortex) == 1, "  Deshacer lo devuelve, aunque aun se estuviera apagando")
-	_tap(Vector2(800, 300))
-	await _seconds(1.8)
-	_check(vortices.fields.size() == 1, "Tambien basta un toque")
-	_key(KEY_Z, true, true)
-	await _seconds(0.5)
-	_check(vortices.count() == 2 and vortices.fields[1] == vortex and vortex.strength > 0.5 and vortices._markers.size() == 2, "  y vuelve entero, con su dibujo")
-	_key(KEY_Z, true, true)
-	_key(KEY_Z, true, true)
-	_check(vortices.count() == 0 and _canvas._history.is_empty(), "  y Deshacer sigue en orden")
-	await _seconds(1.8)
-
-	# Con el cupo lleno: nunca más de los que caben en el shader.
-	await _click(_ui("VortexButton"))
-	for i in Vortices.MAX_VORTICES:
-		_tap(Vector2(90 + 90 * i, 250 if i % 2 else 420))
-	_check(vortices.count() == Vortices.MAX_VORTICES, "Con los once puestos")
-	await _click(_ui("EraseButton"))
-	_tap(Vector2(90, 420))
-	_key(KEY_Z, true, true)
-	_check(vortices.count() == Vortices.MAX_VORTICES and vortices.fields.size() == Vortices.MAX_VORTICES, "  borrar y deshacer no pasa del limite")
-	_canvas.clear()
-	await _seconds(1.8)
-	_check(vortices.fields.is_empty() and vortices._markers.is_empty(), "  y Limpiar no deja restos")
-	await _click(_ui("EraseButton"))
-
-
 ## Trazos largos, bajos y lisos: una nota que no se mueve, para construir encima.
 func _check_held_notes() -> void:
 	_canvas.clear()
@@ -1234,33 +1340,6 @@ func _check_pen_eraser() -> void:
 	_button(Vector2(450, 520), false)
 	_check(_canvas._drawing == null and _canvas._strokes.size() == 3 and _canvas._strokes[1].gone.has(1) and _audio.layers.size() == layers, "  que se descarta en cuanto se sabe, y borra")
 	_hover_at(Vector2(460, 520))
-	await _click(_ui("VortexButton"))
-	_button(Vector2(900, 300), true)
-	_motion(Vector2(902, 300), 0.6, MOUSE_BUTTON_MASK_LEFT, true)
-	_button(Vector2(902, 300), false)
-	_check(_canvas._vortices.count() == 0, "  tampoco deja un remolino")
-	_hover_at(Vector2(460, 520))
-	await _frames(2)
-	_check(_mode() == "Remolino", "  y vuelve a Remolino")
-
-	# Se borra donde se ve: el remolino ha apartado el trazo de donde se pintó.
-	_canvas.clear()
-	await _seconds(1.5)
-	await _pick(2)
-	_line(Vector2(200, 300), Vector2(900, 300), 0.6)
-	await _click(_ui("VortexButton"))
-	_audio.beat = 6.0
-	_tap(Vector2(560, 300))
-	await _seconds(2.5)
-	var vortex: VortexField = _canvas._vortices.fields[0]
-	var painted := Vector2(500, 300)
-	var seen := _twisted(vortex, painted)
-	_check(seen.distance_to(Vector2(seen.x, 300)) > 30.0, "Un remolino aparta el trazo de donde se pinto")
-	await _click(_ui("EraseButton"))
-	_press_at(painted, 0.05)
-	_check(not _canvas._strokes[0].gone.has(1), "  la goma no borra donde ya no esta")
-	_press_at(seen, 0.05)
-	_check(_canvas._strokes[0].gone.has(1), "  y si donde se ve")
 	_canvas.clear()
 	await _seconds(1.0)
 	await _pick(2)
@@ -2158,7 +2237,35 @@ func _check_tight_turns() -> void:
 					holes += 1
 	_check(flipped == 0, "En los giros cerrados la cinta no se pliega (%d triangulos del reves)" % flipped)
 	_check(holes == 0, "  ni deja huecos dentro (%d)" % holes)
+	if DisplayServer.get_name() != "headless":
+		await _check_seam()
 	_hold(0)
+
+
+## Los dos brazos de una vuelta cerrada se encuentran en medio: ahí no puede verse una rayita, ni oscura ni clara.
+func _check_seam() -> void:
+	_canvas.clear()
+	_canvas._background.show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
+	_canvas.get_node("UI").visible = false
+	var path := _sampled(func(t: float) -> Vector2:
+			return Vector2(500 + 260 * (1.0 - absf(1.0 - 2.0 * t)), 300 + 24 * smoothstep(0.45, 0.55, t)))
+	_button(path[0], true)
+	for point in path:
+		_motion(point, 0.42)
+	_button(path[-1], false)
+	await _seconds(2.0)
+	var image := _screen()
+	var level := func(x: int, y: int) -> float:
+		var sum := 0.0
+		for dx in range(-3, 4):
+			for dy in range(-1, 2):
+				sum += image.get_pixel(x + dx, y + dy).get_luminance() / 21.0
+		return sum
+	var worst := 0.0
+	for x in range(730, 744, 2): # Junto al pivote: más atrás ya son dos pasadas, que sí se suman
+		worst = maxf(worst, absf(level.call(x, 312) / (0.5 * (level.call(x, 302) + level.call(x, 322))) - 1.0))
+	_check(level.call(735, 302) < 0.75 * level.call(900, 302) and worst < 0.25, "  ni se ve una rayita donde se juntan los dos brazos (%.0f %%)" % (100.0 * worst))
+	_canvas.get_node("UI").visible = true
 
 
 ## Con la música sonando y callando, la tinta en papel cambia despacio y nunca palidece.
@@ -2553,8 +2660,11 @@ func _check_hints() -> void:
 	var plain := true
 	var told := 0
 	for control: Control in bar._hints:
-		if not control.is_visible_in_tree():
-			await _click(_ui("LandButton")) # Los del paisaje salen al pintarlo
+		if not control.is_visible_in_tree(): # Los del paisaje y los matices salen al pintarlos
+			_canvas._set_shades(control.get_parent() == _ui("Shades"))
+			if control.get_parent() == _ui("Tools"):
+				_canvas._set_land(true)
+			await _frames(2)
 		told += 1
 		_hover(control)
 		await _seconds(0.45)
@@ -2566,7 +2676,7 @@ func _check_hints() -> void:
 			plain = plain and word not in bar.hint_of(control)[1]
 		plain = plain and control.tooltip_text.is_empty()
 	_canvas._set_land(false)
-	_check(told == bar._hints.size() and told == 22 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
+	_check(told == bar._hints.size() and told == 25 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
 	_check(short and plain, "  breves y sin tecnicismos")
 	_hover(_ui("EraseButton"))
 	await _seconds(0.5)
@@ -2629,7 +2739,7 @@ func _wears(biome: SceneLibrary.Biome) -> bool:
 
 ## El modo que enseña la barra.
 func _mode() -> String:
-	for mode: Array in [["ModeButton", Toolbar.Mode.DEFORM], ["VortexButton", Toolbar.Mode.VORTEX], ["EraseButton", Toolbar.Mode.ERASE]]:
+	for mode: Array in [["ModeButton", Toolbar.Mode.DEFORM], ["EraseButton", Toolbar.Mode.ERASE]]:
 		if _ui(mode[0]).button_pressed:
 			return Toolbar.MODE_NAMES[mode[1]]
 	return Toolbar.MODE_NAMES[Toolbar.Mode.PAINT]
@@ -2679,38 +2789,7 @@ func _check_gpu_matches_cpu() -> void:
 	_check(worst < 3.0, "GPU y CPU deforman igual (error maximo %.1f px)" % worst)
 
 
-## Lo mismo con un remolino: busca el núcleo a ambos lados de donde lo sitúa la CPU.
-func _check_gpu_twist() -> void:
-	_canvas._manual_field.strength = 0.0
-	_canvas._strokes[0].update_sound(10.0) # Los remolinos ya actúan del todo
-	var vortex := VortexField.new()
-	vortex.position = Vector2(560, 380) # Un poco fuera del trazo, que pasa por y = 400
-	vortex.strength = 0.9
-	vortex.radius = 170.0
-	vortex.twist = 1.5
-	_canvas._fields.append(vortex)
-	_canvas._upload_fields()
-	await _frames(4)
-	var image := root.get_texture().get_image()
-	var worst := 0.0
-	for x in range(300, 820, 10):
-		var expected := _twisted(vortex, Vector2(x, 400))
-		var along := _twisted(vortex, Vector2(x + 1, 400)) - _twisted(vortex, Vector2(x - 1, 400))
-		var normal := along.normalized().orthogonal()
-		var brightest := 0.0
-		var found := 0.0
-		for i in range(-24, 25):
-			var point := expected + normal * i * 0.5
-			var level := image.get_pixelv(Vector2i(point.floor())).get_luminance()
-			if level > brightest:
-				brightest = level
-				found = i * 0.5
-		worst = maxf(worst, absf(found) if brightest > 0.05 else INF)
-	_check(worst < 3.0, "GPU y CPU giran igual (error maximo %.1f px)" % worst)
-	await _shot("7_giro_gpu")
-
-
-## Y en papel, con el remolino y el empuje a la vez: la plumilla es fina, así que se busca su centro.
+## Y en papel: la plumilla es fina, así que se busca su centro. El halo de los matices tiene que ir con ella.
 func _check_gpu_paper() -> void:
 	_canvas.set_process(true)
 	_canvas._background._night.visible = true
@@ -2729,20 +2808,17 @@ func _check_gpu_paper() -> void:
 	_button(Vector2(990, 400), false)
 	_canvas._strokes[0].update_sound(60.0)
 	_canvas.set_process(false)
-	var vortex := VortexField.new()
-	vortex.position = Vector2(560, 380)
-	vortex.strength = 0.9
-	vortex.radius = 170.0
-	vortex.twist = 1.2
-	_canvas._fields.resize(1)
-	_canvas._fields.append(vortex)
+	var field: ForceField = _canvas._manual_field
+	field.position = Vector2(560, 400)
+	field.drag = Vector2(30, -80)
+	field.strength = 0.9
 	_canvas._upload_fields()
 	await _frames(4)
 	var image := _screen()
 	var worst := 0.0
 	for x in range(300, 820, 10):
-		var expected := _twisted(vortex, Vector2(x, 400))
-		var normal := (_twisted(vortex, Vector2(x + 1, 400)) - _twisted(vortex, Vector2(x - 1, 400))).normalized().orthogonal()
+		var expected := _pushed(field, Vector2(x, 400))
+		var normal := (_pushed(field, Vector2(x + 1, 400)) - _pushed(field, Vector2(x - 1, 400))).normalized().orthogonal()
 		var sum := 0.0
 		var weight := 0.0
 		for i in range(-20, 21):
@@ -2752,15 +2828,32 @@ func _check_gpu_paper() -> void:
 			weight += ink
 		worst = maxf(worst, absf(sum / weight) if weight > 0.1 else INF)
 	_check(worst < 3.0, "En papel, la GPU deforma igual que la CPU (error maximo %.1f px)" % worst)
-	await _shot("7_giro_papel")
+	await _shot("7_empuje_papel")
+
+	# Con Agua, el papel mojado a cada lado de la línea: igual de ancho en el tramo empujado que en el quieto.
+	var stroke: MusicalStroke = _canvas._strokes[0]
+	for point in stroke.points:
+		stroke.paint_shade(0, point, 40.0, 0.99, true)
+	await _frames(4)
+	image = _screen()
+	var sides := []
+	for x: int in [560, 940]: # En pleno empuje y donde ya no llega
+		for way: float in [-1.0, 1.0]:
+			var last := 0
+			for i in range(4, 60):
+				var point := Vector2i(_pushed(field, Vector2(x, 400)) + Vector2(0.0, way * i))
+				if clean.get_pixelv(point).get_luminance() - image.get_pixelv(point).get_luminance() > 0.03:
+					last = i
+			sides.append(last)
+	_check(sides.min() > 8 and sides.max() < 45 and sides.max() - sides.min() < 24, "  y el agua viaja con el trazo que se empuja %s" % [sides])
+	await _shot("8_agua_empujada")
 	_canvas.set_process(true)
 	_canvas.get_node("UI").visible = true
 
 
-func _twisted(vortex: VortexField, point: Vector2) -> Vector2:
-	var arm := point - vortex.position
-	var weight := ForceField.falloff(arm.length(), vortex.radius) * vortex.strength
-	return vortex.position + arm.rotated(vortex.twist * weight)
+## Dónde deja ese campo un punto del eje.
+func _pushed(field: ForceField, point: Vector2) -> Vector2:
+	return point + field.drag * ForceField.falloff(field.position.distance_to(point), field.radius) * field.strength
 
 
 func _ui(unique_name: String) -> Control:

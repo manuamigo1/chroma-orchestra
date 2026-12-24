@@ -2,7 +2,7 @@
 // Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
 // gesto, compas, borrar, contraste, mezcla7, actividad, pedal, color, acorde, motivo, mascara, huecos,
-// herramientas y slice11. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// herramientas, slice11, agua, eco, brisa, matices y slice12. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -37,6 +37,7 @@
 #include "chroma/engine.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
+#include "chroma/send_fx.h"
 #include "chroma/stroke_patterns.h"
 #include "instrument_profiles.h"
 #include "viola_body_ir.h"
@@ -2430,7 +2431,7 @@ void test_breath_audio() {
     });
     const double waited = onset_after(calm, at, 0.002) / kSampleRate, hurried = onset_after(shaken, at, 0.002) / kSampleRate;
     check(hurried < 0.6 * waited && hurried > 0.8, "Gesto: agitar la capa adelanta su entrada, sin precipitarla", text("de %.1f a %.1f s", waited, hurried));
-    // Un remolino girando siempre encima no le quita los silencios.
+    // Un temblor que no para no le quita los silencios.
     const auto swirled = silences(sing([](Engine& e, std::uint32_t frame) {
         const auto push = static_cast<float>(0.625 - 0.375 * std::cos(frame / kSampleRate * std::numbers::pi)); // Ciclo de 4 beats
         e.modulation(0).filter_cutoff = 0.65f + 0.28f * push;
@@ -2439,7 +2440,7 @@ void test_breath_audio() {
     }), 1.0);
     double swirled_s = 0.0;
     for (const auto& rest : swirled) swirled_s += rest[1] - rest[0];
-    check(swirled.size() >= 3 && swirled_s > 8.0 && swirled_s < silent, "Gesto: bajo un remolino descansa menos, pero descansa",
+    check(swirled.size() >= 3 && swirled_s > 8.0 && swirled_s < silent, "Gesto: con un temblor sostenido descansa menos, pero descansa",
           text("%zu silencios de mas de 1 s, %.0f s en total", swirled.size(), swirled_s));
 
     // El lienzo lleno, con altas, bajas, toques y cambios de escena.
@@ -3505,6 +3506,352 @@ void render_tools(const std::string& wav_path) {
     check(write_wav(wav_path, out), "  WAV", wav_path);
 }
 
+// --- Matices: Agua, Eco y Brisa (send_fx.h) -----------------------------------------------
+
+std::vector<float> sine(double hz, double seconds, float amplitude = 0.2f) {
+    std::vector<float> x(static_cast<std::size_t>(seconds * kSampleRate));
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = amplitude * static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / kSampleRate));
+    return x;
+}
+
+// Ruido blanco con un generador propio: el mismo en cualquier compilador.
+std::vector<float> noise(double seconds, float amplitude) {
+    std::vector<float> x(static_cast<std::size_t>(seconds * kSampleRate));
+    std::uint32_t state = 0x1234567u;
+    for (float& v : x) {
+        state = state * 1664525u + 1013904223u;
+        v = amplitude * (static_cast<float>(state >> 8) / 8388608.0f - 1.0f);
+    }
+    return x;
+}
+
+std::vector<float> through_water(const std::vector<float>& in, double tail_s = 0.0) {
+    WaterBus water;
+    water.prepare(kSampleRate);
+    std::vector<float> out(in.size() + static_cast<std::size_t>(tail_s * kSampleRate));
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] = water.process(i < in.size() ? in[i] : 0.0f);
+    return out;
+}
+
+double tone_db(const std::vector<float>& x, double hz, double from_s, double window_s) {
+    const auto from = static_cast<std::size_t>(from_s * kSampleRate), n = static_cast<std::size_t>(window_s * kSampleRate);
+    return db(std::abs(project(x.data() + from, n, hz, kSampleRate, 0.0)) * 4.0 / static_cast<double>(n) + 1e-12);
+}
+
+// El agua por dentro: qué deja pasar, cuánto crece y que siempre se apaga.
+void test_water_bus() {
+    // La octava aguda existe, pero como un hilo por debajo de la nota.
+    const auto calm = through_water(sine(440.0, 6.0));
+    // Se mide en una banda, no en un punto: la octava llega troceada por sus ventanas.
+    const auto band = [&](const std::vector<float>& x, double hz) {
+        double power = 0.0;
+        for (double offset = -30.0; offset <= 30.0; offset += 2.0) power += std::pow(10.0, tone_db(x, hz + offset, 3.0, 1.0) / 10.0);
+        return 10.0 * std::log10(power);
+    };
+    const double octave = band(calm, 880.0) - band(calm, 440.0);
+    check(octave > -30.0 && octave < -8.0, "Agua: la octava aguda es un hilo bajo la nota", text("%.1f dB respecto a ella", octave));
+    const double second = band(calm, 1760.0) - band(calm, 440.0);
+    check(second < octave - 8.0, "  y no se apila en octavas cada vez mas altas", text("dos octavas arriba, %.1f dB", second));
+
+    // Respuesta por bandas, con la entrada baja para que el techo no intervenga.
+    const auto passes = [&](double hz) { return db(rms(through_water(sine(hz, 4.0, 0.004f)), 2.0, 4.0) / (0.004 / std::numbers::sqrt2)); };
+    const double low = passes(60.0), centre = passes(700.0), high = passes(9000.0);
+    check(low < centre - 14.0 && high < centre - 6.0, "Agua: ni graves que enturbien ni brillo estridente",
+          text("60 Hz %.1f dB, 700 Hz %.1f dB, 9 kHz %.1f dB", low, centre, high));
+
+    // El timbre metálico son picos estrechos: con ruido, ningún tercio de octava sobresale de sus vecinos.
+    const auto hiss = through_water(noise(12.0, 0.05f));
+    double worst_peak = 0.0;
+    std::vector<double> levels;
+    for (double hz = 350.0; hz < 3500.0; hz *= 1.03) {
+        double power = 0.0;
+        int count = 0;
+        for (double t = 2.0; t < 11.5; t += 0.2, ++count) power += std::pow(10.0, tone_db(hiss, hz, t, 0.2) / 10.0);
+        levels.push_back(10.0 * std::log10(power / count));
+    }
+    for (std::size_t i = 4; i + 4 < levels.size(); ++i) {
+        double around = 0.0;
+        for (std::size_t j = i - 4; j <= i + 4; ++j) around += levels[j] / 9.0;
+        worst_peak = std::max(worst_peak, levels[i] - around);
+    }
+    check(worst_peak < 6.0, "Agua: sin resonancias metalicas", text("el pico mas agudo sobresale %.1f dB", worst_peak));
+
+    // Techo: de una capa a doce, la entrada sube 21 dB y el agua mucho menos; ni con un minuto de
+    // ruido a tope se acumula.
+    const double one = rms(through_water(noise(4.0, 0.06f)), 2.0, 4.0), twelve = rms(through_water(noise(4.0, 0.72f)), 2.0, 4.0);
+    check(db(twelve / one) < 12.0, "Agua: el techo frena la suma de capas", text("con +21.6 dB de entrada sube %.1f dB", db(twelve / one)));
+    const auto flood = through_water(noise(60.0, 1.0f), 12.0);
+    const double early = rms(flood, 4.0, 10.0), late = rms(flood, 50.0, 60.0);
+    check(all_finite(flood) && std::abs(db(late / early)) < 1.0 && peak(flood) < 1.5f, "Agua: un minuto a tope y no crece", text("de %.4f a %.4f, pico %.2f", early, late, peak(flood)));
+    check(db(rms(flood, 63.0, 63.5) / late) < -30.0 && rms(flood, 70.0, 72.0) == 0.0, "  y al callar se apaga hasta el cero exacto",
+          text("a los 3 s, %.1f dB", db(rms(flood, 63.0, 63.5) / late)));
+}
+
+// Un canal del eco, sin el sonido directo.
+std::vector<float> through_echo(const std::vector<float>& in, double tail_s, double bpm, double change_s = -1.0, double new_bpm = 0.0, bool right = false) {
+    EchoBus echo;
+    echo.prepare(kSampleRate, Engine::kMinBpm);
+    echo.set_beat(kSampleRate * 60.0 / bpm);
+    std::vector<float> out(in.size() + static_cast<std::size_t>(tail_s * kSampleRate));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (change_s >= 0.0 && i == static_cast<std::size_t>(change_s * kSampleRate)) echo.set_beat(kSampleRate * 60.0 / new_bpm);
+        float l = 0.0f, r = 0.0f;
+        const float x = i < in.size() ? in[i] : 0.0f;
+        echo.process_add(x, x, l, r);
+        out[i] = right ? r : l;
+    }
+    return out;
+}
+
+void test_echo_bus() {
+    // Un golpe corto: las repeticiones caen cada tres cuartos de tiempo, cada vez más bajas y oscuras.
+    std::vector<float> knock = noise(0.02, 0.3f);
+    for (std::size_t i = 0; i < knock.size(); ++i) knock[i] *= static_cast<float>(std::sin(std::numbers::pi * static_cast<double>(i) / static_cast<double>(knock.size())));
+    const double step = 0.75 * 60.0 / 100.0;
+    const auto left = through_echo(knock, 6.0, 100.0), right = through_echo(knock, 6.0, 100.0, -1.0, 0.0, true);
+    std::array<double, 3> heard{}, bright{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const double at = static_cast<double>(k + 1) * step;
+        heard[k] = rms(left, at, at + 0.03);
+        bright[k] = brightness_db(left, at, at + 0.03);
+    }
+    check(rms(left, 0.0, step - 0.002) == 0.0 && rms(left, step + 0.06, 2.0 * step - 0.002) < 0.01 * heard[0], "Eco: repite cada 3/4 de tiempo y nada mas entre medias");
+    check(heard[1] < 0.6 * heard[0] && heard[2] < 0.6 * heard[1] && bright[1] < bright[0] && bright[2] < bright[1], "Eco: cada repeticion, mas tenue y mas oscura",
+          text("%.1f y %.1f dB; brillo %.1f, %.1f, %.1f", db(heard[1] / heard[0]), db(heard[2] / heard[0]), bright[0], bright[1], bright[2]));
+    const double first = db(rms(left, step, step + 0.03) / rms(right, step, step + 0.03)), next = db(rms(left, 2 * step, 2 * step + 0.03) / rms(right, 2 * step, 2 * step + 0.03));
+    check(first > 2.0 && next < first - 1.0, "Eco: rebota de lado a lado", text("L/R %.1f dB y despues %.1f dB", first, next));
+
+    // Cambio de tempo con un tono sostenido: ni click ni cambio de afinación, tampoco durante el fundido.
+    // Fundir dos lecturas del mismo tono solo gira un poco su fase (unos cents); una cinta que
+    // acelerase para llegar al retardo nuevo lo desafinaría de verdad: es el control.
+    const auto tone = sine(330.0, 8.0);
+    // Parte de la energía que se sale de los 330 Hz, en ventanas de 50 ms: la afinación de cada
+    // instante, también en mitad del fundido.
+    const auto off_pitch = [](const std::vector<float>& x) {
+        constexpr std::size_t kWindow = 2400;
+        double worst = 0.0;
+        for (std::size_t start = 187200; start < 230400; start += 480) {
+            double energy = 0.0;
+            for (std::size_t i = 0; i < kWindow; ++i) {
+                const double w = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / kWindow);
+                energy += w * std::pow(static_cast<double>(x[start + i]), 2.0);
+            }
+            const double tone_energy = std::norm(project(x.data() + start, kWindow, 330.0, kSampleRate, 0.0)) * 2.0 / (0.5 * kWindow);
+            worst = std::max(worst, 1.0 - tone_energy / energy);
+        }
+        return 100.0 * worst;
+    };
+    std::vector<float> tape(tone.size());
+    for (std::size_t i = 0; i < tape.size(); ++i) {
+        const double t = static_cast<double>(i) / kSampleRate;
+        tape[i] = static_cast<float>(0.2 * std::sin(2.0 * std::numbers::pi * 330.0 * (t - 0.75 + 0.355 * std::clamp((t - 4.0) / 0.18, 0.0, 1.0))));
+    }
+    check(off_pitch(tape) > 50.0, "Eco: control, una cinta que acelera si se detecta", text("%.0f %% de la energia fuera de tono", off_pitch(tape)));
+    for (const auto [from, to] : {std::array{108.0, 60.0}, std::array{60.0, 114.0}, std::array{60.0, 61.0}}) {
+        const auto changed = through_echo(tone, 0.0, from, 4.0, to);
+        const ClickReport click = worst_click(std::vector<float>(changed.begin() + 3 * 48000, changed.end()), kSampleRate);
+        const double worst = off_pitch(changed);
+        // Un pitch-shift de cinta movería todo el espectro: fuera del tono no debe aparecer nada.
+        double stray = -200.0;
+        for (const double hz : {330.0 * from / to, 330.0 * to / from, 250.0, 440.0}) {
+            if (std::abs(hz - 330.0) > 20.0) stray = std::max(stray, tone_db(changed, hz, 3.95, 0.3) - tone_db(changed, 330.0, 3.5, 0.3));
+        }
+        check(click.ratio < kClickThreshold && worst < 3.0 && stray < -30.0, "Eco: el tempo cambia sin click ni desafinar",
+              text("%.0f a %.0f: click %.2f; %.2f %% de la energia se mueve; en otros tonos, %.0f dB", from, to, click.ratio, worst, stray));
+        const double settled = rms(changed, 7.0, 8.0) / rms(changed, 3.0, 4.0);
+        check(std::abs(db(settled)) < 4.0, "  y conserva el nivel", text("%.1f dB", db(settled)));
+    }
+
+    // Dos cambios seguidos, el segundo a mitad del fundido: acaba en el último.
+    EchoBus echo;
+    echo.prepare(kSampleRate, Engine::kMinBpm);
+    echo.set_beat(24000.0);
+    std::vector<float> out(6 * 48000);
+    const auto pulse = noise(0.01, 0.3f);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (i == 48000) echo.set_beat(48000.0);
+        if (i == 50000) echo.set_beat(30000.0);
+        float l = 0.0f, r = 0.0f;
+        const float x = i < 40000 ? 0.05f * tone[i] : (i >= 3 * 48000 && i - 3 * 48000 < pulse.size() ? pulse[i - 3 * 48000] : 0.0f);
+        echo.process_add(x, x, l, r);
+        out[i] = l;
+    }
+    const auto loudest = std::max_element(out.begin() + 3 * 48000, out.begin() + 4 * 48000, [](float a, float b) { return std::abs(a) < std::abs(b); }) - out.begin() - 3 * 48000;
+    check(std::abs(static_cast<double>(loudest) - 22500.0) < 700.0, "Eco: dos cambios seguidos acaban en el ultimo", text("repite a las %d muestras de 22500", static_cast<int>(loudest)));
+}
+
+void test_breeze_bus() {
+    const auto through = [](const std::vector<float>& in, std::vector<float>& right) {
+        BreezeBus breeze;
+        breeze.prepare(kSampleRate);
+        std::vector<float> left(in.size());
+        right.assign(in.size(), 0.0f);
+        for (std::size_t i = 0; i < in.size(); ++i) breeze.process_add(in[i], in[i], left[i], right[i]);
+        return left;
+    };
+    std::vector<float> right;
+    const auto left = through(sine(523.25, 8.0), right);
+    double side = 0.0, mid = 0.0;
+    for (std::size_t i = 48000; i < left.size(); ++i) {
+        side += std::pow(left[i] - right[i], 2.0);
+        mid += std::pow(left[i] + right[i], 2.0);
+    }
+    check(side > 0.1 * mid, "Brisa: abre el estereo", text("lados %.1f dB respecto al centro", 10.0 * std::log10(side / mid)));
+    // Se mueve, pero sin desafinar: el centro de la nota sigue en su sitio.
+    double low = 0.0, high = 0.0, sum = 0.0;
+    int count = 0;
+    std::vector<float> mix(left.size());
+    const auto dry = sine(523.25, 8.0);
+    for (std::size_t i = 0; i < mix.size(); ++i) mix[i] = dry[i] + left[i];
+    for (double t = 1.0; t < 7.5; t += 0.1, ++count) {
+        const std::vector<float> slice(mix.begin() + static_cast<std::ptrdiff_t>(t * kSampleRate), mix.end());
+        const double c = cents(measure_hz(slice, kSampleRate), 523.25);
+        low = std::min(low, c);
+        high = std::max(high, c);
+        sum += c;
+    }
+    check(high - low > 3.0 && high - low < 45.0 && std::abs(sum / count) < 4.0, "Brisa: tiembla sin desafinar", text("de %.1f a %.1f cents, media %.1f", low, high, sum / count));
+    std::vector<float> unused;
+    const double deep = db(rms(through(sine(65.4, 4.0), unused), 1.0, 4.0) / rms(through(sine(523.25, 4.0), unused), 1.0, 4.0));
+    check(deep < -12.0, "Brisa: los graves no se mueven", text("Do grave, %.1f dB", deep));
+}
+
+enum class Tint { Water, Echo, Breeze };
+constexpr std::array<const char*, 3> kTintNames{"Agua", "Eco", "Brisa"};
+
+std::atomic<float>& send_of(Engine& engine, std::size_t layer, Tint tint) {
+    LayerModulation& m = engine.modulation(layer);
+    return tint == Tint::Water ? m.send_water : tint == Tint::Echo ? m.send_echo : m.send_breeze;
+}
+
+void fx_layer(Engine& engine, std::size_t index, int role, float pan) {
+    constexpr float kCutoff[] = {0.55f, 0.45f, 0.75f, 0.65f, 0.82f};
+    LayerModulation& m = engine.modulation(index);
+    m.filter_cutoff = kCutoff[role];
+    m.reverb_send = 0.15f;
+    m.expression = 0.55f;
+    m.pan = pan;
+    engine.set_layer(index, role_layer(role));
+}
+
+void test_tints_in_engine() {
+    const Scene dawn = *own_scene(1);
+    const auto play = [&](int role, const Automation& automation, const std::vector<std::uint32_t>& blocks = {512}, std::uint32_t frames = 14 * 48000) {
+        auto engine = make_breathing_engine(dawn);
+        fx_layer(*engine, 0, role, 0.0f);
+        return render(*engine, frames, blocks, automation);
+    };
+    const auto difference = [](const std::vector<float>& a, const std::vector<float>& b) {
+        std::vector<float> d(a.size());
+        for (std::size_t i = 0; i < d.size(); ++i) d[i] = a[i] - b[i];
+        return d;
+    };
+    for (int role = 0; role < kRoleCount; ++role) {
+        const auto plain = play(role, {});
+        for (const Tint tint : {Tint::Water, Tint::Echo, Tint::Breeze}) {
+            // Entra a los 2 s y sale a los 7.
+            const auto tinted = play(role, [&](Engine& e, std::uint32_t frame) {
+                if (frame == 188 * kGrid) send_of(e, 0, tint) = 1.0f;
+                if (frame == 656 * kGrid) send_of(e, 0, tint) = 0.0f;
+            });
+            const auto added = channel(difference(tinted, plain), 0);
+            const double level = db(rms(added, 3.0, 7.0) / (rms(channel(plain, 0), 3.0, 7.0) + 1e-9));
+            const bool untouched = std::equal(plain.begin(), plain.begin() + 188 * kGrid * 2, tinted.begin());
+            const double after = rms(added, 13.0, 14.0);
+            // El clarinete puede estar descansando: su nivel se mira en la escena, no aquí.
+            check(untouched && after < 1.0e-5 && (role == 3 || (level > -22.0 && level < 0.0)), "Matiz: se oye al pintarlo y no deja rastro al quitarlo",
+                  text("%s en %s: %.1f dB; 6 s despues, %.1e", kTintNames[static_cast<std::size_t>(tint)], kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], level, after));
+            // Lo que se añade, a solas: ahí un click no puede esconderse.
+            const ClickReport click = worst_click(added, kSampleRate);
+            const ClickReport whole = worst_click(channel(tinted, 0), kSampleRate);
+            const ClickReport bare = worst_click(channel(plain, 0), kSampleRate);
+            check(whole.ratio < std::max(kClickThreshold, 1.1 * bare.ratio) && click.ratio < 4.5, "  entra y sale sin click", text("peor ratio %.2f (a solas, %.2f en %.2f s)", whole.ratio, click.ratio, click.seconds));
+        }
+    }
+
+    // Los tres a la vez, con la escena cambiando de tempo: no depende del tamaño de bloque.
+    const Scene mist = *own_scene(2);
+    const auto session = [&](Engine& e, std::uint32_t frame) {
+        const std::uint32_t tick = frame / kGrid;
+        if (tick == 0) for (std::size_t l = 1; l < 5; ++l) fx_layer(e, l, static_cast<int>(l), 0.2f * static_cast<float>(l) - 0.5f);
+        if (tick % 40 == 0) {
+            for (std::size_t l = 0; l < 5; ++l) {
+                for (const Tint tint : {Tint::Water, Tint::Echo, Tint::Breeze}) send_of(e, l, tint) = (tick / 40 + l + static_cast<std::size_t>(tint)) % 3 == 0 ? 0.9f : 0.0f;
+            }
+        }
+        if (tick == 300) e.set_scene(mist);
+        if (tick == 700) e.clear_layer(2);
+    };
+    const auto reference = play(0, session);
+    std::size_t differing = 0;
+    for (const auto& blocks : {std::vector<std::uint32_t>{64}, std::vector<std::uint32_t>{1, 37, 211, 480, 7, 128}}) {
+        const auto other = play(0, session, blocks);
+        for (std::size_t i = 0; i < other.size(); ++i) differing += other[i] != reference[i];
+    }
+    check(differing == 0, "Matices: identico con bloques de 64, 512 e irregulares", text("%zu muestras distintas", differing));
+    check_no_clicks(reference, "  sin clicks al mezclarlos y cambiar de tempo");
+
+    // En pausa la cola se apaga, y un slot reutilizado no hereda nada si su envío es 0.
+    const auto broken = play(1, [](Engine& e, std::uint32_t frame) {
+        const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -5.0f, 1.0e30f};
+        for (const Tint tint : {Tint::Water, Tint::Echo, Tint::Breeze}) send_of(e, 0, tint) = bad[(frame / kGrid) % 4];
+        if (frame == 300 * kGrid) e.set_playing(false);
+    });
+    check(all_finite(broken) && peak(broken) < 1.0f && rms(channel(broken, 0), 12.0, 14.0) < 1.0e-6, "Matices: envios imposibles y pausa", text("pico %.3f", peak(broken)));
+
+    // Lienzo lleno con todo pintado: el techo del agua y el limitador, sin apuros.
+    const auto full = [&](std::initializer_list<Tint> tints, double& ms, int& most) {
+        auto engine = make_breathing_engine(dawn);
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            fx_layer(*engine, l, static_cast<int>(l) % kRoleCount, static_cast<float>(l) / 5.5f - 1.0f);
+            for (const Tint tint : tints) send_of(*engine, l, tint) = 1.0f;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        auto out = render(*engine, 30 * 48000, {512}, [&](Engine& e, std::uint32_t) { most = std::max(most, e.feedback().active_voices.load()); });
+        ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 30.0;
+        return out;
+    };
+    double plain_ms = 0.0, water_ms = 0.0, all_ms = 0.0;
+    int most = 0;
+    const auto bare = full({}, plain_ms, most), flooded = full({Tint::Water}, water_ms, most), all = full({Tint::Water, Tint::Echo, Tint::Breeze}, all_ms, most);
+    const auto wet = channel(difference(flooded, bare), 0);
+    check(std::abs(db(rms(wet, 20.0, 30.0) / rms(wet, 4.0, 14.0))) < 5.0 && db(rms(channel(flooded, 0), 4.0, 30.0) / rms(channel(bare, 0), 4.0, 30.0)) < 3.0,
+          "Agua en doce capas: no se acumula ni tapa la musica", text("del principio al final %.1f dB; la mezcla sube %.1f dB", db(rms(wet, 20.0, 30.0) / rms(wet, 4.0, 14.0)), db(rms(channel(flooded, 0), 4.0, 30.0) / rms(channel(bare, 0), 4.0, 30.0))));
+    check(all_finite(all) && peak(all) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices), "Los tres en doce capas: sin saturar",
+          text("pico %.1f dBFS (sin matices %.1f), %d voces; %.1f, %.1f y %.1f ms de CPU por segundo", db(peak(all)), db(peak(bare)), most, plain_ms, water_ms, all_ms));
+}
+
+// Para escuchar: cada matiz entra y sale sobre lo mismo que se acaba de oír seco; el Eco, además,
+// cruza un cambio de tempo. Al final, seis capas con Agua a la vez.
+void render_tints(const std::string& wav_path) {
+    const Scene dawn = *own_scene(1), mist = *own_scene(2); // 96 y 60 BPM
+    auto engine = make_breathing_engine(dawn);
+    const auto at = [](double seconds) { return static_cast<std::uint32_t>(seconds * kSampleRate / kGrid) * kGrid; };
+    // Arpa y viola: ataques para el Eco, algo sostenido para el Agua y la Brisa.
+    const auto out = render(*engine, at(74.0), {512}, [&](Engine& e, std::uint32_t frame) {
+        const auto tint = [&](Tint which, double from, double to, float amount) {
+            if (frame == at(from)) for (std::size_t l = 0; l < 2; ++l) send_of(e, l, which) = amount;
+            if (frame == at(to)) for (std::size_t l = 0; l < 2; ++l) send_of(e, l, which) = 0.0f;
+        };
+        if (frame == 0) {
+            fx_layer(e, 0, 2, -0.25f);
+            fx_layer(e, 1, 1, 0.25f);
+        }
+        tint(Tint::Water, 5.0, 14.0, 0.9f);
+        tint(Tint::Echo, 19.0, 37.0, 0.9f);
+        if (frame == at(27.0)) e.set_scene(mist);
+        tint(Tint::Breeze, 41.0, 50.0, 0.9f);
+        if (frame == at(50.5)) for (std::size_t l = 0; l < 2; ++l) e.modulation(l).expression = 0.40f;
+        if (frame == at(53.0)) for (std::size_t l = 2; l < 6; ++l) fx_layer(e, l, static_cast<int>(l == 2 ? 0 : l == 3 ? 3 : l == 4 ? 4 : 2), 0.35f * static_cast<float>(l) - 1.2f), e.modulation(l).expression = 0.40f;
+        if (frame == at(56.0)) for (std::size_t l = 0; l < 6; ++l) send_of(e, l, Tint::Water) = 1.0f;
+        if (frame == at(68.0)) for (std::size_t l = 0; l < 6; ++l) send_of(e, l, Tint::Water) = 0.0f;
+        if (frame == at(70.0)) e.set_playing(false);
+    });
+    check(all_finite(out) && peak(out) < 0.5f && peak(out) > 0.05f, "Render de matices: limpio, sin despertar al limitador", text("%.0f s, pico %.1f dBFS", static_cast<double>(out.size()) / 2.0 / kSampleRate, db(peak(out))));
+    check_no_clicks(out, "  sin clicks");
+    check(write_wav(wav_path, out), "  WAV", wav_path);
+}
+
 } // namespace
 
 // --- Nivel de cada capa, para la imagen ------------------------------------------------------
@@ -3606,7 +3953,8 @@ int main(int argc, char** argv) {
         !runs("escena3") && !runs("escena4") && !runs("densa") &&
         !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3") &&
         !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad") && !runs("pedal") &&
-        !runs("color") && !runs("acorde") && !runs("motivo") && !runs("mascara") && !runs("huecos") && !runs("herramientas") && !runs("slice11")) {
+        !runs("color") && !runs("acorde") && !runs("motivo") && !runs("mascara") && !runs("huecos") && !runs("herramientas") && !runs("slice11") &&
+        !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -3708,6 +4056,11 @@ int main(int argc, char** argv) {
     if (runs("huecos")) test_mask_audio();
     if (runs("herramientas")) test_tools_ensemble();
     if (runs("slice11")) render_tools(folder + "test_slice11_tools_and_mask.wav");
+    if (runs("agua")) test_water_bus();
+    if (runs("eco")) test_echo_bus();
+    if (runs("brisa")) test_breeze_bus();
+    if (runs("matices")) test_tints_in_engine();
+    if (runs("slice12")) render_tints(folder + "test_slice12_fx.wav");
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

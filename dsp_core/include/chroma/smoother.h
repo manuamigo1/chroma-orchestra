@@ -24,4 +24,23 @@ private:
     float value_ = 0.0f;
 };
 
+// Envío a un bus: igual, pero al bajar llega a cero de verdad (desde -120 dB). El suavizado por sí
+// solo se queda siempre a las puertas, y el bus no podría dormirse.
+class SendSmoother {
+public:
+    void prepare(double sample_rate, double time_constant_s) noexcept { smoother_.prepare(sample_rate, time_constant_s); }
+    void snap(float value) noexcept { smoother_.snap(target_ = value); }
+    void set_target(float value) noexcept { smoother_.set_target(target_ = value); }
+    float next() noexcept {
+        const float value = smoother_.next();
+        if (target_ == 0.0f && value < 1.0e-6f) smoother_.snap(0.0f);
+        return value;
+    }
+    bool is_off() const noexcept { return target_ == 0.0f && smoother_.value() == 0.0f; }
+
+private:
+    OnePoleSmoother smoother_;
+    float target_ = 0.0f;
+};
+
 } // namespace chroma

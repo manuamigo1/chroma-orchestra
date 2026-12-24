@@ -100,7 +100,6 @@ func is_held() -> bool:
 	return strokes.all(func(stroke: MusicalStroke) -> bool: return stroke.gesture == null or stroke.gesture.held)
 
 
-## `fields[0]` es el gesto manual; el resto, remolinos.
 func update(delta: float, fields: Array[ForceField]) -> void:
 	_accent *= exp(-delta / ACCENT_TIME)
 	_presence = lerpf(_presence, MAX_PRESENCE * (1.0 - 1.0 / strokes.size()),
@@ -113,6 +112,7 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 	modulation.expression = 0.0
 	modulation.tremolo = 0.0
 	modulation.wobble = 0.0
+	modulation.sends = Vector3.ZERO
 	for stroke in strokes:
 		_measure(stroke, fields)
 		modulation.opening = maxf(modulation.opening, _one.opening)
@@ -120,6 +120,7 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 		modulation.expression = maxf(modulation.expression, _one.expression)
 		modulation.tremolo = maxf(modulation.tremolo, _one.tremolo)
 		modulation.wobble = maxf(modulation.wobble, _one.wobble)
+		modulation.sends = modulation.sends.max(stroke.sends) # Un matiz es de la capa: manda el trazo que más lleve
 	modulation.expression = minf(modulation.expression + _presence + _accent, 1.0)
 
 
@@ -147,13 +148,11 @@ func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:
 	_one.expression = stroke.expression
 	_one.tremolo = 0.0
 	_one.wobble = 0.0
-	for i in fields.size():
-		var field := fields[i]
-		var influence := 1.0 if i == 0 else stroke.vortex_influence
-		if field.strength * influence > 0.0:
-			var distance := stroke.distance_to_field(i, field.position, field.radius)
+	for field in fields:
+		if field.strength > 0.0:
+			var distance := stroke.distance_to(field.position, field.radius)
 			if distance < field.radius:
-				field.apply_to(_one, distance, influence)
+				field.apply_to(_one, distance)
 
 
 ## Centroide del grupo: una pincelada larga pesa más que una corta.

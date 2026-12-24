@@ -42,6 +42,8 @@ public:
     void set_layer_pan(int layer_id, float pan);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression,
                                  float tremolo, float pitch_wobble);
+    // Cuánto de cada matiz lleva pintado la capa, en [0, 1] (send_fx.h). Una capa nueva empieza sin ninguno.
+    void set_layer_sends(int layer_id, float water, float echo, float breeze);
     double get_clock_beat() const;
     // Lo que está sonando cada capa, en [0, 1]; 0 si calla. El índice es el layer_id.
     godot::PackedFloat32Array get_layer_levels() const;

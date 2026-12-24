@@ -2,7 +2,7 @@
 // gouache (celesta).
 //
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
-// trazo, no cambia con el tiempo y viaja con él si un remolino lo dobla. Debajo del grano queda siempre una
+// trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
 // película continua, así que la línea no se corta. La música nunca quita tinta: solo la templa.
 #include "res://shaders/strokes/ribbon.gdshaderinc"
 
@@ -15,18 +15,26 @@ instance uniform float fresh = 0.0; // 1 mientras está húmeda
 
 varying float hw; // Medio ancho, en px
 varying float gather; // 1 en el centro de un giro tan cerrado que el agua se junta
+varying float pivot; // 1 en el pivote de un giro, que se deshace hacia fuera
+varying vec2 brink; // Lo que falta, en px, para la costura con el otro brazo de una vuelta, a cada lado
 varying float load; // Cuánta tinta deja la presión, en [0, 1]
+varying float echoed; // Cuánto Eco lleva pintado; solo lo leen sus repeticiones (echo.gdshaderinc)
+
+const float FAR = 1024.0; // Como en musical_stroke.gd, igual que SEAM
+const float SEAM = 2.4;
 
 float pad_of(int kind) { // INK_PAD de musical_stroke.gd: px de aire alrededor, por material
 	return kind == 2 || kind == 4 ? 15.0 : (kind == 0 ? 7.0 : 6.0);
 }
 
 void vertex() {
-	float side = UV.y;
+	float side = sign(UV.y);
+	float opposite = (abs(UV.y) - 1.0) * FAR; // Hasta dónde llega el otro lado; 0, a un pivote
 	float curvature = 0.0; // La del trazo en reposo ya está en CUSTOM1.z
 	float heat;
 	vec2 bent = vec2(-CUSTOM0.y, CUSTOM0.x) * side;
 	vec2 center = bend_axis(VERTEX, bent, curvature, heat);
+	echoed = COLOR.a;
 	hw = CUSTOM1.x;
 	load = CUSTOM1.y;
 	float kept = fit(hw, curvature);
@@ -36,11 +44,20 @@ void vertex() {
 	// lado de dentro está fijado a un pivote (CUSTOM1.zw) y trae ya su distancia al eje (CUSTOM0.z).
 	float pinned = min(CUSTOM0.w, 1.0);
 	gather = step(1.5, CUSTOM0.w);
+	pivot = pinned;
 	float across = side * mix(min(1.45 * hw + pad_of(int(medium)), CUSTOM1.z * kept), CUSTOM1.z * kept, pinned);
 	UV.y = mix(across, CUSTOM0.z * kept, pinned);
+	// Los dos brazos de una vuelta cerrada se solapan en la costura para que no asome el papel. Cada uno cede ahí lo que
+	// pone el otro: pintada dos veces, sería una rayita por dentro del giro.
+	float full = 1.45 * hw + pad_of(int(medium));
+	float whole = abs(across) + min(opposite * kept, full);
+	float mine = pinned < 0.5 && CUSTOM1.z * kept < full ? 0.0 : 2.0 * SEAM;
+	float other = opposite > 0.0 && opposite * kept < full ? whole : 2.0 * SEAM + whole;
+	brink = side < 0.0 ? vec2(mine, other) : vec2(other, mine);
 	bent = normalize(bent);
-	// Respira menos de un píxel, y solo cuando suena.
-	VERTEX = center + vec2(bent.y, -bent.x) * across * (1.0 + 0.030 * swell * activity * (1.0 - fresh))
+	// Respira menos de un píxel, y solo cuando suena. El pivote de un giro no: cada sección lo mueve hacia un lado y, al
+	// separarse, sus triángulos se pisan y salen motas.
+	VERTEX = center + vec2(bent.y, -bent.x) * across * (1.0 + 0.030 * swell * activity * (1.0 - fresh) * (1.0 - pinned))
 			+ bent * CUSTOM1.w * kept;
 }
 
@@ -89,7 +106,9 @@ vec2 material(int kind, float u, float yy) {
 		a = (film + (1.0 - film) * speck) * mix(0.60, 0.95, load) + 0.16 * exp(-1.5 * v * v) * load * (0.4 + b);
 		rich = 1.12;
 	} else if (kind == 1) { // Acuarela: transparente por dentro, con el pigmento en el borde al secar
-		float r = abs(v + 0.18 * thin * (noise(vec2(u * 0.012, s)) - 0.5)) + slow * mix(0.22, 0.38, softness) + quick * 0.13;
+		// En el pivote se juntan muchas longitudes distintas: con su temblor, el borde sacaría rayitas en estrella.
+		float r = abs(v + 0.18 * thin * (noise(vec2(u * 0.012, s)) - 0.5))
+				+ (slow * mix(0.22, 0.38, softness) + quick * 0.13) * smoothstep(1.0, 0.45, pivot);
 		r *= 1.0 - 0.5 * smoothstep(0.55, 0.95, gather);
 		float soft = mix(1.4 / w, 0.26, softness * 0.55 + 0.35 * fresh);
 		float inside = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.4, r);
@@ -133,7 +152,8 @@ vec2 material(int kind, float u, float yy) {
 				smoothstep(thread + 0.7, thread - 0.6, abs(yy - 1.6 * thin * sin(u * 0.05 + s))) * mix(0.62, 0.80, load) * (0.85 + 0.3 * t));
 		rich = 1.05 + 1.25 * m.y;
 	}
-	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw), rich);
+	float seam = clamp(brink.x / (2.0 * SEAM), 0.0, 1.0) * clamp(brink.y / (2.0 * SEAM), 0.0, 1.0);
+	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam, rich);
 }
 
 // Lo que suena, en la tinta: un poco más cálida y saturada. Nunca más pálida.

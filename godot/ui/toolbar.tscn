@@ -79,6 +79,12 @@ visible = false
 layout_mode = 2
 theme_override_constants/separation = 0
 
+[node name="Shades" type="HBoxContainer" parent="Row"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 0
+
 [node name="PigmentButton" type="Button" parent="Row"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(40, 42)
@@ -145,7 +151,7 @@ toggle_mode = true
 script = ExtResource("2")
 icon_kind = 13
 
-[node name="VortexButton" type="Button" parent="Row"]
+[node name="ShadesButton" type="Button" parent="Row"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(42, 42)
 layout_mode = 2

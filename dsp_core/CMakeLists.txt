@@ -3,6 +3,7 @@ add_library(dsp_core STATIC
     src/engine.cpp
     src/breath.cpp
     src/reverb.cpp
+    src/send_fx.cpp
     src/own_scenes.cpp
     src/scene_arranger.cpp
     src/scene_file.cpp
@@ -27,7 +28,8 @@ if(BUILD_TESTING)
     foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo
                   escenas cambio escena1 escena2 escena3 escena4 densa respira tacto minuto0 minuto3
                   gesto compas borrar contraste mezcla7 actividad pedal
-                  color acorde motivo mascara huecos herramientas slice11)
+                  color acorde motivo mascara huecos herramientas slice11
+                  agua eco brisa matices slice12)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

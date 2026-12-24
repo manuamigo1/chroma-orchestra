@@ -15,6 +15,7 @@ namespace {
 
 constexpr double kSmoothingSeconds = 0.020;
 constexpr double kPanSmoothingSeconds = 0.050;
+constexpr double kSendSmoothingSeconds = 0.060; // Un matiz entra como agua, no como un interruptor
 // Más lento: cambiar la profundidad mueve el retardo, y eso también desafina.
 constexpr double kWobbleSmoothingSeconds = 0.150;
 constexpr double kLayerFadeInSeconds = 0.025;
@@ -44,7 +45,7 @@ constexpr std::array<BodyMode, 2> kCelloVoicedModes{{{68.0f, 1.0f, 15.0f}, {165.
 constexpr float kHarpBodyGain = 0.0973f;
 
 // Agitación: el trémolo y el wobble que pide el gesto, o cuánto se mueven la expresión y el
-// filtro. Un remolino la deja a medias; sacudir el lápiz la lleva al máximo.
+// filtro. Un temblor sostenido la deja a medias; sacudir el lápiz la lleva al máximo.
 constexpr double kTravelSeconds = 0.5;     // Memoria del movimiento
 constexpr double kAgitationSeconds = 0.8;  // Lo que tarda en calmarse
 constexpr double kLevelSeconds = 0.10;     // Lo que tarda en caer el nivel que ve la UI
@@ -137,6 +138,10 @@ void Engine::prepare(double sample_rate, double bpm) {
         enter_scene(0.0);
     }
     reverb_.prepare(sample_rate);
+    water_.prepare(sample_rate);
+    echo_.prepare(sample_rate, kMinBpm);
+    echo_.set_beat(clock_.samples_per_beat());
+    breeze_.prepare(sample_rate);
     for (auto& voice : voices_) {
         for (int i = 0; i < kInstrumentCount; ++i) voice.of(static_cast<Instrument>(i)).prepare(sample_rate);
     }
@@ -193,6 +198,7 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.wobble.prepare(sample_rate, kWobbleSmoothingSeconds);
         layer.left.prepare(sample_rate, kPanSmoothingSeconds);
         layer.right.prepare(sample_rate, kPanSmoothingSeconds);
+        for (SendSmoother* send : {&layer.water, &layer.echo, &layer.breeze}) send->prepare(sample_rate, kSendSmoothingSeconds);
         read_modulation(i, true);
         layer.level = 0.0f;
         feedback_.layer_level[i].store(0.0f, std::memory_order_relaxed);
@@ -446,6 +452,7 @@ void Engine::enter_scene(double bar) noexcept {
     } else {
         clock_.set_bpm(sample_rate_, scene_.bpm);
     }
+    echo_.set_beat(clock_.samples_per_beat());
     for (auto& voice : voices_) voice.synth->release();
     for (auto& layer : layers_) {
         if (layer.state != LayerState::On) continue;
@@ -491,6 +498,7 @@ void Engine::finish_fade(std::size_t index) noexcept {
 bool Engine::set_bpm(double bpm) noexcept {
     if (!(bpm >= kMinBpm && bpm <= kMaxBpm)) return false; // También descarta NaN
     clock_.set_bpm(sample_rate_, bpm);
+    echo_.set_beat(clock_.samples_per_beat());
     if (has_next_scene_) next_scene_.bpm = bpm; // Manda el último tempo que se pide
     for (auto& layer : layers_) schedule(layer);
     return true;
@@ -499,7 +507,7 @@ bool Engine::set_bpm(double bpm) noexcept {
 void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
     Layer& layer = layers_[layer_index];
     const LayerModulation& source = modulation_[layer_index];
-    const auto apply = [snap](OnePoleSmoother& smoother, float value) {
+    const auto apply = [snap](auto& smoother, float value) {
         snap ? smoother.snap(value) : smoother.set_target(value);
     };
     apply(layer.cutoff, read_unit(source.filter_cutoff));
@@ -511,6 +519,9 @@ void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
     const float angle = (read_pan(source.pan) + 1.0f) * 0.25f * std::numbers::pi_v<float>;
     apply(layer.left, std::numbers::sqrt2_v<float> * std::cos(angle));
     apply(layer.right, std::numbers::sqrt2_v<float> * std::sin(angle));
+    apply(layer.water, read_unit(source.send_water));
+    apply(layer.echo, read_unit(source.send_echo));
+    apply(layer.breeze, read_unit(source.send_breeze));
 }
 
 void Engine::schedule(Layer& layer) const noexcept {
@@ -684,6 +695,8 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
     std::array<float, kControlInterval> dry_left{};
     std::array<float, kControlInterval> dry_right{};
     std::array<float, kControlInterval> wet{};
+    std::array<float, kControlInterval> water{}, echo_left{}, echo_right{}, breeze_left{}, breeze_right{};
+    bool any_tinted = false;
 
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
@@ -703,6 +716,8 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
                 buffer[n] += gain * layer.low_modes[m].bandpass(buffer[n]);
             }
         }
+        const bool tinted = !(layer.water.is_off() && layer.echo.is_off() && layer.breeze.is_off());
+        any_tinted = any_tinted || tinted;
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
             float sample = layer.filter.lowpass(buffer[n]) * expression[n];
@@ -717,16 +732,30 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
                 sample *= level * level * (3.0f - 2.0f * level); // Sin esquinas en los extremos
             }
             layer.level = std::max(std::abs(sample), layer.level * level_decay_);
-            dry_left[n] += sample * layer.left.next();
-            dry_right[n] += sample * layer.right.next();
+            const float left = sample * layer.left.next(), right = sample * layer.right.next();
+            dry_left[n] += left;
+            dry_right[n] += right;
             wet[n] += sample * layer.send.next();
+            if (!tinted) continue;
+            water[n] += sample * layer.water.next();
+            const float echo = layer.echo.next(), breeze = layer.breeze.next();
+            echo_left[n] += left * echo;
+            echo_right[n] += right * echo;
+            breeze_left[n] += left * breeze;
+            breeze_right[n] += right * breeze;
         }
     }
 
+    const bool tints = any_tinted || !(water_.asleep() && echo_.asleep() && breeze_.asleep());
     for (std::uint32_t n = 0; n < frames; ++n) {
         float left = dry_left[n];
         float right = dry_right[n];
+        if (tints) wet[n] += water_.process(water[n]);
         reverb_.process_add(wet[n], left, right);
+        if (tints) {
+            echo_.process_add(echo_left[n], echo_right[n], left, right);
+            breeze_.process_add(breeze_left[n], breeze_right[n], left, right);
+        }
         left *= kMasterGain;
         right *= kMasterGain;
         const float gain = master_gain(left, right);

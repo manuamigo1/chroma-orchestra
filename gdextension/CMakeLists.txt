@@ -1,4 +1,4 @@
-# GDExtension: puente entre Godot y audio_device.
+# GDExtension: puente entre Godot y audio_device, y la malla de los matices.
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/godot-cpp/CMakeLists.txt)
     message(FATAL_ERROR "Falta godot-cpp. Ejecuta: git submodule update --init")
 endif()
@@ -12,6 +12,7 @@ add_subdirectory(godot-cpp)
 add_library(chroma_gdextension SHARED
     src/audio_bridge.cpp
     src/register_types.cpp
+    src/stroke_halo.cpp
 )
 target_link_libraries(chroma_gdextension PRIVATE godot-cpp audio_device)
 

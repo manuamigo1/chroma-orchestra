@@ -52,19 +52,21 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - El nivel modula el espacio y la armonía:
   - `2x`: apertura estéreo o antifonía izquierda-derecha.
   - `4x`: la apertura más una voz espejo dentro del acorde. Esa voz cuenta en el límite de 24.
-  - `6x` y `8x`: sensación ligera de canon o eco espacial, con el Delay global (Slice 12).
+  - `6x` y `8x`: sensación ligera de canon o eco espacial, con el Delay global (Slice 12b).
 - En la tinta muda solo actúa en el dibujo.
 - La goma parcial refleja el borrado en todas las copias y actualiza la única `phase_mask`.
 
-### Slice 12 — Efectos reales y visuales, en lugar de los remolinos
+### Slice 12 — Matices: efectos reales, en lugar de los remolinos
 
-`dsp_core` y Godot. Efectos de verdad con aspecto dibujado a mano, que sustituyen al remolino básico.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
 
-- **Pinceles de inserción, sobre el trazo:** agua → reverb, eco → delay, temblor → vibrato o saturación.
-- **Nodos de envío, en el lienzo:** conectados a los trazos con hilos a lápiz.
-- **Decisión abierta:** solo pinceles de inserción sobre el trazo, solo nodos de envío con hilo a lápiz, o una combinación ligera de ambos. Se decide con un boceto y la Wacom, no antes.
-- **Modo espejo:** el eco espacial de `6x` y `8x` depende del Delay de este slice. Las reglas están en el Slice 11.
-- **Límite:** una única Reverb y un único Delay globales; por capa, solo efectos ligeros.
+- **Decidido:** solo pinceles que se pintan sobre el trazo (Agua, Eco y Brisa). Los nodos de envío con hilos a lápiz se descartan.
+- **Decidido:** tres buses globales; el Agua entra por la única Reverb.
+- **Decidido:** con Matices en la mano, la goma quita solo el matiz elegido.
+
+### Slice 12b — Modo espejo
+
+`dsp_core` y Godot. Las reglas están en el Slice 11: una sola capa lógica, nunca copias que gasten voces. El eco espacial de `6x` y `8x` usa el bus de Eco. Los matices, como la goma, se reflejan en todas las copias.
 
 ### Slice 13 — Suites A–A–B–A
 
@@ -80,7 +82,7 @@ Piezas de 16 a 24 compases.
 
 - **Niveles por instrumento:** sin faders ni decibelios a la vista. Propuesta: tocar un color de la barra y arrastrar hace crecer o menguar su muestra, y con ella su volumen; arrastrar al mínimo lo calla. El nivel es un parámetro continuo más (`std::atomic`, suavizado por muestra), nunca un evento de la cola.
   - Si hace falta más detalle, un nivel por capa sobre el propio trazo, con el mismo gesto.
-- **Grabar la pieza:** guardar los gestos con su beat (trazos, goma, remolinos, escenas y niveles), no el audio. Con la semilla de la respiración, la misma grabación da siempre la misma música.
+- **Grabar la pieza:** guardar los gestos con su beat (trazos, goma, matices, escenas y niveles), no el audio. Con la semilla de la respiración, la misma grabación da siempre la misma música.
 - **Línea de tiempo animada:** la pieza vuelve a dibujarse sola mientras suena, sobre una tira de papel que se puede recorrer con el lápiz. Nada de pistas ni rejillas.
 - **Exportar la mezcla:** `.wav` con el mismo `process()`, más deprisa que en tiempo real y con otro `Engine`, sin tocar el que suena. Opcional: un archivo por instrumento.
 - **Exportar el vídeo:** la línea de tiempo fotograma a fotograma, con el audio exportado. *A decidir:* el formato y el codificador, y si en el móvil se hace en la app.

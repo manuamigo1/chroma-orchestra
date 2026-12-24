@@ -1,5 +1,5 @@
 extends Node2D
-## Anillo tenue que marca lo que alcanza la goma, con una onda al borrar.
+## Anillo tenue que marca lo que alcanzan la goma y los pinceles de matices, con una onda al borrar.
 
 const RADIUS := 16.0 # px, sin apretar
 const PRESSED := Vector2(12.0, 42.0) # Según la presión, del roce a fondo
@@ -7,9 +7,11 @@ const GROW_TIME := 0.04 # Constante de tiempo, en segundos
 const FADE_TIME := 0.08 # Constante de tiempo, en segundos
 const RIPPLE_TIME := 0.35 # s
 const COLOR := [Color("3a2f45"), Color(1.0, 0.93, 0.85)] # En papel y de noche
+const WET := [Color("1f6f9c"), Color(0.62, 0.90, 1.0)] # Con un pincel de matices
 
 var level := 0.0 ## Visibilidad, en [0, 1]
 var night := 0.0
+var wet := false ## Lleva un matiz, no la goma
 var radius := RADIUS ## Lo que alcanza ahora
 
 var _ripple := 1.0 # 0 al borrar, 1 cuando ya no se ve
@@ -38,7 +40,8 @@ func ripple(pos: Vector2) -> void:
 
 
 func _draw() -> void:
-	var color: Color = COLOR[0].lerp(COLOR[1], night)
+	var skins := WET if wet else COLOR
+	var color: Color = skins[0].lerp(skins[1], night)
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(color, (0.62 - 0.20 * night) * level), 1.4, true)
 	if _ripple < 1.0:
 		var spread := 1.0 - (1.0 - _ripple) ** 2
