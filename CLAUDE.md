@@ -156,3 +156,11 @@ La forma del trazo decide cómo toca su capa, sin controles técnicos a la vista
 - **Deshacer:** devuelve de una vez todo lo borrado en una pasada, con su capa, su registro y los colores de la escena actual. Limpiar no se deshace.
 - **Tests:** grupos `gesto`, `compas`, `borrar`, `contraste` y `mezcla7` de `dsp_test` (los dos últimos escriben los renders) y `gestos` y `goma` del lienzo.
 - **No tocar sin pedirlo:** los umbrales de `stroke_gesture.gd`, la respuesta musical del trazo y la goma están validados con la Wacom.
+
+## Próximos slices (planificados, sin empezar)
+Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
+- **Slice 8, biomas por género:** una criatura y una paleta por género importado, y elegir bioma al abrir la app. Brasas queda como respaldo interno invisible.
+- **Slice 9, estética de los trazos:** acabado pictórico, respuesta visual a la actividad de cada capa y texturas propias de cada bioma.
+- **Slice 10, piezas más largas:** suites A–A–B–A de 16-24 compases, con progresiones del mismo género y tonalidad emparejadas offline por el importador.
+- **Slice 11, más herramientas y expresividad:** herramientas tipo Paint con efecto musical y, si hace falta, articulaciones alternativas por instrumento.
+- **Aparcado:** puzles sensoriales opcionales, hasta que el dibujo libre esté redondo por sí solo.
