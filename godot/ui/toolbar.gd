@@ -4,15 +4,16 @@ extends PanelContainer
 signal pattern_selected(id: int)
 signal mode_pressed
 signal vortex_pressed
+signal erase_pressed
 signal undo_pressed
 signal clear_pressed
 signal play_pressed
 signal scenes_pressed
 signal touch_start_toggled(enabled: bool)
 
-enum Mode { PAINT, DEFORM, VORTEX }
+enum Mode { PAINT, DEFORM, VORTEX, ERASE }
 
-const MODE_NAMES: Array[String] = ["Pintar", "Deformar", "Remolino"]
+const MODE_NAMES: Array[String] = ["Pintar", "Deformar", "Remolino", "Borrar"]
 
 const IconButton := preload("res://ui/icon_button.gd")
 const BeatDot := preload("res://ui/beat_dot.gd")
@@ -23,6 +24,7 @@ const RECOLOR_TIME := 0.5
 @onready var _instrument_label: Label = %InstrumentLabel
 @onready var _mode_button: Button = %ModeButton
 @onready var _vortex_button: IconButton = %VortexButton
+@onready var _erase_button: IconButton = %EraseButton
 @onready var _undo_button: IconButton = %UndoButton
 @onready var _clear_button: IconButton = %ClearButton
 @onready var _play_button: IconButton = %PlayButton
@@ -55,6 +57,7 @@ func _ready() -> void:
 	_show_instrument(0)
 	_mode_button.pressed.connect(mode_pressed.emit)
 	_vortex_button.pressed.connect(vortex_pressed.emit)
+	_erase_button.pressed.connect(erase_pressed.emit)
 	_undo_button.pressed.connect(undo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
@@ -69,6 +72,7 @@ func _show_instrument(id: int) -> void:
 func show_mode(mode: Mode) -> void:
 	_mode_button.text = MODE_NAMES[mode]
 	_vortex_button.set_pressed_no_signal(mode == Mode.VORTEX)
+	_erase_button.set_pressed_no_signal(mode == Mode.ERASE)
 
 
 ## Los colores de la escena que suena, con una transición.
@@ -109,9 +113,9 @@ func show_vortex_count(count: int, maximum: int) -> void:
 	_count_label.tooltip_text = "Remolinos"
 
 
-func show_can_undo(can_undo: bool) -> void:
+func show_can_undo(can_undo: bool, can_clear: bool) -> void:
 	_undo_button.disabled = not can_undo
-	_clear_button.disabled = not can_undo
+	_clear_button.disabled = not can_clear
 
 
 func show_pulse(pulse: float) -> void:

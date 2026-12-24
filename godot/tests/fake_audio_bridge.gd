@@ -10,6 +10,10 @@ class Layer:
 	var expression := -1.0
 	var tremolo := -1.0
 	var wobble := -1.0
+	var register_shift := 0
+	var time_scale := 1.0
+	var density := 0.5
+	var gestures := 0 # Veces que ha recibido uno
 
 var layers := {} # layer_id -> Layer
 var added := 0
@@ -65,6 +69,18 @@ func touch_layer(id: int) -> void:
 	if not layers.has(id):
 		errors += 1
 	touched += 1
+
+
+func set_layer_gesture(id: int, register_shift: int, time_scale: float, density: float) -> void:
+	if (not layers.has(id) or absi(register_shift) > 7 or time_scale not in [0.5, 1.0, 2.0]
+			or density < 0.0 or density > 1.0):
+		errors += 1
+		return
+	var layer: Layer = layers[id]
+	layer.register_shift = register_shift
+	layer.time_scale = time_scale
+	layer.density = density
+	layer.gestures += 1
 
 
 func clear_strokes() -> void:

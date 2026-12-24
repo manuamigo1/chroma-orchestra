@@ -4,6 +4,7 @@ extends Node2D
 
 const Palette := preload("res://scripts/stroke_palette.gd")
 const ForceField := preload("res://scripts/force_field.gd")
+const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -17,6 +18,8 @@ const TIP_HALF_WIDTH := 1.0 # Nunca cero: el shader saca la normal de este vecto
 const BEND_REACH := 5 # Puntos vecinos a los que alcanza una curva cerrada
 
 const FADE_OUT_TIME := 0.18
+const ERASE_TIME := 0.35 # Con la goma se va más despacio
+const RETURN_TIME := 0.25
 const RECOLOR_TIME := 0.7
 
 # Sonido del trazo en reposo; los campos suman a partir de aquí. El filtro depende del
@@ -35,6 +38,7 @@ var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
 var vortex_influence := 0.0 ## 0 mientras se dibuja, para que la tinta siga al lápiz
+var gesture: StrokeGesture ## Su forma, medida al terminarlo; antes, null
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 
@@ -42,6 +46,8 @@ var _finished := false
 var _flame := Color.WHITE
 var _edge := Color.WHITE
 var _recolor: Tween
+var _fade: Tween
+var _brightness := 1.0
 var _bounds := Rect2()
 # Distancia a cada campo: solo se recalcula cuando el campo se mueve.
 var _field_positions := PackedVector2Array()
@@ -114,10 +120,32 @@ func update_sound(delta: float) -> void:
 
 ## Se apaga y se libera.
 func fade_out() -> void:
-	var tween := create_tween()
-	tween.tween_method(func(level: float) -> void:
-			set_instance_shader_parameter(&"brightness", level), 1.0, 0.0, FADE_OUT_TIME)
-	tween.tween_callback(queue_free)
+	_fade_to(0.0, FADE_OUT_TIME)
+	_fade.tween_callback(queue_free)
+
+
+## Se apaga, pero se guarda por si Deshacer lo recupera.
+func erase() -> void:
+	_fade_to(0.0, ERASE_TIME)
+	_fade.tween_callback(hide)
+
+
+## Vuelve tras erase(), con los colores de la escena que suena ahora.
+func restore(palette: PackedColorArray) -> void:
+	if _recolor != null:
+		_recolor.kill()
+	set_pattern(pattern_id, palette)
+	show()
+	_fade_to(1.0, RETURN_TIME)
+
+
+func _fade_to(level: float, time: float) -> void:
+	if _fade != null:
+		_fade.kill()
+	_fade = create_tween()
+	_fade.tween_method(func(value: float) -> void:
+			_brightness = value
+			set_instance_shader_parameter(&"brightness", value), _brightness, level, time)
 
 
 func extend_to(pos: Vector2, pressure: float) -> void:
@@ -152,6 +180,7 @@ func finish() -> void:
 		sum += point.x
 		_bounds = _bounds.expand(point)
 	pan = _pan_at(sum / points.size())
+	gesture = StrokeGesture.measure(points, get_viewport_rect().size)
 	_field_positions.resize(ForceField.MAX_FIELDS)
 	_field_positions.fill(Vector2.INF)
 	_field_distances.resize(ForceField.MAX_FIELDS)

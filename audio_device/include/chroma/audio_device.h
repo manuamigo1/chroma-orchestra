@@ -60,6 +60,9 @@ public:
     bool remove_stroke(int layer);
     // Otro trazo se suma a la capa: si descansaba, vuelve a sonar en el acto.
     bool touch_layer(int layer);
+    // Registro, velocidad y densidad que marca la forma del trazo (gesture.h). El motor los
+    // acota a lo que admite cada instrumento.
+    bool set_layer_gesture(int layer, const LayerGesture& gesture);
     bool clear_strokes();
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.

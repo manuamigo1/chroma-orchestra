@@ -20,6 +20,7 @@ constexpr double kWobbleSmoothingSeconds = 0.150;
 constexpr double kLayerFadeInSeconds = 0.025;
 constexpr double kLayerFadeOutSeconds = 0.030;
 constexpr double kMinJoinSeconds = 0.060; // Restos de nota más cortos no se retoman
+constexpr double kGestureGrid = 0.5;      // Beats: un gesto nuevo entra en la corchea siguiente
 
 constexpr double kTremoloHz = 5.2;
 constexpr float kTremoloDepth = 0.65f;
@@ -166,6 +167,7 @@ void Engine::prepare(double sample_rate, double bpm) {
         // Con el audio detenido no hay nada que fundir.
         if (layer.has_pending) {
             layer.config = layer.pending;
+            layer.config.gesture = limit_gesture(layer.config.gesture, layer.config.instrument);
             adopt_part(layer.config);
         }
         if (layer.state == LayerState::FadingOut) {
@@ -243,6 +245,7 @@ void Engine::configure_body(Layer& layer) const noexcept {
 void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept {
     Layer& layer = layers_[index];
     layer.config = config;
+    layer.config.gesture = limit_gesture(config.gesture, config.instrument);
     adopt_part(layer.config);
     layer.state = LayerState::On;
     layer.join = true;
@@ -281,6 +284,26 @@ void Engine::touch_layer(std::size_t index) noexcept {
     // Si aún no ha empezado, lo hará ya sonando.
     if (layer.state != LayerState::On || layer.join || !was_playing_ || !breathes(layer)) return;
     layer.breath.touch(breath_context(layer), clock_.beats() - origin_);
+    schedule(layer);
+}
+
+void Engine::set_gesture(std::size_t index, const LayerGesture& gesture) noexcept {
+    if (index >= kMaxLayers) return;
+    Layer& layer = layers_[index];
+    if (layer.has_pending) { // Es para la que está esperando su sitio
+        layer.pending.gesture = gesture; // start_layer() la acota
+        return;
+    }
+    if (layer.state != LayerState::On) return;
+    const LayerGesture before = layer.config.gesture;
+    const LayerGesture now = limit_gesture(gesture, layer.config.instrument);
+    layer.config.gesture = now;
+    if (before.register_shift == now.register_shift && before.time_scale == now.time_scale) return;
+    // Si aún no ha empezado (o está en pausa), lo hará ya con el gesto.
+    if (layer.join || !was_playing_ || !breathes(layer)) return;
+    // Las notas que suenan siguen hasta que las sustituyan las nuevas.
+    const double beat = std::max(0.0, clock_.beats() - origin_);
+    layer.breath.begin(breath_context(layer), kGestureGrid * std::ceil(beat / kGestureGrid), true);
     schedule(layer);
 }
 

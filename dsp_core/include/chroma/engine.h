@@ -31,7 +31,7 @@ namespace chroma {
 //
 // Con el audio detenido: prepare(), harmony() y set_variation().
 // Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer(),
-//                        touch_layer(), set_bpm() y set_scene(). También valen con el
+//                        touch_layer(), set_gesture(), set_bpm() y set_scene(). También valen con el
 //                        audio detenido.
 // Desde cualquier hilo:  set_playing(), modulation(), feedback().
 class Engine {
@@ -49,6 +49,10 @@ public:
     void clear_layer(std::size_t index) noexcept; // Con un fundido de salida
     // Respuesta inmediata a un trazo que se suma: si la capa descansaba, vuelve a sonar.
     void touch_layer(std::size_t index) noexcept;
+    // Forma del trazo que abrió la capa (gesture.h), acotada a su instrumento. Un registro o
+    // una velocidad nuevos entran en la siguiente corchea; la densidad, poco a poco, con las
+    // notas que quedan por decidir. Sin variación no hace nada: se toca lo escrito.
+    void set_gesture(std::size_t index, const LayerGesture& gesture) noexcept;
     // Respiración de las capas con papel (breath.h), activa por defecto. La misma semilla da
     // el mismo render; sin variación, cada parte se repite tal como está escrita.
     void set_variation(bool enabled, std::uint32_t seed = 1) noexcept;

@@ -57,6 +57,11 @@ void AudioBridge::touch_layer(int layer_id) {
                       "La capa no existe o la cola de audio esta llena.");
 }
 
+void AudioBridge::set_layer_gesture(int layer_id, int register_shift, float time_scale, float gesture_density) {
+    ERR_FAIL_COND_MSG(!audio_->set_layer_gesture(layer_id, {register_shift, time_scale, gesture_density}),
+                      "La capa no existe o la cola de audio esta llena.");
+}
+
 void AudioBridge::clear_strokes() {
     ERR_FAIL_COND_MSG(!audio_->clear_strokes(), "Cola de audio llena: orden descartada.");
 }
@@ -145,6 +150,8 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("add_stroke", "layer_id", "pattern_id", "pan"),
                          &AudioBridge::add_stroke);
     ClassDB::bind_method(D_METHOD("touch_layer", "layer_id"), &AudioBridge::touch_layer);
+    ClassDB::bind_method(D_METHOD("set_layer_gesture", "layer_id", "register_shift", "time_scale", "gesture_density"),
+                         &AudioBridge::set_layer_gesture);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan"), &AudioBridge::set_layer_pan);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);

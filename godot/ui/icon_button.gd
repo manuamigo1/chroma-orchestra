@@ -2,7 +2,7 @@
 extends Button
 ## Botón de la barra con el icono dibujado a mano: sin texturas ni fuentes de iconos.
 
-enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX, SCENES }
+enum Icon { SWATCH, UNDO, CLEAR, PAUSE, PLAY, VORTEX, SCENES, ERASER }
 
 @export var icon_kind := Icon.SWATCH:
 	set(value):
@@ -68,6 +68,18 @@ func _draw() -> void:
 			draw_polyline(PackedVector2Array([center + Vector2(-3, -8), center + Vector2(5.5, -8),
 					center + Vector2(8, -5.5), center + Vector2(8, 4)]), ink, 1.8, true)
 			draw_circle(center + Vector2(-3, 2.5), 1.8, ink, true, -1.0, true)
+		Icon.ERASER: # Goma inclinada, con su funda, sobre la línea que borra
+			if button_pressed:
+				ink = Color(1.0, 0.86, 0.66)
+			draw_set_transform(center + Vector2(0.5, -1.5), -PI * 0.25)
+			_card.border_color = ink
+			_card.set_border_width_all(2)
+			_card.set_corner_radius_all(3)
+			_card.draw_center = false
+			draw_style_box(_card, Rect2(-8.5, -4.5, 17, 9))
+			draw_line(Vector2(-2.5, -4), Vector2(-2.5, 4), ink, 1.6, true)
+			draw_set_transform(Vector2.ZERO)
+			draw_line(center + Vector2(-1, 8.5), center + Vector2(8.5, 8.5), ink, 1.8, true)
 	if badge.a > 0.0:
 		draw_circle(center + Vector2(12, -11), 5.0, Color(badge, 0.25 * badge.a), true, -1.0, true)
 		draw_circle(center + Vector2(12, -11), 3.0, badge, true, -1.0, true)

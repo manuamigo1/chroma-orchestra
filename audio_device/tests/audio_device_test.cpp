@@ -238,6 +238,40 @@ void test_touch() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al respirar en render()");
 }
 
+// El gesto de un trazo viaja por la cola; borrarlo libera la capa sin voces huérfanas.
+void test_gesture() {
+    AudioDevice audio;
+    audio.set_variation(true, 7);
+    check(!audio.set_layer_gesture(0, {}) && !audio.set_layer_gesture(-1, {}) && !audio.set_layer_gesture(12, {}), "Gesto: rechaza una capa que no existe");
+    audio.add_stroke(0, role_layer(2), 0.0f);
+    audio.set_playing(true);
+    // Ataques del arpa en 8 s: los cuenta el contador de voces, que sube con cada uno.
+    const auto busy = [&](const LayerGesture& gesture) {
+        audio.set_layer_gesture(0, gesture);
+        pump(audio, 48000);
+        double sum = 0.0;
+        for (int i = 0; i < 400; ++i) {
+            pump(audio, 960);
+            sum += audio.feedback().active_voices.load();
+        }
+        return sum / 400.0;
+    };
+    const double calm = busy({0, 0.5f, 0.0f}), lively = busy({0, 2.0f, 1.0f});
+    std::printf("[INFO] Voces de media: %.1f con el gesto lento y liso, %.1f con el rapido y rizado\n", calm, lively);
+    check(lively > 1.5 * calm, "Gesto: llega al motor por la cola");
+    bool sent = true;
+    for (int i = 0; i < 200; ++i) { // Uno por fotograma, durante más de 3 s
+        sent &= audio.set_layer_gesture(0, {i % 15 - 7, i % 2 ? 2.0f : 0.5f, 0.005f * i});
+        pump(audio, 800);
+    }
+    check(sent, "Gesto: 200 cambios seguidos sin llenar la cola");
+    const bool removed = audio.remove_stroke(0);
+    pump(audio, 1600); // 33 ms
+    check(removed && audio.feedback().active_voices.load() == 0 && !audio.set_layer_gesture(0, {}), "Borrar: en 33 ms no queda ninguna voz y la capa esta libre");
+    check(audio.add_stroke(0, role_layer(0), 0.0f) && pump(audio, 24000) > 0.01f, "  y se puede volver a usar");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al aplicar gestos en render()");
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     if (!audio.start(backend)) {
@@ -281,6 +315,7 @@ int main(int argc, char** argv) {
     test_scenes();
     test_scene_tag();
     test_touch();
+    test_gesture();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

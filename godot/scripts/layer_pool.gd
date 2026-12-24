@@ -31,6 +31,19 @@ func find(role: int, pos: Vector2, reach: float) -> AudioLayer:
 	return null if not in_reach and _can_open(role) else nearest
 
 
+## Devuelve al reparto una capa que se había quedado sin pinceladas, en su ranura si sigue
+## libre. Falso si no hay ninguna.
+func reopen(layer: AudioLayer) -> bool:
+	if by_id(layer.id) != null:
+		var other := open(layer.role)
+		if other == null:
+			return false
+		layers.erase(other)
+		layer.id = other.id
+	layers.append(layer)
+	return true
+
+
 ## Reserva la primera ranura libre. Solo si find() ha devuelto null.
 func open(role: int) -> AudioLayer:
 	var used := layers.map(func(layer: AudioLayer) -> int: return layer.id)

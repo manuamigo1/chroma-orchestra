@@ -14,12 +14,21 @@ const Vortices := preload("res://scripts/vortices.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
 const SceneStrip := preload("res://ui/scene_strip.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
+const EraserCursor := preload("res://scripts/eraser_cursor.gd")
 const Mode := Toolbar.Mode
 
 const MAX_STROKES := 128
 const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
+const MAX_ERASED := 128 # Trazos borrados que se guardan para Deshacer
 const PULSE_DECAY := 4.0 # Por beat
 const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantalla
+
+## Una pasada de la goma. Deshacer la revierte entera.
+class Erasure:
+	var strokes: Array[MusicalStroke] = [] # En el orden en que se borraron
+	var layers: Array[AudioLayer] = [] # La de cada uno; null si no sonaba
+	var places := PackedInt32Array() # Su sitio entre los trazos del lienzo
+	var turns := PackedInt32Array() # Su sitio en la capa; el 0 es el ancla
 
 @export var stroke_material: ShaderMaterial
 ## Carpeta de escenas importadas; vacía, la de los documentos del usuario.
@@ -27,7 +36,9 @@ const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantal
 
 var _strokes: Array[MusicalStroke] = [] # Terminados, del más antiguo al más reciente
 var _drawing: MusicalStroke
-var _history := [] # Trazos y remolinos vivos, en orden de creación
+# Lo que puede revertir Deshacer: trazos, remolinos y pasadas de la goma. Un trazo borrado
+# conserva su sitio, porque la pasada que lo recupera está siempre después.
+var _history := []
 var _pattern_id := 0
 var _playing := true
 var _sound_on_touch := true
@@ -39,11 +50,15 @@ var _right_held := false
 var _right_tip := false # El lápiz dibuja con su botón lateral apretado
 var _shown_mode := Mode.PAINT
 var _vortex_contact := false # El contacto en curso maneja un remolino
+var _erasing := false # El contacto en curso borra
+var _erasure: Erasure # Lo que lleva borrado
+var _eraser_pos := Vector2.ZERO
 var _was_down := false
 
 var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field] # El 0 es el gesto manual; siguen los remolinos
 var _pool := LayerPool.new()
+var _sent_density := {} # layer_id -> la última que conoce el motor
 var _scenes := {} # id del puente -> SceneLibrary.Entry
 var _scene := 0 # La que suena
 
@@ -51,6 +66,7 @@ var _scene := 0 # La que suena
 @onready var _audio: Node = $AudioBridge
 @onready var _stylus: StylusInput = $StylusInput
 @onready var _vortices: Vortices = $Vortices
+@onready var _eraser_cursor: EraserCursor = $EraserCursor
 @onready var _halo: Sprite2D = $Halo
 @onready var _toolbar: Toolbar = %Toolbar
 @onready var _strip: SceneStrip = %SceneStrip
@@ -66,6 +82,8 @@ func _ready() -> void:
 			_set_mode(Mode.DEFORM if _mode == Mode.PAINT else Mode.PAINT))
 	_toolbar.vortex_pressed.connect(func() -> void:
 			_set_mode(Mode.PAINT if _mode == Mode.VORTEX else Mode.VORTEX))
+	_toolbar.erase_pressed.connect(func() -> void:
+			_set_mode(Mode.PAINT if _mode == Mode.ERASE else Mode.ERASE))
 	_toolbar.undo_pressed.connect(undo)
 	_toolbar.clear_pressed.connect(clear)
 	_toolbar.play_pressed.connect(toggle_playing)
@@ -82,6 +100,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_mode_changed() # El lápiz puede haberse dado la vuelta sin llegar a tocar
 	var pen := _stylus.current
 	_manual_field.update(delta, pen.is_down and is_deforming(), pen.pos, pen.pressure,
 			pen.velocity.length())
@@ -96,6 +115,8 @@ func _process(delta: float) -> void:
 	for layer in _pool.layers:
 		_update_layer(layer, delta)
 	_update_scene(delta)
+	_eraser_cursor.update(delta, _active_mode() == Mode.ERASE and (pen.is_down or _stylus.can_hover),
+			_stylus.hover_pos)
 	_update_visuals()
 
 
@@ -104,6 +125,8 @@ func is_deforming() -> bool:
 
 
 func _active_mode() -> Mode:
+	if _stylus.current.eraser:
+		return Mode.ERASE
 	return Mode.DEFORM if _space_held or _right_held else _mode
 
 
@@ -175,10 +198,10 @@ func _set_mode(mode: Mode) -> void:
 	_show_count()
 
 
-## Elegir un color con los remolinos activos es querer volver a pintar.
+## Elegir un color con los remolinos o la goma activos es querer volver a pintar.
 func _on_pattern_selected(id: int) -> void:
 	_pattern_id = id
-	if _mode == Mode.VORTEX:
+	if _mode in [Mode.VORTEX, Mode.ERASE]:
 		_set_mode(Mode.PAINT)
 
 
@@ -191,13 +214,33 @@ func _mode_changed() -> void:
 	_finish_drawing()
 	_vortices.cancel()
 	_vortex_contact = false
+	_erasing = false
 	_toolbar.show_mode(_shown_mode)
 
 
 func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	var began := sample.is_down and not _was_down
 	_was_down = sample.is_down
-	if _vortex_contact:
+	if sample.eraser and _shown_mode != Mode.ERASE:
+		# Se ha sabido con el lápiz ya apoyado: lo que empezó no era un trazo.
+		began = sample.is_down
+		if _drawing != null:
+			_discard(_drawing)
+			_drawing = null
+		_vortices.abort()
+		_mode_changed()
+		_show_count()
+	if _erasing:
+		if sample.is_down:
+			_erase_to(sample.pos)
+		else:
+			_erasing = false
+	elif began and _active_mode() == Mode.ERASE:
+		_erasing = true
+		_erasure = null
+		_eraser_pos = sample.pos
+		_erase_to(sample.pos)
+	elif _vortex_contact:
 		if sample.is_down:
 			_vortices.drag_to(sample.pos)
 		else:
@@ -225,6 +268,7 @@ func toggle_playing() -> void:
 
 
 func undo() -> void:
+	_erasing = false # Lo que siga borrando este contacto ya no tendría vuelta atrás
 	if _drawing != null:
 		_discard(_drawing)
 		_drawing = null
@@ -232,6 +276,9 @@ func undo() -> void:
 		var last: Object = _history.back()
 		if last is VortexField:
 			_vortices.remove(last)
+		elif last is Erasure:
+			_history.pop_back()
+			_restore(last)
 		else:
 			_strokes.erase(last)
 			_discard(last)
@@ -239,14 +286,20 @@ func undo() -> void:
 
 
 func clear() -> void:
+	_erasing = false
 	if _drawing != null:
 		_strokes.append(_drawing)
 		_drawing = null
 	_audio.clear_strokes()
 	for stroke in _strokes:
 		stroke.fade_out()
+	for entry: Object in _history:
+		if entry is Erasure:
+			for stroke: MusicalStroke in entry.strokes:
+				stroke.fade_out()
 	_strokes.clear()
 	_pool.layers.clear()
+	_sent_density.clear()
 	_history.clear()
 	_vortices.clear()
 	_show_count()
@@ -280,6 +333,10 @@ func _finish_drawing() -> void:
 	_history.append(stroke)
 	if stroke.layer_id < 0:
 		_start_sound(stroke)
+	var layer := _pool.by_id(stroke.layer_id)
+	if layer != null:
+		layer.settle(stroke)
+		_send_gestures()
 	_show_count()
 
 
@@ -302,16 +359,121 @@ func _start_sound(stroke: MusicalStroke) -> void:
 	_update_layer(layer, 0.0)
 
 
-## La capa solo se apaga con su última pincelada.
 func _discard(stroke: MusicalStroke) -> void:
 	_history.erase(stroke)
+	_silence(stroke)
+	_send_gestures()
+	stroke.fade_out()
+
+
+## La capa solo se apaga con su última pincelada.
+func _silence(stroke: MusicalStroke) -> void:
 	var layer := _pool.by_id(stroke.layer_id)
 	if layer != null:
 		layer.strokes.erase(stroke)
 		if layer.strokes.is_empty():
 			_pool.layers.erase(layer)
+			_sent_density.erase(layer.id)
 			_audio.remove_stroke(layer.id)
-	stroke.fade_out()
+
+
+## Manda al motor la forma de las capas que han cambiado. Registro y velocidad son siempre
+## los del ancla; la densidad depende de cuántas pinceladas la acompañan.
+func _send_gestures() -> void:
+	for layer in _pool.layers:
+		if layer.gesture == null or _sent_density.get(layer.id, -1.0) == layer.density():
+			continue
+		_sent_density[layer.id] = layer.density()
+		_audio.set_layer_gesture(layer.id, layer.gesture.register_shift, layer.gesture.time_scale,
+				layer.density())
+
+
+# --- Goma ------------------------------------------------------------------------
+
+
+## Recorre lo que hay entre dos muestras del lápiz: por deprisa que vaya, no se salta nada.
+func _erase_to(pos: Vector2) -> void:
+	var steps := maxi(ceili(_eraser_pos.distance_to(pos) / EraserCursor.RADIUS), 1)
+	var erased := false
+	for i in range(1, steps + 1):
+		var at := _eraser_pos.lerp(pos, float(i) / steps)
+		var rest := _undeformed(at)
+		for stroke: MusicalStroke in _strokes.duplicate():
+			var spot := at.lerp(rest, stroke.vortex_influence)
+			if stroke.distance_to(spot, EraserCursor.RADIUS) <= EraserCursor.RADIUS:
+				_erase(stroke)
+				_eraser_cursor.ripple(at)
+				erased = true
+	_eraser_pos = pos
+	if erased:
+		_send_gestures()
+		_forget_oldest()
+		_show_count()
+
+
+## El punto del lienzo en reposo que los remolinos han llevado hasta `pos`: se borra lo que se
+## ve, no donde se pintó. Deshace sus giros en orden inverso al del shader.
+func _undeformed(pos: Vector2) -> Vector2:
+	for i in range(_fields.size() - 1, 0, -1):
+		var field := _fields[i]
+		var arm := pos - field.position
+		var weight := ForceField.falloff(arm.length(), field.radius) * field.strength
+		pos = field.position + arm.rotated(-field.twist * weight)
+	return pos
+
+
+func _erase(stroke: MusicalStroke) -> void:
+	if _erasure == null:
+		_erasure = Erasure.new()
+		_history.append(_erasure)
+	var layer := _pool.by_id(stroke.layer_id)
+	_erasure.strokes.append(stroke)
+	_erasure.layers.append(layer)
+	_erasure.places.append(_strokes.find(stroke))
+	_erasure.turns.append(layer.strokes.find(stroke) if layer != null else 0)
+	_strokes.erase(stroke)
+	_silence(stroke)
+	stroke.erase()
+
+
+## Devuelve los trazos de una pasada a su sitio, con la capa que tenían.
+func _restore(erasure: Erasure) -> void:
+	for i in range(erasure.strokes.size() - 1, -1, -1):
+		var stroke := erasure.strokes[i]
+		var layer := erasure.layers[i]
+		_strokes.insert(erasure.places[i], stroke)
+		stroke.restore(_scenes[_scene].palette)
+		stroke.layer_id = -1
+		if layer == null:
+			continue
+		if layer in _pool.layers:
+			_audio.touch_layer(layer.id)
+		elif not _pool.reopen(layer):
+			continue
+		elif not _audio.add_stroke(layer.id, layer.role, stroke.pan):
+			_pool.layers.erase(layer)
+			continue
+		else:
+			layer.pan = stroke.pan
+		layer.strokes.insert(mini(erasure.turns[i], layer.strokes.size()), stroke)
+		stroke.layer_id = layer.id
+		_update_layer(layer, 0.0)
+	_send_gestures()
+
+
+## Los borrados hace mucho se liberan y dejan de poder recuperarse.
+func _forget_oldest() -> void:
+	var erasures := _history.filter(func(entry: Object) -> bool: return entry is Erasure)
+	var kept := 0
+	for erasure: Erasure in erasures:
+		kept += erasure.strokes.size()
+	while kept > MAX_ERASED and erasures.size() > 1:
+		var oldest: Erasure = erasures.pop_front()
+		_history.erase(oldest)
+		for stroke in oldest.strokes:
+			_history.erase(stroke)
+			stroke.fade_out()
+		kept -= oldest.strokes.size()
 
 
 ## El contador es el de lo que se está creando: trazos o remolinos.
@@ -321,7 +483,8 @@ func _show_count() -> void:
 	else:
 		_toolbar.show_stroke_count(_strokes.size(), MAX_STROKES,
 				_pool.layers.size(), LayerPool.MAX_LAYERS)
-	_toolbar.show_can_undo(not _history.is_empty())
+	_toolbar.show_can_undo(not _history.is_empty(),
+			not _strokes.is_empty() or _drawing != null or _vortices.count() > 0)
 
 
 func _on_vortex_added(vortex: VortexField) -> void:

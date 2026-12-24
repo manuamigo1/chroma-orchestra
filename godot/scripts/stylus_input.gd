@@ -12,6 +12,7 @@ class Sample:
 	var tilt := Vector2.ZERO ## [-1, 1] por eje; cero si el dispositivo no la da
 	var velocity := Vector2.ZERO ## px/s, suavizada
 	var is_down := false
+	var eraser := false ## El lápiz está del revés; también antes de apoyarlo
 
 const NO_POINTER := -2
 const MOUSE := -1 # Los dedos usan su índice, de 0 en adelante
@@ -25,6 +26,8 @@ const PEN_START_PRESSURE := 0.1
 const PEN_CONFIRM_MOVES := 4
 
 var current := Sample.new()
+var hover_pos := Vector2.ZERO ## Donde está el puntero, apoyado o no
+var can_hover := false ## Falso con el dedo, que solo está donde toca
 
 var _pointer := NO_POINTER
 var _is_pen := false
@@ -73,10 +76,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _pointer == NO_POINTER or event.device == InputEvent.DEVICE_ID_EMULATION:
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if _pointer == NO_POINTER:
+		# El evento de apoyar no dice por qué lado: se sabe por el movimiento anterior.
+		if event is InputEventMouseMotion:
+			current.eraser = event.pen_inverted
+			hover_pos = event.position
+			can_hover = true
 		return
 	if _pointer == MOUSE:
 		if event is InputEventMouseMotion:
+			current.eraser = current.eraser or event.pen_inverted # Hasta levantarlo no cambia
 			_move(event.position, event.pressure, event.tilt)
 		elif (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT
 				and not event.pressed):
@@ -89,6 +100,10 @@ func _input(event: InputEvent) -> void:
 
 func _press(pointer: int, pos: Vector2) -> void:
 	_pointer = pointer
+	hover_pos = pos
+	if pointer != MOUSE:
+		current.eraser = false
+		can_hover = false
 	_previous_pos = pos
 	current.pos = pos
 	current.velocity = Vector2.ZERO
@@ -110,6 +125,7 @@ func _move(pos: Vector2, pressure: float, tilt: Vector2) -> void:
 		_moves_to_confirm -= 1
 		_is_pen = _moves_to_confirm > 0 and pressure < 1.0
 	current.pos = pos
+	hover_pos = pos
 	current.tilt = tilt
 	current.pressure = clampf(pressure, 0.0, 1.0) if _is_pen else _simulated_pressure()
 	sampled.emit(current)

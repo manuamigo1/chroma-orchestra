@@ -87,6 +87,13 @@ func cancel() -> void:
 	_held = null
 
 
+## El contacto no iba con los remolinos: si acaba de crear uno, lo quita.
+func abort() -> void:
+	if _held != null and _is_new:
+		remove(_held)
+	_held = null
+
+
 func remove(vortex: VortexField) -> void:
 	if vortex.vanishing:
 		return

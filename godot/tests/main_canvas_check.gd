@@ -3,7 +3,8 @@ extends SceneTree
 ## godot --headless --path godot --script res://tests/main_canvas_check.gd
 ## Sin --headless compila además el shader y compara su deformación con la de la CPU.
 ## Con `-- --shots=<carpeta>` guarda capturas; con `-- --only=trazos`, `-- --only=capas`,
-## `-- --only=remolinos` o `-- --only=escenas` pasa solo ese grupo, y se pueden lanzar a la vez.
+## `-- --only=remolinos`, `-- --only=escenas`, `-- --only=gestos` o `-- --only=goma` pasa solo
+## ese grupo, y se pueden lanzar a la vez.
 
 const FakeAudioBridge := preload("res://tests/fake_audio_bridge.gd")
 const ForceField := preload("res://scripts/force_field.gd")
@@ -13,6 +14,8 @@ const RoleSound := preload("res://scripts/role_sound.gd")
 const VortexField := preload("res://scripts/vortex_field.gd")
 const Palette := preload("res://scripts/stroke_palette.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
+const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
+const Toolbar := preload("res://ui/toolbar.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
 
 const SIZE := Vector2i(1152, 648)
@@ -30,7 +33,7 @@ func _initialize() -> void:
 			_shots = argument.trim_prefix("--shots=")
 		elif argument.begins_with("--only="):
 			_only = argument.trim_prefix("--only=")
-	if _only not in ["", "trazos", "capas", "remolinos", "escenas"]:
+	if _only not in ["", "trazos", "capas", "remolinos", "escenas", "gestos", "goma"]:
 		push_error("Grupo desconocido: " + _only)
 		quit(1)
 		return
@@ -71,6 +74,12 @@ func _initialize() -> void:
 		_check_library()
 		await _check_scene_change()
 		await _check_scene_strip()
+	if _only in ["", "gestos"]:
+		_check_gesture_shapes()
+		await _check_anchor()
+	if _only in ["", "goma"]:
+		await _check_eraser()
+		await _check_pen_eraser()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless":
 		await _check_gpu_matches_cpu()
@@ -559,6 +568,276 @@ func _check_many_strokes() -> void:
 	await _seconds(0.3)
 
 
+## Las medidas del trazo, con formas conocidas.
+func _check_gesture_shapes() -> void:
+	var canvas := Vector2(SIZE)
+	var line := func(from: Vector2, to: Vector2) -> StrokeGesture:
+		return StrokeGesture.measure(_sampled(func(t: float) -> Vector2: return from.lerp(to, t)), canvas)
+	var middle: StrokeGesture = line.call(Vector2(300, 324), Vector2(700, 324))
+	_check(middle.register_shift == 0 and middle.time_scale == 1.0, "Un trazo mediano en el centro no cambia registro ni velocidad")
+	var shifts := [40, 150, 270, 324, 380, 500, 600].map(func(y: float) -> int:
+			return line.call(Vector2(300, y), Vector2(700, y)).register_shift)
+	var falls := range(1, shifts.size()).all(func(i: int) -> bool: return shifts[i] <= shifts[i - 1])
+	_check(shifts[0] == 7 and shifts[-1] == -7 and falls and shifts[1] in [3, 4, 5], "La altura da el registro, de octava arriba a octava abajo %s" % [shifts])
+	_check(line.call(Vector2(300, 324), Vector2(400, 324)).time_scale == 2.0 and line.call(Vector2(200, 324), Vector2(950, 324)).time_scale == 0.5,
+			"Corto va al doble y largo, a la mitad")
+	_check(middle.density < 0.15, "Un trazo recto pide un esqueleto (%.2f)" % middle.density)
+	var wave := func(height: float, turns: float) -> StrokeGesture:
+		return StrokeGesture.measure(_sampled(func(t: float) -> Vector2:
+				return Vector2(300 + 400 * t, 324 + height * sin(TAU * turns * t))), canvas)
+	var densities := [0.0, 40.0, 60.0, 90.0, 150.0].map(func(h: float) -> float: return wave.call(h, 2.0).density)
+	var grows := range(1, 5).all(func(i: int) -> bool: return densities[i] > densities[i - 1] or densities[i] == 1.0)
+	_check(grows and densities[-1] > 0.95, "Cuanto mas rizado, mas densidad %s" % [densities.map(func(d: float) -> String: return "%.2f" % d)])
+	var curl := StrokeGesture.measure(_sampled(func(t: float) -> Vector2:
+			return Vector2(500 + 90 * t, 100) + 25 * Vector2.from_angle(TAU * 3.0 * t)), canvas)
+	_check(curl.time_scale == 2.0 and curl.density == 1.0, "Un rizo pequeno es corto aunque recorra mucho: rapido y denso")
+	var closed := StrokeGesture.measure(_sampled(func(t: float) -> Vector2: return Vector2(500, 324) + 80 * Vector2.from_angle(TAU * t)), canvas)
+	_check(closed.density == 1.0 and is_finite(closed.time_scale), "Un trazo cerrado no rompe la medida")
+
+
+func _check_anchor() -> void:
+	_canvas.clear()
+	await _seconds(0.3)
+	await _click(_ui("Swatches").get_child(2))
+	_button(Vector2(150, 120), true)
+	for x in range(150, 950, 20):
+		_motion(Vector2(x, 120), 0.6)
+	await _frames(2)
+	var anchor: FakeAudioBridge.Layer = _audio.layers[0]
+	_check(anchor.gestures == 0, "Mientras se dibuja, la capa suena neutra")
+	_button(Vector2(950, 120), false)
+	_check(anchor.gestures == 1 and anchor.register_shift >= 5 and anchor.time_scale == 0.5 and anchor.density < 0.15,
+			"Al soltar, el primer trazo fija la capa: registro %+d, %.1fx y densidad %.2f" % [anchor.register_shift, anchor.time_scale, anchor.density])
+	await _seconds(0.2)
+	_check(anchor.gestures == 1, "  y se manda una sola vez")
+
+	var shift := anchor.register_shift
+	var bare := anchor.density
+	var touched := _audio.touched
+	_line(Vector2(300, 170), Vector2(340, 330), 0.6, 10) # Corto y hacia abajo: por sí solo sería otra cosa
+	_check(_audio.layers.size() == 1 and _audio.touched == touched + 1, "Un detalle cercano se une y despierta la capa")
+	_check(anchor.register_shift == shift and anchor.time_scale == 0.5, "  sin tocar su registro ni su velocidad")
+	_check(anchor.density > bare + 0.05 and anchor.density < bare + 0.2, "  y sube un poco su densidad (%.2f a %.2f)" % [bare, anchor.density])
+	var steps: Array[float] = [anchor.density]
+	for i in 10:
+		_line(Vector2(300 + 30 * i, 90), Vector2(330 + 30 * i, 60), 0.6, 5)
+		steps.append(anchor.density)
+	_check(range(1, 11).all(func(i: int) -> bool: return steps[i] > steps[i - 1]) and steps[-1] < 1.0 and steps[-1] > 0.75,
+			"Dibujar detalles la hace florecer sin pasarse (%.2f)" % steps[-1])
+	for i in 11:
+		_key(KEY_Z, true, true)
+	_check(is_equal_approx(anchor.density, bare) and _canvas._strokes.size() == 1, "Deshacer los detalles la devuelve a su sitio")
+
+	# El mismo instrumento, lejos: abajo y a un lado.
+	_line(Vector2(150, 560), Vector2(280, 560), 0.6, 10)
+	_check(_audio.layers.size() == 2 and _audio.layers[1].register_shift <= -5 and _audio.layers[1].time_scale == 2.0,
+			"Lejos en vertical, otra capa del mismo color con su registro (%+d) y su velocidad" % _audio.layers[1].register_shift)
+	_line(Vector2(880, 420), Vector2(1080, 420), 0.6, 10)
+	_check(_audio.layers.size() == 3 and _audio.layers[2].time_scale == 2.0, "Lejos en horizontal, tambien")
+	_check(anchor.register_shift == shift and anchor.time_scale == 0.5, "  y la primera sigue como estaba")
+	_canvas.clear()
+
+	await _click(_ui("TouchButton")) # Con el sonido al soltar
+	_line(Vector2(150, 560), Vector2(950, 560), 0.6)
+	_check(_audio.layers[0].gestures == 1 and _audio.layers[0].register_shift <= -5, "Con 'Al tocar' desactivado, el gesto llega igual")
+	await _click(_ui("TouchButton"))
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+func _check_eraser() -> void:
+	_canvas.clear()
+	await _seconds(0.3)
+	await _click(_ui("Swatches").get_child(0))
+	_line(Vector2(850, 500), Vector2(1080, 500), 0.6)
+	await _click(_ui("Swatches").get_child(1))
+	_line(Vector2(100, 100), Vector2(400, 100), 0.6) # Ancla
+	_line(Vector2(100, 200), Vector2(400, 200), 0.6) # Detalle
+	var shared: FakeAudioBridge.Layer = _audio.layers[1]
+	var full := shared.density
+	var shift := shared.register_shift
+	_check(_audio.layers.size() == 2, "Tres trazos en dos capas")
+
+	await _click(_ui("EraseButton"))
+	_check(_ui("ModeButton").text == "Borrar" and _ui("EraseButton").button_pressed, "El boton activa la goma")
+	_hover_at(Vector2(700, 300))
+	await _seconds(0.3)
+	_check(_cursor().visible and _cursor().position == Vector2(700, 300) and _cursor().level > 0.9, "Un anillo sigue al lapiz")
+	_line(Vector2(700, 300), Vector2(750, 300), 0.6, 5)
+	_check(_canvas._strokes.size() == 3 and _canvas._history.size() == 3, "Borrar en vacio no hace nada ni gasta un Deshacer")
+
+	var detail: MusicalStroke = _canvas._strokes[2]
+	var anchor: MusicalStroke = _canvas._strokes[1]
+	_line(Vector2(250, 150), Vector2(250, 220), 0.6, 5)
+	_check(_canvas._strokes.size() == 2 and detail not in _canvas._strokes and _audio.layers.size() == 2, "Pasar por encima borra ese trazo y ningun otro")
+	_check(shared.density < full and shared.register_shift == shift and _audio.layers.has(1), "  su capa sigue sonando")
+	_check(shared.density < full, "  con menos densidad (%.2f a %.2f)" % [full, shared.density])
+	await _seconds(0.1)
+	_check(detail.visible and detail._brightness < 0.95 and detail._brightness > 0.2, "  y se desvanece poco a poco (%.2f)" % detail._brightness)
+	await _shot("16_goma")
+	await _seconds(0.5)
+	_check(not detail.visible, "  hasta desaparecer")
+	var removed := _audio.removed
+	_line(Vector2(250, 60), Vector2(250, 130), 0.6, 5)
+	_check(_audio.removed == removed + 1 and not _audio.layers.has(1) and _canvas._pool.layers.size() == 1, "Borrar el ultimo de la capa la apaga y libera su sitio")
+	_check(_ui("CountLabel").text == "1 trazo", "  y el contador lo dice")
+
+	_key(KEY_Z, true, true)
+	var back: FakeAudioBridge.Layer = _audio.layers.get(1)
+	_check(back != null and _canvas._strokes[1] == anchor and anchor.layer_id == 1, "Deshacer devuelve el trazo, su sitio y su capa")
+	_check(back.pattern == 1 and back.register_shift == shift and is_equal_approx(back.density, shared.density), "  con el mismo registro y la misma densidad")
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes == [_canvas._strokes[0], anchor, detail] and _audio.layers.size() == 2 and is_equal_approx(back.density, full), "  y otra vez, el anterior")
+	await _seconds(0.5)
+	_check(anchor.visible and detail.visible and detail._brightness == 1.0, "  ya visibles")
+
+	# Sin el ancla, la capa conserva lo que ella fijó.
+	_line(Vector2(250, 60), Vector2(250, 130), 0.6, 5)
+	_check(_audio.layers.size() == 2 and back.register_shift == shift and back.density < full, "Borrar el ancla no cambia el registro de los demas")
+	_key(KEY_Z, true, true)
+	_check(_canvas._pool.by_id(1).strokes[0] == anchor, "  y al recuperarla vuelve a ser el ancla")
+
+	# Una pasada rápida: dos muestras muy separadas.
+	_button(Vector2(250, 40), true)
+	_motion(Vector2(250, 300), 0.6)
+	_check(_canvas._strokes.size() == 1, "Una pasada rapida no se salta ningun trazo")
+	_motion(Vector2(950, 520), 0.6)
+	_button(Vector2(950, 520), false)
+	_check(_canvas._strokes.is_empty() and _audio.layers.is_empty(), "  y sigue borrando hasta levantar")
+	_check(_ui("ClearButton").disabled and not _ui("UndoButton").disabled, "Con todo borrado solo queda Deshacer")
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes.size() == 3 and _audio.layers.size() == 2 and _canvas._history.size() == 3, "Deshacer revierte la pasada entera")
+
+	# Otros trazos después de borrar: la ranura libre se reutiliza y Deshacer va en orden.
+	_line(Vector2(950, 460), Vector2(950, 540), 0.6, 5)
+	_check(not _audio.layers.has(0), "La capa 0 queda libre")
+	await _click(_ui("Swatches").get_child(4))
+	_check(_ui("ModeButton").text == "Pintar", "Elegir un color deja la goma")
+	_line(Vector2(850, 200), Vector2(1080, 200), 0.6)
+	_check(_audio.layers[0].pattern == 4, "  y el trazo nuevo ocupa el sitio libre")
+	_key(KEY_Z, true, true)
+	_check(not _audio.layers.has(0), "Deshacer quita primero el nuevo")
+	_key(KEY_Z, true, true)
+	_check(_audio.layers[0].pattern == 0 and _canvas._strokes.size() == 3, "  y luego recupera el borrado")
+	for i in 3:
+		_key(KEY_Z, true, true)
+	_check(_canvas._strokes.is_empty() and _audio.layers.is_empty() and _ui("UndoButton").disabled, "  y por ultimo quita los tres, sin restos")
+	await _seconds(0.5)
+	_check(_canvas.get_node("Strokes").get_child_count() == 0 and _canvas._sent_density.is_empty(), "  ni en memoria")
+
+	# Limpiar también suelta lo borrado.
+	for i in 3:
+		_line(Vector2(100, 100 + 150 * i), Vector2(400, 100 + 150 * i), 0.6)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(250, 60), Vector2(250, 130), 0.6, 5)
+	await _click(_ui("ClearButton"))
+	_check(_canvas._history.is_empty() and _audio.layers.is_empty() and _ui("UndoButton").disabled, "Limpiar tras borrar no deja nada que deshacer")
+	await _seconds(0.5)
+	_check(_canvas.get_node("Strokes").get_child_count() == 0, "  y libera tambien lo borrado")
+
+	# Lo borrado no se acumula sin fin.
+	for pass_index in 5:
+		await _click(_ui("Swatches").get_child(pass_index))
+		for i in 30:
+			_line(Vector2(100 + 30 * i, 100), Vector2(100 + 30 * i, 140), 0.6, 4)
+		await _click(_ui("EraseButton"))
+		_line(Vector2(60, 120), Vector2(1060, 120), 0.6, 20)
+	await _seconds(0.6)
+	_check(_canvas._strokes.is_empty() and _canvas.get_node("Strokes").get_child_count() == 120, "De 150 borrados se guardan como mucho 128")
+	for i in 4:
+		_key(KEY_Z, true, true)
+		for k in 30:
+			_key(KEY_Z, true, true)
+	_check(_canvas._strokes.is_empty() and _canvas._history.is_empty() and _audio.layers.is_empty(), "  y Deshacer sigue cuadrando")
+	await _click(_ui("EraseButton"))
+	await _seconds(0.5)
+
+
+func _check_pen_eraser() -> void:
+	_canvas.clear()
+	await _click(_ui("Swatches").get_child(2))
+	_line(Vector2(200, 200), Vector2(700, 200), 0.6)
+	_line(Vector2(200, 480), Vector2(700, 480), 0.6)
+	_hover_at(Vector2(450, 100), true)
+	await _frames(2)
+	_check(_ui("ModeButton").text == "Borrar" and _cursor().visible, "Dar la vuelta al lapiz basta para ver la goma")
+	_button(Vector2(450, 150), true)
+	for i in 10:
+		_motion(Vector2(450, 150 + 10 * i), 0.6, MOUSE_BUTTON_MASK_LEFT, true)
+	_button(Vector2(450, 240), false)
+	_check(_canvas._strokes.size() == 1 and _canvas._drawing == null and _audio.layers.size() == 1, "  y borra al pasar, sin pintar")
+	_hover_at(Vector2(460, 240))
+	await _frames(2)
+	_check(_ui("ModeButton").text == "Pintar" and _canvas._mode == Toolbar.Mode.PAINT, "Al volver a la punta sigue la herramienta de antes")
+	_line(Vector2(200, 100), Vector2(700, 100), 0.6)
+	_check(_canvas._strokes.size() == 2, "  y pinta")
+
+	# El driver solo lo dice con el lápiz ya apoyado.
+	_button(Vector2(450, 420), true)
+	_check(_canvas._drawing != null, "Si al apoyar no se sabe aun, empieza un trazo")
+	for i in 10:
+		_motion(Vector2(450, 430 + 10 * i), 0.6, MOUSE_BUTTON_MASK_LEFT, true)
+	_button(Vector2(450, 520), false)
+	_check(_canvas._drawing == null and _canvas._strokes.size() == 1 and _audio.layers.size() == 1, "  que se descarta en cuanto se sabe, y borra")
+	_hover_at(Vector2(460, 520))
+	await _click(_ui("VortexButton"))
+	_button(Vector2(900, 300), true)
+	_motion(Vector2(902, 300), 0.6, MOUSE_BUTTON_MASK_LEFT, true)
+	_button(Vector2(902, 300), false)
+	_check(_canvas._vortices.count() == 0, "  tampoco deja un remolino")
+	_hover_at(Vector2(460, 520))
+	await _frames(2)
+	_check(_ui("ModeButton").text == "Remolino", "  y vuelve a Remolino")
+
+	# Se borra donde se ve: el remolino ha apartado el trazo de donde se pintó.
+	_canvas.clear()
+	await _seconds(1.5)
+	await _click(_ui("Swatches").get_child(2))
+	_line(Vector2(200, 300), Vector2(900, 300), 0.6)
+	await _click(_ui("VortexButton"))
+	_audio.beat = 6.0
+	_tap(Vector2(560, 300))
+	await _seconds(2.5)
+	var vortex: VortexField = _canvas._vortices.fields[0]
+	var painted := Vector2(500, 300)
+	var seen := _twisted(vortex, painted)
+	_check(seen.distance_to(Vector2(seen.x, 300)) > 30.0, "Un remolino aparta el trazo de donde se pinto")
+	await _click(_ui("EraseButton"))
+	_tap(painted)
+	_check(_canvas._strokes.size() == 1, "  la goma no borra donde ya no esta")
+	_tap(seen)
+	_check(_canvas._strokes.is_empty(), "  y si donde se ve")
+
+	# Otra escena entre borrar y deshacer: vuelve con los colores de ahora.
+	_audio.active_scene = 3
+	await _seconds(1.5)
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes.size() == 1 and _wears(3), "Lo recuperado lleva los colores de la escena que suena")
+	_audio.active_scene = 0
+	_key(KEY_SPACE, true)
+	_check(_canvas.is_deforming(), "Con la goma, Espacio tambien deforma un momento")
+	_key(KEY_SPACE, false)
+	await _click(_ui("EraseButton"))
+	_canvas.clear()
+	await _seconds(1.5)
+
+
+func _cursor() -> Node2D:
+	return _canvas.get_node("EraserCursor")
+
+
+func _hover_at(pos: Vector2, inverted := false) -> void:
+	_motion(pos, 0.0, 0, inverted)
+
+
+## Puntos de una curva, de t = 0 a 1.
+func _sampled(curve: Callable) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for i in 201:
+		points.append(curve.call(i / 200.0))
+	return points
+
+
 # Escenas inventadas, nunca las del usuario: siete buenas y tres archivos que hay que omitir.
 const IMPORTED := ["Ambient & Downtempo - Minor Prog 15", "Jazz - Major Prog 07", "Folk - Minor Prog 3",
 		"Neo-Soul - Major Prog 19", "Techno & Melodic Techno - Minor Prog 17", "Pop - Major Prog 1",
@@ -872,11 +1151,12 @@ func _button(pos: Vector2, pressed: bool, index := MOUSE_BUTTON_LEFT) -> void:
 	root.push_input(event, true)
 
 
-func _motion(pos: Vector2, pressure: float, mask := MOUSE_BUTTON_MASK_LEFT) -> void:
+func _motion(pos: Vector2, pressure: float, mask := MOUSE_BUTTON_MASK_LEFT, inverted := false) -> void:
 	var event := InputEventMouseMotion.new()
 	event.position = pos
 	event.global_position = pos
 	event.pressure = pressure
+	event.pen_inverted = inverted
 	event.button_mask = mask
 	root.push_input(event, true)
 

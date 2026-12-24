@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chroma/bowed_string_voice.h"
+#include "chroma/gesture.h"
 #include "chroma/instrument_voice.h"
 #include "chroma/midi_pattern.h"
 
@@ -13,6 +14,7 @@ struct LayerConfig {
     int register_base = 48;  // La fundamental cae en [register_base, register_base + 11]
     int max_polyphony = 6;   // Vientos: 1, o 2 en divisi
     int role = -1;           // Papel de la escena que toca (role_layers.h); -1 = patrón fijo
+    LayerGesture gesture;    // Solo lo interpretan las capas que respiran (breath.h)
 };
 
 } // namespace chroma

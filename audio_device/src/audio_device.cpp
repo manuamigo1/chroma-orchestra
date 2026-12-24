@@ -19,13 +19,14 @@ constexpr std::uint32_t kMaxSampleRate = 96000;
 constexpr double kFadeOutSeconds = 0.005;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, ClearStrokes, SetBpm, SetScene };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, ClearStrokes, SetBpm, SetScene };
 
 struct Command {
     CommandType type = CommandType::Stop;
     std::uint8_t layer = 0;
     std::uint8_t slot = 0; // Posición en stroke_slots o, en SetScene, en scene_slots
     double bpm = 0.0;
+    LayerGesture gesture; // Tres números: viajan en la propia cola
 };
 
 // Los datos de un trazo o de una escena no viajan por la cola: el hilo de control rellena
@@ -100,6 +101,7 @@ struct AudioDevice::Impl {
                 }
                 case CommandType::RemoveStroke: engine.clear_layer(command.layer); break;
                 case CommandType::TouchLayer: engine.touch_layer(command.layer); break;
+                case CommandType::SetGesture: engine.set_gesture(command.layer, command.gesture); break;
                 case CommandType::ClearStrokes:
                     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
                     break;
@@ -302,6 +304,11 @@ bool AudioDevice::remove_stroke(int layer) {
 bool AudioDevice::touch_layer(int layer) {
     return modulation(layer) &&
            impl_->send({.type = CommandType::TouchLayer, .layer = static_cast<std::uint8_t>(layer)});
+}
+
+bool AudioDevice::set_layer_gesture(int layer, const LayerGesture& gesture) {
+    return modulation(layer) &&
+           impl_->send({.type = CommandType::SetGesture, .layer = static_cast<std::uint8_t>(layer), .gesture = gesture});
 }
 
 bool AudioDevice::clear_strokes() {

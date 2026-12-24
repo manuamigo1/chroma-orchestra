@@ -1,7 +1,7 @@
 // Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
 // Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
-// lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0 y minuto3. Sin grupo
-// se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
+// gesto, compas, borrar, contraste y mezcla7. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -880,10 +880,11 @@ std::uint64_t fingerprint(const std::vector<float>& stereo) {
 }
 
 // Brasas, la escena por defecto, está aprobada de oído: sus renders no pueden cambiar.
-// Huellas tomadas del Slice 5, iguales en Release y Debug con MSVC 2022.
+// Huellas tomadas del Slice 5 y, con respiración, del 6c; iguales en Release y Debug con
+// MSVC 2022. Un gesto neutro (gesture.h) tampoco puede cambiarlas.
 void check_unchanged(const char* name, const std::vector<float>& stereo, std::uint64_t expected) {
     const std::uint64_t actual = fingerprint(stereo);
-    check(actual == expected, "Brasas: identico bit a bit al Slice 5",
+    check(actual == expected, "Identico bit a bit a lo ya aprobado",
           text("%s, huella %016llx", name, static_cast<unsigned long long>(actual)));
 }
 
@@ -2458,6 +2459,7 @@ void test_breath_audio() {
     const auto run = [&](const std::vector<std::uint32_t>& blocks) { return render(*make_breathing_engine(tide), 12 * 48000, blocks, session); };
     const auto reference = run({512});
     check(run({64}) == reference && run({1, 37, 211, 480, 7, 128}) == reference, "Respiracion: identica bit a bit con bloques de 64, 512 e irregulares");
+    check_unchanged("lienzo lleno con respiracion", reference, 0x77c4d2c2a32ef0c0u);
     check(all_finite(reference) && peak(reference) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices), "Respiracion: sin NaN ni clipping y dentro de las 24 voces",
           text("pico %.1f dBFS, %d voces", db(peak(reference)), most));
 
@@ -2480,7 +2482,7 @@ void test_breath_audio() {
 }
 
 // Un minuto de los cinco instrumentos, para auditar de oído.
-void render_minute(const char* name, const Scene& scene, std::uint32_t seed, const std::string& wav_path, bool with_map = false) {
+void render_minute(const char* name, const Scene& scene, std::uint32_t seed, const std::string& wav_path, std::uint64_t approved = 0, bool with_map = false) {
     constexpr double kPlaying = 57.0;
     int most = 0;
     auto engine = make_breathing_engine(scene, seed);
@@ -2492,6 +2494,7 @@ void render_minute(const char* name, const Scene& scene, std::uint32_t seed, con
     check(all_finite(out) && peak(out) < 0.98f && peak(out) > 0.05f && hot * 100'000 < static_cast<std::ptrdiff_t>(out.size()) && most <= static_cast<int>(Engine::kMaxVoices),
           "Un minuto: sin NaN ni clipping, menos del 0.001 % saturado y dentro de las 24 voces",
           text("%s: pico %.1f dBFS, RMS %.1f dBFS, %d voces", name, db(peak(out)), db(rms(channel(out, 0), 0.0, kPlaying)), most));
+    if (approved != 0) check_unchanged(name, out, approved);
     check(write_wav(wav_path, out), "  WAV", wav_path);
     if (!with_map) return;
     // Mapa de cada papel, a solas: un carácter por compás.
@@ -2512,6 +2515,344 @@ void render_minute(const char* name, const Scene& scene, std::uint32_t seed, con
         }
         std::printf("[INFO] %-9s |%s|\n", kInstrumentNames[static_cast<std::size_t>(role_layer(static_cast<int>(role)).instrument)], map.c_str());
     }
+}
+
+// --- Gesto: registro, velocidad y densidad ------------------------------------------------------
+
+Scene with_gesture(const Scene& scene, const LayerGesture& gesture) {
+    Scene shaped = scene;
+    for (LayerConfig& part : shaped.parts) part.gesture = limit_gesture(gesture, part.instrument);
+    return shaped;
+}
+
+LayerConfig gesture_layer(int role, const LayerGesture& gesture) {
+    LayerConfig layer = role_layer(role);
+    layer.gesture = gesture;
+    return layer;
+}
+
+double mean_midi(const std::vector<BreathNote>& notes) {
+    double sum = 0.0;
+    for (const BreathNote& note : notes) sum += note.midi;
+    return notes.empty() ? 0.0 : sum / static_cast<double>(notes.size());
+}
+
+void test_gesture_limits() {
+    using enum Instrument;
+    bool bowed = true, free = true, sane = true;
+    for (const float asked : {0.5f, 1.0f, 2.0f}) {
+        for (const Instrument i : {Cello, Viola}) bowed &= limit_gesture({0, asked, 0.5f}, i).time_scale == std::min(asked, 1.0f);
+        for (const Instrument i : {Harp, Clarinet, Celesta}) free &= limit_gesture({0, asked, 0.5f}, i).time_scale == asked;
+    }
+    const float nan = std::nanf("");
+    for (int i = 0; i < kInstrumentCount; ++i) {
+        const auto instrument = static_cast<Instrument>(i);
+        sane &= limit_gesture({}, instrument) == LayerGesture{} && limit_gesture({0, nan, nan}, instrument) == LayerGesture{};
+        const LayerGesture wild = limit_gesture({900, 40.0f, 7.0f}, instrument), low = limit_gesture({-900, 0.01f, -7.0f}, instrument);
+        sane &= wild.register_shift == 7 && wild.density == 1.0f && low.register_shift == -7 && low.time_scale == 0.5f && low.density == 0.0f;
+    }
+    check(bowed && free, "Gesto: cello y viola solo van a 0.5x y 1x; arpa, clarinete y celesta, tambien a 2x");
+    check(sane, "Gesto: lo neutro no cambia y lo absurdo se acota");
+    check(limit_gesture({3, 1.0f, 0.5f}, Cello).register_shift == 0 && limit_gesture({5, 1.0f, 0.5f}, Cello).register_shift == 7,
+          "Gesto: el cello solo se mueve por octavas");
+}
+
+// Cualquier combinación de gesto, en una escena: armonía, registro y bajo real.
+void test_gesture_harmony(const char* name, const Scene& scene, bool written_by_hand) {
+    constexpr int kShifts[] = {-7, -5, -2, 0, 2, 5, 7};
+    const HarmonyEngine& harmony = scene.harmony;
+    int foreign = 0, out_of_range = 0, wrong_bass = 0, unordered = 0, notes = 0, late = 0;
+    std::array<std::array<double, std::size(kShifts)>, kRoleCount> pitch{};
+    for (std::size_t s = 0; s < std::size(kShifts); ++s) {
+        for (const float scale : {0.5f, 1.0f, 2.0f}) {
+            for (const float density : {0.0f, 0.5f, 1.0f}) {
+                const Scene shaped = with_gesture(scene, {kShifts[s], scale, density});
+                for (int role = 0; role < kRoleCount; ++role) {
+                    const LayerConfig& part = shaped.parts[static_cast<std::size_t>(role)];
+                    const bool by_hand = written_by_hand && role == 3 && kShifts[s] == 0 && scale == 1.0f;
+                    const PitchRange range = gesture_range(part.instrument);
+                    for (std::uint32_t seed = 1; seed <= 4; ++seed) {
+                        const double born = seed == 1 ? 0.0 : 3.37 * seed; // También a mitad de compás
+                        const Performance played = perform(shaped, role, seed, 128.0, born);
+                        pitch[static_cast<std::size_t>(role)][s] += mean_midi(played.notes) / 36.0;
+                        late += born > 0.0 && (played.notes.empty() || (played.notes.front().start - born) * 60.0 / scene.bpm > 0.061);
+                        for (std::size_t i = 0; i < played.notes.size(); ++i, ++notes) {
+                            const BreathNote& note = played.notes[i];
+                            out_of_range += note.midi < range.low || note.midi > range.high || !(note.duration > 0.0) || !(note.velocity > 0.05f && note.velocity <= 1.0f);
+                            if (i > 0) unordered += note.start < played.notes[i - 1].start;
+                            if (by_hand) continue;
+                            // La primera nota de una capa nacida justo antes del cambio es ya del acorde siguiente.
+                            const double from = i == 0 && born > 0.0 ? note.start + 0.5 * note.duration : note.start;
+                            const Chord& first = harmony.chord_at(from);
+                            const bool passing = role == 3 && note.duration <= 0.5;
+                            const bool tension = role == 4 && first.tone_count == 3;
+                            for (double beat = from; beat < note.end(); beat += 1.0 / 32.0) {
+                                const Chord& now = harmony.chord_at(beat);
+                                if (!chord_has(now, note.midi) && !((passing || tension) && &now == &first && scale_has(first, note.midi))) {
+                                    ++foreign;
+                                    break;
+                                }
+                            }
+                            if (role == 0 && i > 0) wrong_bass += (note.midi - first.root_pc - first.scale[static_cast<std::size_t>(first.bass)]) % 12 != 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    check(foreign == 0 && wrong_bass == 0 && unordered == 0, "Gesto: en cualquier registro y velocidad, dentro de la armonia y con el bajo real",
+          text("%s, %d notas: %d ajenas, %d bajos falsos, %d desordenadas", name, notes, foreign, wrong_bass, unordered));
+    check(out_of_range == 0, "  cada instrumento, dentro de su registro sano", text("%d fuera", out_of_range));
+    check(late == 0, "  y suena en menos de 60 ms", text("%d tarde", late));
+    bool rises = true;
+    std::string means;
+    for (std::size_t role = 0; role < kRoleCount; ++role) {
+        const auto& p = pitch[role];
+        for (std::size_t s = 1; s < p.size(); ++s) rises &= p[s] >= p[s - 1] - 0.4; // El azar mueve algo la media
+        rises &= p.back() > p[3] + 1.5 && (role == 0 ? p.front() <= p[3] : p.front() < p[3] - 1.5); // El cello puede estar ya en su octava más grave
+        means += text("  %.0f/%.0f/%.0f", p.front(), p[3], p.back());
+    }
+    check(rises, "  subir en el lienzo sube el registro; bajar lo baja", "medias abajo/centro/arriba:" + means);
+}
+
+void test_gesture_time_and_density() {
+    const auto count = [](const Scene& scene, int role, const LayerGesture& gesture) {
+        const Scene shaped = with_gesture(scene, gesture);
+        double notes = 0.0;
+        for (std::uint32_t seed = 1; seed <= 20; ++seed) notes += static_cast<double>(perform(shaped, role, seed, 256.0).notes.size()) / 20.0;
+        return notes;
+    };
+    for (const int id : {0, 1, 3}) {
+        const Scene scene = *own_scene(id);
+        std::string detail = kOwnSceneNames[id];
+        bool quick = true, slow = true, same = true, fewer = true;
+        for (int role = 0; role < kRoleCount; ++role) {
+            const double normal = count(scene, role, {}), half = count(scene, role, {0, 0.5f, 0.5f}), twice = count(scene, role, {0, 2.0f, 0.5f});
+            detail += text("  %.2f/%.2f", half / normal, twice / normal);
+            if (role < 2) {
+                same &= twice == normal;
+                fewer &= half <= normal; // Lo que une depende de cuántas notas comparten los acordes
+            } else {
+                slow &= half / normal > 0.40 && half / normal < (role == 3 ? 0.75 : 0.62);
+                quick &= twice / normal > (role == 3 ? 1.4 : 1.7) && twice / normal < 2.3;
+            }
+        }
+        check(slow && quick, "Velocidad: a 0.5x suena la mitad de notas y a 2x, el doble", detail);
+        check(same && fewer, "  cello y viola nunca van a 2x, y a 0.5x ligan");
+    }
+    // La figura entera, no solo la cantidad: los ataques caen en su rejilla.
+    const Scene embers = *own_scene(0);
+    const auto off_grid = [&](int role, float scale, double grid) {
+        int off = 0;
+        for (const BreathNote& note : perform(with_gesture(embers, {0, scale, 0.5f}), role, 3, 128.0).notes) off += std::abs(std::remainder(note.start, grid)) > 1e-6;
+        return off;
+    };
+    check(off_grid(2, 0.5f, 1.0) == 0 && off_grid(2, 1.0f, 0.5) == 0 && off_grid(2, 2.0f, 0.25) == 0 && off_grid(2, 2.0f, 0.5) > 50,
+          "Velocidad: el arpa va en negras, corcheas o semicorcheas");
+    double longest = 0.0, gap = 0.0;
+    for (std::uint32_t seed = 1; seed <= 20; ++seed) {
+        for (const float density : {0.0f, 0.5f, 1.0f}) {
+            for (const int role : {0, 1}) {
+                for (const int id : {0, 1, 2, 3, 4}) {
+                    const Scene scene = with_gesture(*own_scene(id), {0, 0.5f, density});
+                    const auto notes = perform(scene, role, seed, 64.0).notes;
+                    gap = std::max(gap, widest_gap(notes) * 60.0 / scene.bpm);
+                    for (const BreathNote& note : notes) longest = std::max(longest, note.duration);
+                }
+            }
+        }
+    }
+    check(gap < 0.35 && longest > 7.0, "Velocidad: a 0.5x, cello y viola ligan compases sin dejar huecos", text("arco mas largo, %.1f beats; mayor hueco, %.0f ms", longest, 1000 * gap));
+
+    std::string detail;
+    bool grows = true;
+    for (int role = 0; role < kRoleCount; ++role) {
+        double before = 0.0;
+        for (const float density : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+            const double now = count(embers, role, {0, 1.0f, density});
+            grows &= role == 1 && density <= 0.5f ? now >= before : now > before; // La viola lisa toca lo mismo, más contenida
+            before = now;
+            detail += text(" %.0f", now);
+        }
+        detail += role < kRoleCount - 1 ? " |" : "";
+    }
+    check(grows, "Densidad: de liso a rizado, cada instrumento toca mas notas", detail);
+
+    double shortest = 1.0e9, calm = 0.0, busy = 0.0;
+    for (std::uint32_t seed = 1; seed <= kSeeds; ++seed) {
+        for (const float scale : {0.5f, 1.0f, 2.0f}) {
+            for (const auto& rest : perform(with_gesture(embers, {0, scale, 1.0f}), 3, seed, 240.0).rests) {
+                shortest = std::min(shortest, rest[1] - rest[0]);
+                busy += rest[1] - rest[0];
+            }
+            for (const auto& rest : perform(with_gesture(embers, {0, scale, 0.0f}), 3, seed, 240.0).rests) calm += rest[1] - rest[0];
+        }
+    }
+    check(shortest >= 4.0 && busy < calm, "Densidad: aun a tope, el clarinete respira un compas entre frases", text("descanso minimo, %.0f beats", shortest));
+}
+
+// El gesto en el motor: entra a tiempo, sin clicks, sin pasar de 24 voces y se va limpio.
+void test_gesture_audio() {
+    const Scene embers = *own_scene(0), tide = *own_scene(3), mist = *own_scene(2);
+    const auto dry = [](Engine& engine) {
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine.modulation(l).reverb_send = 0.0f;
+            engine.modulation(l).filter_cutoff = 1.0f;
+        }
+    };
+
+    // Un gesto neutro enviado en marcha no cambia ni un bit; sin variación, ninguno lo hace.
+    const auto send_at_two = [](const LayerGesture& gesture) {
+        return [gesture](Engine& e, std::uint32_t frame) {
+            ensemble_session(e, frame);
+            if (frame != 188 * kGrid) return;
+            for (std::size_t l = 0; l < kRoleCount; ++l) e.set_gesture(l, gesture);
+        };
+    };
+    const auto plain = render(*make_breathing_engine(tide), 6 * 48000, {512}, ensemble_session);
+    check(render(*make_breathing_engine(tide), 6 * 48000, {512}, send_at_two({})) == plain, "Gesto: el neutro, enviado en marcha, es identico bit a bit");
+    check(render(*make_breathing_engine(tide), 6 * 48000, {512}, send_at_two({7, 0.5f, 0.9f})) != plain, "  control: otro cualquiera si cambia el sonido");
+    check(render(*make_empty_engine(), 6 * 48000, {512}, send_at_two({7, 0.5f, 0.9f})) == render(*make_empty_engine(), 6 * 48000, {512}, ensemble_session),
+          "  y sin variacion se toca siempre lo escrito");
+
+    // El lienzo lleno y a tope: 12 capas rápidas y densas, con gestos, bajas y escenas en marcha.
+    int most = 0;
+    const auto session = [&](Engine& engine, std::uint32_t frame) {
+        const std::uint32_t step = frame / kGrid;
+        const auto shape = [](std::uint32_t k) { return LayerGesture{static_cast<int>(k * 5 % 15) - 7, k % 3 == 0 ? 0.5f : 2.0f, k % 4 == 3 ? 0.1f : 1.0f}; };
+        for (std::size_t l = 0; l < Engine::kMaxLayers && frame == 0; ++l) {
+            LayerModulation& m = engine.modulation(l);
+            m.filter_cutoff = 1.0f;
+            m.expression = 0.9f;
+            m.reverb_send = 0.3f;
+            engine.set_layer(l, gesture_layer(static_cast<int>(l) % kRoleCount, {static_cast<int>(l) - 5, 2.0f, 1.0f}));
+        }
+        g_count_memory = true;
+        if (step > 150 && step % 29 == 0) engine.set_gesture(step / 29 % 13, shape(step / 29));
+        if (step > 150 && step % 97 == 0) engine.clear_layer(step / 97 % 12);
+        if (step > 150 && step % 97 == 40) engine.set_layer(step / 97 % 12, role_layer(static_cast<int>(step / 97) % kRoleCount));
+        if (step > 150 && step % 97 == 41) engine.set_gesture(step / 97 % 12, shape(step));
+        if (step == 500) engine.set_scene(mist);
+        if (step == 800) engine.set_scene(embers);
+        g_count_memory = false;
+        most = std::max(most, engine.feedback().active_voices.load());
+    };
+    const auto run = [&](const std::vector<std::uint32_t>& blocks) { return render(*make_breathing_engine(tide), 11 * 48000, blocks, session); };
+    const auto full = run({512});
+    check(run({1, 37, 211, 480, 7, 128}) == full, "Gesto: identico bit a bit con bloques irregulares");
+    check(all_finite(full) && peak(full) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices) && most > 15, "Gesto: 12 capas a 2x y densidad maxima, sin pasar de 24 voces",
+          text("pico %.1f dBFS, %d voces", db(peak(full)), most));
+
+    // Cambiar de gesto en cualquier momento no chasquea ni deja la capa muda.
+    for (const int role : {0, 1, 3}) {
+        auto engine = make_breathing_engine(embers);
+        dry(*engine);
+        engine->set_layer(0, role_layer(role));
+        const auto x = channel(render(*engine, 24 * 48000, {512}, [](Engine& e, std::uint32_t frame) {
+            const std::uint32_t k = frame / (131 * kGrid);
+            if (k > 0 && frame % (131 * kGrid) == 0) e.set_gesture(0, {k % 2 ? 7 : -7, k % 3 == 1 ? 0.5f : k % 3 == 2 ? 2.0f : 1.0f, k % 4 < 2 ? 1.0f : 0.0f});
+        }), 0);
+        const ClickReport click = worst_click(x, kSampleRate);
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)];
+        check(click.ratio < kClickThreshold, "Gesto: cambiar de registro y velocidad no chasquea", text("%s: peor ratio %.2f en %.2f s", name, click.ratio, click.seconds));
+        if (role < 2) check(silences(x, 0.35).empty(), "  ni deja huecos");
+    }
+
+    // Borrar: la capa calla en su fundido, no queda ninguna voz y el sitio se reutiliza.
+    int orphans = 0, dead = 0;
+    float residue = 0.0f;
+    double worst = 0.0;
+    for (int role = 0; role < kRoleCount; ++role) {
+        for (int k = 0; k < 6; ++k) {
+            auto engine = make_breathing_engine(embers, static_cast<std::uint32_t>(k + 1));
+            dry(*engine);
+            engine->set_layer(0, gesture_layer(role, {k - 3, k % 2 ? 2.0f : 0.5f, 1.0f}));
+            auto x = render(*engine, static_cast<std::uint32_t>(48000 + 3571 * k), {512});
+            engine->clear_layer(0);
+            const auto fade = render(*engine, 1536, {512}); // 32 ms: el fundido dura 30
+            const auto after = render(*engine, 24000, {512});
+            residue = std::max(residue, peak(after));
+            orphans += engine->feedback().active_voices.load();
+            x.insert(x.end(), fade.begin(), fade.end());
+            x.insert(x.end(), after.begin(), after.end());
+            // Solo el final: antes puede haber ataques de arpa o celesta.
+            const std::vector<float> tail(x.end() - 2 * (24000 + 1536), x.end());
+            worst = std::max(worst, worst_click(channel(tail, 0), kSampleRate).ratio);
+            engine->set_layer(0, role_layer((role + 1) % kRoleCount));
+            dead += peak(render(*engine, 24000, {512})) < 0.002f;
+        }
+    }
+    check(residue == 0.0f && orphans == 0, "Borrar: tras el fundido, silencio exacto y ninguna voz huerfana", text("%.6f, %d voces", residue, orphans));
+    check(worst < kClickThreshold && dead == 0, "  sin clicks, y el sitio vuelve a sonar", text("peor ratio %.2f", worst));
+
+    // Arriba o abajo del lienzo, un instrumento no debe tapar a los demás ni desaparecer.
+    std::string levels_text;
+    double furthest = 0.0;
+    for (int role = 0; role < kRoleCount; ++role) {
+        const auto level = [&](int shift) {
+            auto engine = make_breathing_engine(embers);
+            dry(*engine);
+            engine->modulation(0).filter_cutoff = 0.75f;
+            engine->modulation(0).expression = 0.55f;
+            engine->set_layer(0, gesture_layer(role, {shift, 1.0f, 0.5f}));
+            auto levels = fast_levels(channel(render(*engine, 16 * 48000, {512}), 0));
+            std::sort(levels.begin(), levels.end());
+            return levels[levels.size() * 9 / 10];
+        };
+        const double centre = level(0), low = level(-7) - centre, high = level(7) - centre;
+        furthest = std::max({furthest, std::abs(low), std::abs(high)});
+        levels_text += text("  %+.1f/%+.1f", low, high);
+    }
+    check(furthest < 5.0, "Registro: el volumen percibido no se dispara (dB A abajo/arriba respecto al centro)", levels_text);
+
+    // Dirigido a una capa que espera su sitio: nace ya con él.
+    const auto replace = [&](bool in_config) {
+        auto engine = make_breathing_engine(embers);
+        engine->set_layer(0, role_layer(0));
+        render(*engine, 48000, {512});
+        const LayerGesture high{7, 2.0f, 0.8f};
+        engine->set_layer(0, in_config ? gesture_layer(4, high) : role_layer(4));
+        if (!in_config) engine->set_gesture(0, high);
+        return render(*engine, 96000, {512});
+    };
+    check(replace(true) == replace(false), "Gesto: llega tambien a la capa que espera a que otra se apague");
+}
+
+// Capa de un render de gestos: cuándo entra y sale, y con qué forma.
+struct Gestured {
+    int role;
+    LayerGesture gesture;
+    double from, to;
+    float pan;
+};
+
+// Suena como el lienzo en reposo (role_sound.gd y musical_stroke.gd), sin tocar los campos.
+void render_gestures(const char* name, const Scene& scene, const std::vector<Gestured>& layers, double seconds, const std::string& wav_path) {
+    constexpr float kRestCutoff[] = {0.55f, 0.45f, 0.75f, 0.65f, 0.82f};
+    constexpr float kReverbGain[] = {1.0f, 1.0f, 1.3f, 1.0f, 1.3f};
+    int most = 0;
+    const auto grid = [](double t) { return static_cast<std::uint32_t>(t * kSampleRate / kGrid) * kGrid; };
+    auto engine = make_breathing_engine(scene);
+    const auto out = render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), {512}, [&](Engine& e, std::uint32_t frame) {
+        for (std::size_t l = 0; l < layers.size(); ++l) {
+            const Gestured& layer = layers[l];
+            if (frame == grid(layer.from)) {
+                LayerModulation& m = e.modulation(l);
+                m.filter_cutoff = kRestCutoff[layer.role];
+                m.reverb_send = 0.15f * kReverbGain[layer.role] + 0.05f;
+                m.expression = 0.55f;
+                m.pan = layer.pan;
+                e.set_layer(l, gesture_layer(layer.role, layer.gesture));
+            }
+            if (frame == grid(layer.to)) e.clear_layer(l);
+        }
+        if (frame == grid(seconds - 3.0)) e.set_playing(false);
+        most = std::max(most, e.feedback().active_voices.load());
+    });
+    // Por debajo del umbral del limitador: no ha llegado a actuar.
+    check(all_finite(out) && peak(out) < 0.5f && peak(out) > 0.05f && most <= static_cast<int>(Engine::kMaxVoices), "Render de gestos: sin NaN, sin despertar al limitador y dentro de las 24 voces",
+          text("%s: pico %.1f dBFS (umbral -6.0), RMS %.1f dBFS, %d voces", name, db(peak(out)), db(rms(channel(out, 0), 0.0, seconds - 3.0)), most));
+    check(write_wav(wav_path, out), "  WAV", wav_path);
 }
 
 } // namespace
@@ -2541,7 +2882,7 @@ int main(int argc, char** argv) {
         }
         if (group == "minuto") {
             test_breath_rules(spec->name.c_str(), *scene, false);
-            render_minute(spec->name.c_str(), *scene, kBreathSeed + 2, wav_path, true);
+            render_minute(spec->name.c_str(), *scene, kBreathSeed + 2, wav_path, 0, true);
         } else {
             check_parts(spec->name.c_str(), *scene);
             render_scene(spec->name.c_str(), *scene, wav_path);
@@ -2553,7 +2894,8 @@ int main(int argc, char** argv) {
         !runs("capas") && !runs("instrumentos") && !runs("volumen") && !runs("conjunto") &&
         !runs("lienzo") && !runs("escenas") && !runs("cambio") && !runs("escena1") && !runs("escena2") &&
         !runs("escena3") && !runs("escena4") && !runs("densa") &&
-        !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3")) {
+        !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3") &&
+        !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -2633,8 +2975,29 @@ int main(int argc, char** argv) {
 
     if (runs("respira")) test_breath();
     if (runs("tacto")) test_breath_audio();
-    if (runs("minuto0")) render_minute("Brasas", *own_scene(0), kBreathSeed, folder + "test_breath_brasas_60s.wav");
-    if (runs("minuto3")) render_minute("Marea", *own_scene(3), kBreathSeed + 1, folder + "test_breath_marea_60s.wav");
+    if (runs("minuto0")) render_minute("Brasas", *own_scene(0), kBreathSeed, folder + "test_breath_brasas_60s.wav", 0x526b8cfe94828200u);
+    if (runs("minuto3")) render_minute("Marea", *own_scene(3), kBreathSeed + 1, folder + "test_breath_marea_60s.wav", 0x992990e89147536bu);
+
+    if (runs("gesto")) {
+        test_gesture_limits();
+        for (int id = 0; id < kOwnSceneCount; ++id) test_gesture_harmony(kOwnSceneNames[id], *own_scene(id), id == 0);
+        std::string error;
+        test_gesture_harmony("densa", *arrange_scene(dense_scene(), error), false);
+    }
+    if (runs("compas")) test_gesture_time_and_density();
+    if (runs("borrar")) test_gesture_audio();
+    // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
+    if (runs("contraste")) {
+        const LayerGesture calm{-5, 0.5f, 0.15f}, lively{5, 2.0f, 0.90f};
+        render_gestures("contraste", *own_scene(0), {{0, {}, 0.0, 32.0, 0.0f}, {2, calm, 0.0, 9.0, -0.4f}, {2, lively, 9.0, 32.0, 0.45f}, {2, calm, 17.0, 32.0, -0.4f}}, 35.0,
+                        folder + "test_gesture_contrast.wav");
+    }
+    if (runs("mezcla7")) {
+        render_gestures("conjunto", *own_scene(1), {{0, {0, 0.5f, 0.2f}, 0.0, 42.0, 0.0f}, {2, {-4, 0.5f, 0.3f}, 0.0, 42.0, -0.45f}, {1, {0, 0.5f, 0.4f}, 5.0, 42.0, -0.2f},
+                                                   {3, {-3, 1.0f, 0.6f}, 10.0, 42.0, 0.2f}, {4, {4, 2.0f, 0.8f}, 15.0, 30.0, 0.6f}, {2, {5, 2.0f, 0.7f}, 20.0, 42.0, 0.5f},
+                                                   {1, {5, 1.0f, 0.8f}, 25.0, 42.0, 0.35f}, {4, {-3, 0.5f, 0.5f}, 30.0, 42.0, -0.6f}}, 45.0,
+                        folder + "test_gesture_ensemble.wav");
+    }
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
           text("%d operaciones", g_memory_ops.load()));

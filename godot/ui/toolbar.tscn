@@ -70,6 +70,19 @@ flat = true
 script = ExtResource("2")
 icon_kind = 5
 
+[node name="EraseButton" type="Button" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+tooltip_text = "Goma. Pásala por encima de un trazo para borrarlo. También sirve dar la vuelta al lápiz."
+focus_mode = 0
+theme_override_styles/pressed = SubResource("None")
+theme_override_styles/hover_pressed = SubResource("None")
+toggle_mode = true
+flat = true
+script = ExtResource("2")
+icon_kind = 7
+
 [node name="TouchButton" type="Button" parent="Row"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(72, 36)

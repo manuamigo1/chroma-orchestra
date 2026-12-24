@@ -26,11 +26,17 @@ struct BreathNote {
 //   clarinete       una frase de 2 a 4 compases; después, otros 2 a 4 de silencio
 //   celesta         un pulso: suena o no
 //
+// El gesto del trazo (gesture.h) lo cambia de tres maneras:
+//   registro    sube o baja las notas por la escalera de cada acorde
+//   velocidad   estira o encoge las figuras; la armonía sigue a su paso, así que una nota
+//               larga solo cruza un cambio de acorde si también pertenece al siguiente
+//   densidad    cuántas de las notas posibles suenan, y cuántas se subdividen
+//
 // Sin memoria dinámica: vale en el hilo de audio. Cada decisión sale de la semilla, la
 // vuelta y la nota; nunca del tamaño de bloque ni de cuántas veces se haya llamado.
 class LayerBreath {
 public:
-    static constexpr std::size_t kMaxNotes = 64;
+    static constexpr std::size_t kMaxNotes = 96;
 
     struct Context {
         const LayerConfig& part;
@@ -57,6 +63,8 @@ public:
 
 private:
     struct Slot; // Hueco rítmico de una frase, aún sin nota
+    static constexpr std::size_t kMaxSlots = 96;
+    using Slots = std::array<Slot, kMaxSlots>;
 
     float roll(std::uint32_t item) const noexcept; // [0, 1), propio de esta vuelta
     int pick(int count, int previous, std::uint32_t item) const noexcept; // Distinto de `previous`
@@ -64,16 +72,19 @@ private:
     bool push(const BreathNote& note) noexcept;
     void copy_part(const Context& context, double from, double to) noexcept;
     void write_bar(const Context& context, double bar) noexcept;
+    void shift_register(const Context& context) noexcept;
+    void join_repeats(const Context& context) noexcept;
+    void split_long_notes(const Context& context) noexcept;
+    void erase(std::size_t index) noexcept;
     void write_sustained(const Context& context) noexcept;
     void write_harp(const Context& context) noexcept;
     void write_first_phrase(const Context& context, double beat) noexcept;
     void write_phrase(const Context& context, double beat) noexcept;
     std::size_t write_rhythm(const Context& context, double beat, int bars, std::uint32_t salt,
-                             std::array<Slot, 48>& slots) noexcept;
-    void write_melody(const Context& context, const std::array<Slot, 48>& slots, std::size_t count,
-                      std::uint32_t salt) noexcept;
+                             Slots& slots) noexcept;
+    void write_melody(const Context& context, const Slots& slots, std::size_t count, std::uint32_t salt) noexcept;
     void write_sparkle(const Context& context, float agitation) noexcept;
-    int sparkle_pitch(const Chord& chord) const noexcept;
+    int sparkle_pitch(const Context& context, const Chord& chord, std::uint32_t item) const noexcept;
     void retake(const Context& context, double beat) noexcept;
     void sound_now(const Context& context, double beat) noexcept;
 
