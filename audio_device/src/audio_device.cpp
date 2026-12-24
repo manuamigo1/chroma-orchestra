@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <random>
 #include <thread>
 
 #include "chroma/spsc_queue.h"
@@ -18,7 +19,7 @@ constexpr std::uint32_t kMaxSampleRate = 96000;
 constexpr double kFadeOutSeconds = 0.005;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, ClearStrokes, SetBpm, SetScene };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, ClearStrokes, SetBpm, SetScene };
 
 struct Command {
     CommandType type = CommandType::Stop;
@@ -79,7 +80,10 @@ struct AudioDevice::Impl {
     float fade_step = 0.0f;
 
     // Sin preparar, el motor no tiene líneas de retardo y no se puede procesar.
-    Impl() { engine.prepare(kPreferredSampleRate, bpm); }
+    Impl() {
+        engine.set_variation(true, std::random_device{}());
+        engine.prepare(kPreferredSampleRate, bpm);
+    }
 
     // Hilo consumidor: el de audio, o el de control con el dispositivo cerrado.
     void apply_commands() noexcept {
@@ -95,6 +99,7 @@ struct AudioDevice::Impl {
                     break;
                 }
                 case CommandType::RemoveStroke: engine.clear_layer(command.layer); break;
+                case CommandType::TouchLayer: engine.touch_layer(command.layer); break;
                 case CommandType::ClearStrokes:
                     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
                     break;
@@ -202,6 +207,12 @@ bool AudioDevice::start(AudioBackend backend) {
     return true;
 }
 
+bool AudioDevice::set_variation(bool enabled, std::uint32_t seed) {
+    if (impl_->open) return false;
+    impl_->engine.set_variation(enabled, seed);
+    return true;
+}
+
 void AudioDevice::stop() { impl_->close(); }
 
 bool AudioDevice::is_running() const {
@@ -286,6 +297,11 @@ bool AudioDevice::remove_stroke(int layer) {
     }
     impl_->layer_used[static_cast<std::size_t>(layer)] = false;
     return true;
+}
+
+bool AudioDevice::touch_layer(int layer) {
+    return modulation(layer) &&
+           impl_->send({.type = CommandType::TouchLayer, .layer = static_cast<std::uint8_t>(layer)});
 }
 
 bool AudioDevice::clear_strokes() {

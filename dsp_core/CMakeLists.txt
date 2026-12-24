@@ -1,6 +1,7 @@
 # dsp_core: sin Godot, sin godot-cpp y sin miniaudio (regla 1 de CLAUDE.md).
 add_library(dsp_core STATIC
     src/engine.cpp
+    src/breath.cpp
     src/reverb.cpp
     src/own_scenes.cpp
     src/scene_arranger.cpp
@@ -24,7 +25,7 @@ if(BUILD_TESTING)
 
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
     foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo
-                  escenas cambio escena1 escena2 escena3 escena4 densa)
+                  escenas cambio escena1 escena2 escena3 escena4 densa respira tacto minuto0 minuto3)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

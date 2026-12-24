@@ -21,6 +21,7 @@ public:
     // `pattern_id` de 0 a 4 (stroke_patterns.h) y `pan` en [-1, 1].
     bool add_stroke(int layer_id, int pattern_id, float pan);
     void remove_stroke(int layer_id);
+    void touch_layer(int layer_id); // Un trazo nuevo se ha unido a esa capa
     void clear_strokes();
     void set_layer_pan(int layer_id, float pan);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression,

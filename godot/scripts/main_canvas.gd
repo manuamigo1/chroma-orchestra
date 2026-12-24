@@ -278,6 +278,7 @@ func _start_sound(stroke: MusicalStroke) -> void:
 	if layer != null:
 		stroke.start_from_rest()
 		layer.join(stroke)
+		_audio.touch_layer(layer.id)
 	else:
 		layer = _pool.open(role)
 		if not _audio.add_stroke(layer.id, role, stroke.pan):

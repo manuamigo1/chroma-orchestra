@@ -85,6 +85,16 @@ public:
         return steps_[count_ - 1].chord;
     }
 
+    // Beats que faltan para que acabe el acorde que suena en `beat`; siempre más de 0.
+    double beats_left(double beat) const noexcept {
+        double pos = std::fmod(beat, length_beats_);
+        for (std::size_t i = 0; i + 1 < count_; ++i) {
+            if (pos < steps_[i].beats) return steps_[i].beats - pos;
+            pos -= steps_[i].beats;
+        }
+        return steps_[count_ - 1].beats - pos;
+    }
+
     Mode mode() const noexcept { return mode_; }
     double length_beats() const noexcept { return length_beats_; }
 

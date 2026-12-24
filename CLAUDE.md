@@ -43,7 +43,7 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 9 instrumentos a la vez si el hito activo no lo pide.
 - Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
 - Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
-- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) un solo de `cello`, `harp`, `clarinet` y `celesta`, `test_scene_<escena>.wav` y `test_scene_transition.wav`. En Debug, `ctest` tarda unos dos minutos.
+- **Compilar y probar:** `cmake --preset msvc2022`, `cmake --build --preset release` y `ctest --preset release`; con `-j 9` van en paralelo. Los renders quedan en `out/`: `test_viola.wav`, `test_capas.wav` (los cinco patrones con viola), `test_ensemble_5.wav` (los cinco papeles con su instrumento) un solo de `cello`, `harp`, `clarinet` y `celesta`, `test_scene_<escena>.wav`, `test_scene_transition.wav` y `test_breath_<escena>_60s.wav` (con respiración; los demás, sin ella). En Debug, `ctest` tarda unos dos minutos.
   - La primera compilación incluye `godot-cpp` y tarda unos dos minutos. Para iterar solo en el audio: `cmake --preset msvc2022 -DCHROMA_BUILD_GDEXTENSION=OFF` (queda en caché; volver a `ON` para la DLL).
   - La DLL se genera en `godot/bin/` y no se versiona; `chroma.gdextension` sí. Solo existe la variante `template_debug` (editor y ejecución desde él); exportar exigirá `template_release`. Cerrar Godot antes de recompilar.
 - **Comprobar en Godot:** en un clon nuevo hay que registrar antes la extensión con `<consola> --headless --path godot --editor --quit-after 300` (no usar `--import`: Godot 4.8 se cierra con un fallo de segmentación si el editor termina justo después de cargar por primera vez cualquier extensión con clases). Después, `<consola> --headless --path godot --script res://tests/audio_bridge_check.gd` prueba el puente en silencio con el dispositivo real, y `--script res://tests/main_canvas_check.gd` simula los gestos del lienzo con un puente falso. Este último, sin `--headless`, compila además el shader en la GPU y compara su deformación con la de la CPU (`-- --shots=<carpeta>` guarda capturas): pasarlo así tras tocar `stroke_deform.gdshader` o `force_field.gd`. Con `-- --only=trazos`, `-- --only=capas` y `-- --only=remolinos` se pasa por grupos, que pueden ir en paralelo. No mover el ratón sobre la ventana mientras tanto: puede dar fallos falsos.
@@ -121,17 +121,18 @@ Una escena es una progresión más un tempo. Al elegirla cambia la armonía de t
 - **No tocar sin pedirlo:** el voice-leading, las inversiones y la transición entre escenas están aprobados de oído. Brasas usa los patrones escritos a mano de `role_layer()`, no el arreglador. `dsp_test` compara la huella de `test_viola`, `test_capas` y `test_ensemble_5` con la del Slice 5.
 - **Importador:** `python tools/import_progressions.py <archivos .mid>` escribe `*.chroma-scene` en `<Documentos>/Chroma Orchestra/scenes`; `dsp_test <salida.wav> escena <archivo>` lo renderiza. Tests: `python tools/test_import_progressions.py`.
 
-### Slice 6b, siguiente: respiración y variación generativa controlada (`dsp_core`)
-**Por qué:** los bucles suenan al 100 % de ocupación y saturan al oído en menos de un minuto. Va antes que la interfaz.
-- [ ] **Clarinete:** silencios de frase; hay vueltas en las que calla o canta solo una parte.
-- [ ] **Celesta:** espaciada, con menos pulsaciones y compases vacíos.
-- [ ] **Arpa:** probabilidad de paso (cada corchea puede callar) y variación del dibujo dentro del mismo acorde.
-- [ ] **PRNG determinista con semilla:** la misma semilla da el mismo render. Cada decisión debe depender de la semilla, la vuelta y el evento, no del orden de las llamadas ni del tamaño de bloque, y no reservar memoria en `process()`.
-- [ ] **Cuidado con `join_pattern()`:** si una capa entra en un silencio, hoy prolonga la última nota para que se oiga al tocar. Los silencios nuevos no deben romper esa respuesta inmediata ni quedar tapados por ella.
-- [ ] **Decidir con el usuario:** si Brasas también respira. Sus renders están fijados bit a bit; en ese caso hará falta un modo sin variación para conservar las huellas.
-- [ ] **Escucha:** renders de un minuto o más por escena; en los de 20 s no se aprecia la saturación.
+### Slice 6b, completado: respiración y variación generativa (`dsp_core`), escuchado y aprobado
+**Por qué:** los bucles sonaban al 100 % de ocupación y saturaban al oído en menos de un minuto.
+- **`LayerBreath` (`breath.h`):** una por capa con papel. Convierte su parte, que es un bucle, en notas decididas ventana a ventana (compás, frase o pulso). El arreglador y los patrones no cambian; las capas con `role = -1` no respiran.
+- **Papeles:** cello, dinámica y un respiro de hasta 80 ms antes del cambio de acorde; viola, algún compás contenido o una voz que entra tarde mientras otra sostiene; arpa, ~80 % de las corcheas y cuatro dibujos sobre las notas escritas; clarinete, frases de 2-4 compases y silencios de 2-4; celesta, ~32 % de los pulsos y notas de color (en las tríadas, también la 7.ª y la 9.ª de la escala).
+- **Clarinete:** la primera frase es el canto escrito; las demás se componen en el hilo de audio (ritmo, contorno y línea de menor coste) y nunca repiten una de las 8 últimas.
+- **Azar:** cada decisión es un hash de semilla, vuelta y nota. `Engine::set_variation(activa, semilla)`: semilla fija en los tests; `AudioDevice` sortea una al crearse y cada capa deriva la suya.
+- **Sin variación:** `set_variation(false)` toca lo escrito, bit a bit. Así corren los tests anteriores (`make_empty_engine()`); con respiración, `make_breathing_engine()`.
+- **Tacto:** una capa nace siempre en fase activa y suena ya. Un trazo que se une a otra capa manda `touch_layer` por la cola y la despierta. Agitarla (trémolo, wobble o cambios de expresión y filtro) acorta el descanso del clarinete, con un mínimo de 2 beats, y anima la celesta; bajo un remolino fijo, el clarinete sigue descansando.
+- **Tests:** grupos `respira` (reglas, con 40 semillas por escena), `tacto` (con audio), `minuto0` y `minuto3`. Renders de 60 s: `test_breath_brasas_60s.wav` y `test_breath_marea_60s.wav`; el de una escena importada, a mano: `dsp_test out/test_breath_extended_60s.wav minuto <archivo>`.
+- **No tocar sin pedirlo:** las densidades, los ciclos del clarinete y la 7.ª y la 9.ª de la celesta sobre tríadas están aprobados de oído (constantes al principio de `breath.cpp`).
 
-### Slice 6c, después: lo que se toca (Godot)
+### Slice 6c, siguiente: lo que se toca (Godot)
 - [ ] Métodos de escena en `AudioBridge` y botón que abre la tira de cinco escenas.
 - [ ] Tarjetas con el estilo luminoso del lienzo, no vectores planos: diseñarlas con el usuario antes de programarlas. El lienzo sigue negro.
 - [ ] Carga opcional de las escenas importadas, con `OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)` y `parse_scene()`. Sin ellas, la app funciona con las cinco propias.

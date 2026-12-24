@@ -190,6 +190,24 @@ void test_scenes() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al cambiar de escena en render()");
 }
 
+// Un trazo que se suma a un clarinete que descansa lo despierta.
+void test_touch() {
+    AudioDevice audio;
+    check(audio.set_variation(true, 7) && !audio.touch_layer(0) && !audio.touch_layer(-1), "Tacto: rechaza una capa que no existe");
+    audio.add_stroke(0, role_layer(3), 0.0f);
+    audio.set_playing(true);
+    int quiet = 0;
+    for (int i = 0; i < 600 && quiet < 10; ++i) { // Hasta un minuto, en bloques de 0.1 s
+        pump(audio, 4800);
+        quiet = audio.feedback().active_voices.load() == 0 ? quiet + 1 : 0;
+    }
+    check(quiet == 10, "Tacto: el clarinete descansa entre frases");
+    const bool sent = audio.touch_layer(0);
+    pump(audio, 64);
+    check(sent && audio.feedback().active_voices.load() == 1, "Tacto: touch_layer lo despierta en el bloque siguiente");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al respirar en render()");
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     if (!audio.start(backend)) {
@@ -231,6 +249,7 @@ int main(int argc, char** argv) {
     test_queue();
     test_commands();
     test_scenes();
+    test_touch();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

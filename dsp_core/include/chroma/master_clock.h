@@ -28,6 +28,7 @@ public:
     }
     void advance(std::uint32_t frames) noexcept { position_ += frames; }
 
+    double samples_per_beat() const noexcept { return samples_per_beat_; }
     std::uint64_t position() const noexcept { return position_; }
     double beats() const noexcept {
         return anchor_beat_ + static_cast<double>(position_ - anchor_sample_) / samples_per_beat_;

@@ -42,6 +42,13 @@ constexpr float kCelloBodyGain = 0.335f;
 constexpr std::array<BodyMode, 2> kCelloVoicedModes{{{68.0f, 1.0f, 15.0f}, {165.0f, 1.2f, 11.0f}}};
 constexpr float kHarpBodyGain = 0.0973f;
 
+// Agitación: el trémolo y el wobble que pide el gesto, o cuánto se mueven la expresión y el
+// filtro. Un remolino la deja a medias; sacudir el lápiz la lleva al máximo.
+constexpr double kTravelSeconds = 0.5;     // Memoria del movimiento
+constexpr double kAgitationSeconds = 0.8;  // Lo que tarda en calmarse
+constexpr float kCalmShake = 0.15f, kFullShake = 0.85f;
+constexpr float kCalmTravel = 0.25f, kFullTravel = 1.25f;
+
 // Bus maestro. Por debajo de kLimiterThreshold es totalmente lineal. El margen
 // hasta kSaturationKnee deja pasar limpios los picos que el limitador aún no ha
 // frenado; si ambos coinciden, la saturación los recorta y se oyen como clicks.
@@ -97,6 +104,15 @@ int fold_into_range(int midi, const LayerConfig& config) noexcept {
     return midi;
 }
 
+// Cada capa que nace improvisa por su cuenta.
+std::uint32_t layer_seed(std::uint32_t seed, std::uint32_t birth) noexcept {
+    return seed * 0x9e3779b1u + birth * 0x85ebca77u;
+}
+
+float ramp(float value, float from, float to) noexcept {
+    return std::clamp((value - from) / (to - from), 0.0f, 1.0f);
+}
+
 } // namespace
 
 IInstrumentVoice& Engine::Voice::of(Instrument instrument) noexcept {
@@ -139,6 +155,12 @@ void Engine::prepare(double sample_rate, double bpm) {
     fade_in_samples_ = samples(kLayerFadeInSeconds);
     fade_out_samples_ = samples(kLayerFadeOutSeconds);
     wobble_range_ = static_cast<float>(kWobbleSeconds * sample_rate);
+    const auto decay = [sample_rate](double seconds) { // Por paso de control
+        return static_cast<float>(std::exp(-static_cast<double>(kControlInterval) / (seconds * sample_rate)));
+    };
+    travel_decay_ = decay(kTravelSeconds);
+    agitation_decay_ = decay(kAgitationSeconds);
+    births_ = 0;
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
         // Con el audio detenido no hay nada que fundir.
@@ -167,6 +189,10 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.left.prepare(sample_rate, kPanSmoothingSeconds);
         layer.right.prepare(sample_rate, kPanSmoothingSeconds);
         read_modulation(i, true);
+        layer.agitation = layer.travel = 0.0f;
+        layer.last_expression = layer.expression.value();
+        layer.last_cutoff = layer.cutoff.value();
+        layer.breath.reset(layer_seed(seed_, ++births_));
         layer.next_event = 0;
         layer.loop = 0;
         schedule(layer);
@@ -225,8 +251,48 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     read_modulation(index, true);
     update_filter(layer);
     configure_body(layer);
+    layer.agitation = layer.travel = 0.0f;
+    layer.last_expression = layer.expression.value();
+    layer.last_cutoff = layer.cutoff.value();
+    layer.breath.reset(layer_seed(seed_, ++births_));
 
     locate(layer);
+}
+
+void Engine::set_variation(bool enabled, std::uint32_t seed) noexcept {
+    variation_ = enabled;
+    seed_ = seed;
+    births_ = 0;
+    for (Layer& layer : layers_) layer.breath.reset(layer_seed(seed_, ++births_));
+}
+
+// Un patrón sin papel no tiene quien lo interprete: se toca tal cual.
+bool Engine::breathes(const Layer& layer) const noexcept {
+    return variation_ && layer.config.role >= 0 && layer.config.role < kRoleCount;
+}
+
+LayerBreath::Context Engine::breath_context(const Layer& layer) const noexcept {
+    return {layer.config, harmony_, sample_rate_ / clock_.samples_per_beat()};
+}
+
+void Engine::touch_layer(std::size_t index) noexcept {
+    if (index >= kMaxLayers) return;
+    Layer& layer = layers_[index];
+    // Si aún no ha empezado, lo hará ya sonando.
+    if (layer.state != LayerState::On || layer.join || !was_playing_ || !breathes(layer)) return;
+    layer.breath.touch(breath_context(layer), clock_.beats() - origin_);
+    schedule(layer);
+}
+
+// Se mide en la rejilla de control, así que no depende del tamaño de bloque.
+void Engine::measure_agitation(Layer& layer) const noexcept {
+    const float expression = layer.expression.value(), cutoff = layer.cutoff.value();
+    layer.travel = layer.travel * travel_decay_ + std::abs(expression - layer.last_expression) +
+                   std::abs(cutoff - layer.last_cutoff);
+    layer.last_expression = expression;
+    layer.last_cutoff = cutoff;
+    const float shake = ramp(std::max(layer.tremolo.value(), layer.wobble.value()), kCalmShake, kFullShake);
+    layer.agitation = std::max({layer.agitation * agitation_decay_, shake, ramp(layer.travel, kCalmTravel, kFullTravel)});
 }
 
 // La capa toca lo que la escena ha escrito para su papel, con el instrumento que ya tenía.
@@ -240,6 +306,11 @@ void Engine::adopt_part(LayerConfig& config) const noexcept {
 
 // Se incorpora en el primer evento que aún no haya pasado.
 void Engine::locate(Layer& layer) const noexcept {
+    if (breathes(layer)) {
+        layer.breath.begin(breath_context(layer), std::max(0.0, clock_.beats() - origin_), false);
+        schedule(layer);
+        return;
+    }
     const MidiPattern& pattern = layer.config.pattern;
     layer.loop = static_cast<std::uint64_t>(std::max(0.0, clock_.beats() - origin_) / pattern.length_beats());
     layer.next_event = 0;
@@ -354,6 +425,10 @@ void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
 void Engine::schedule(Layer& layer) const noexcept {
     const MidiPattern& pattern = layer.config.pattern;
     if (pattern.size() == 0) return;
+    if (breathes(layer)) {
+        layer.next_sample = clock_.sample_at(origin_ + layer.breath.next_beat());
+        return;
+    }
     const double loop_start = origin_ + static_cast<double>(layer.loop) * pattern.length_beats();
     layer.next_sample = clock_.sample_at(loop_start + pattern[layer.next_event].start_beat);
 }
@@ -361,6 +436,20 @@ void Engine::schedule(Layer& layer) const noexcept {
 void Engine::trigger_due_events(std::size_t layer_index) noexcept {
     Layer& layer = layers_[layer_index];
     const MidiPattern& pattern = layer.config.pattern;
+    if (breathes(layer)) {
+        while (layer.next_sample <= clock_.position()) {
+            if (const BreathNote* const note = layer.breath.next()) {
+                const std::uint64_t end = clock_.sample_at(origin_ + note->end());
+                start_note(layer_index, fold_into_range(note->midi, layer.config), note->velocity,
+                           end > layer.next_sample ? end - layer.next_sample : 1);
+                layer.breath.pop();
+            } else {
+                layer.breath.advance(breath_context(layer), layer.agitation);
+            }
+            schedule(layer);
+        }
+        return;
+    }
     while (layer.next_sample <= clock_.position()) {
         const PatternEvent& event = pattern[layer.next_event];
         const double start =
@@ -383,7 +472,13 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
 // en un silencio, prolonga la última (o adelanta la primera, si aún no ha sonado
 // ninguna) hasta el siguiente evento: la capa se oye siempre desde el primer momento.
 void Engine::join_pattern(std::size_t layer_index) noexcept {
-    const Layer& layer = layers_[layer_index];
+    Layer& layer = layers_[layer_index];
+    if (breathes(layer)) {
+        // Desde el principio entra como está escrita; si no, sonando ya.
+        layer.breath.begin(breath_context(layer), std::max(0.0, clock_.beats() - origin_), clock_.position() > 0);
+        schedule(layer);
+        return;
+    }
     const MidiPattern& pattern = layer.config.pattern;
     const std::uint64_t now = clock_.position();
     if (now == 0) return; // Arranque desde el principio: no hay nada que retomar
@@ -566,7 +661,10 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
         for (std::size_t i = 0; i < kMaxLayers; ++i) {
             Layer& layer = layers_[i];
             if (layer.state == LayerState::Off) continue;
-            if (control_phase_ == 0) update_filter(layer);
+            if (control_phase_ == 0) {
+                update_filter(layer);
+                measure_agitation(layer);
+            }
             // El final de un fundido coincide siempre con el de un segmento.
             if (layer.fade_left > 0) segment = std::min(segment, layer.fade_left);
             if (!playing || layer.state != LayerState::On) continue;

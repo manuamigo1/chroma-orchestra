@@ -8,6 +8,7 @@
 
 #include "chroma/body_filter.h"
 #include "chroma/bowed_string_voice.h"
+#include "chroma/breath.h"
 #include "chroma/celesta_voice.h"
 #include "chroma/clarinet_voice.h"
 #include "chroma/harmony_engine.h"
@@ -28,9 +29,10 @@ namespace chroma {
 
 // Motor completo e independiente del dispositivo de audio.
 //
-// Con el audio detenido: prepare(), harmony().
+// Con el audio detenido: prepare(), harmony() y set_variation().
 // Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer(),
-//                        set_bpm() y set_scene(). También valen con el audio detenido.
+//                        touch_layer(), set_bpm() y set_scene(). También valen con el
+//                        audio detenido.
 // Desde cualquier hilo:  set_playing(), modulation(), feedback().
 class Engine {
 public:
@@ -45,6 +47,11 @@ public:
     // ocupado, espera a que la capa anterior termine de apagarse.
     bool set_layer(std::size_t index, const LayerConfig& config) noexcept;
     void clear_layer(std::size_t index) noexcept; // Con un fundido de salida
+    // Respuesta inmediata a un trazo que se suma: si la capa descansaba, vuelve a sonar.
+    void touch_layer(std::size_t index) noexcept;
+    // Respiración de las capas con papel (breath.h), activa por defecto. La misma semilla da
+    // el mismo render; sin variación, cada parte se repite tal como está escrita.
+    void set_variation(bool enabled, std::uint32_t seed = 1) noexcept;
     // Cambia el tempo sin saltar de beat; las notas ya iniciadas conservan su duración.
     bool set_bpm(double bpm) noexcept;
     // Cambia armonía, tempo y patrones a la vez, en la siguiente frontera de compás; en
@@ -79,6 +86,9 @@ private:
         std::size_t next_event = 0;
         std::uint64_t loop = 0;
         std::uint64_t next_sample = 0;
+        LayerBreath breath;            // Sustituye a next_event y loop si la capa respira
+        float agitation = 0.0f;        // [0, 1]; cuánto la están moviendo el gesto y los remolinos
+        float travel = 0.0f, last_expression = 0.0f, last_cutoff = 0.0f;
         BodyFilter body;
         bool has_body = false;
         std::array<Svf, 2> low_modes;           // Resonancias que la IR no resuelve
@@ -111,6 +121,9 @@ private:
     void start_layer(std::size_t index, const LayerConfig& config) noexcept;
     void finish_fade(std::size_t index) noexcept;
     void join_pattern(std::size_t layer_index) noexcept;
+    bool breathes(const Layer& layer) const noexcept;
+    LayerBreath::Context breath_context(const Layer& layer) const noexcept;
+    void measure_agitation(Layer& layer) const noexcept;
     void adopt_part(LayerConfig& config) const noexcept;
     void locate(Layer& layer) const noexcept;
     void schedule(Layer& layer) const noexcept;
@@ -134,6 +147,10 @@ private:
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::uint64_t note_counter_ = 0;
+    bool variation_ = true;
+    std::uint32_t seed_ = 1;
+    std::uint32_t births_ = 0;    // Capas creadas: cada una tiene su propia semilla
+    float travel_decay_ = 1.0f, agitation_decay_ = 1.0f;
     std::uint32_t control_phase_ = 0;
     std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1;
     float wobble_range_ = 0.0f; // Muestras

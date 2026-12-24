@@ -27,6 +27,7 @@ func _check_bridge() -> void:
 	audio.clear_strokes()
 	for id in 12: # Todas las capas, con los cinco patrones
 		_check(audio.add_stroke(id, id % 5, id / 5.5 - 1.0), "add_stroke %d" % id)
+		audio.touch_layer(id)
 		audio.set_layer_pan(id, 0.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
 

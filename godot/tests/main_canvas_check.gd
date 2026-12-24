@@ -500,9 +500,11 @@ func _check_group_sound() -> void:
 	var solo_pan := near.pan
 	var rest := MusicalStroke.REST_EXPRESSION
 	_check(absf(near.expression - rest) < 0.01, "Un trazo solo reposa donde siempre")
+	var touched := _audio.touched
 
 	_button(Vector2(300, 330), true) # A 211 px del primero
 	_check(_audio.layers.size() == 2 and _canvas._drawing.layer_id == 0, "Un trazo cercano se une nada mas apoyar")
+	_check(_audio.touched == touched + 1 and _audio.errors == 0, "  y despierta a la capa si descansaba")
 	var accent := near.expression - rest
 	_check(absf(accent - AudioLayer.ACCENT) < 0.02, "  con un acento de expresion (+%.2f)" % accent)
 	_check(absf(near.pan - solo_pan) < 0.01, "  y sin salto de paneo")

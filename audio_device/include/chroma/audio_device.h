@@ -34,6 +34,10 @@ public:
     AudioDevice(const AudioDevice&) = delete;
     AudioDevice& operator=(const AudioDevice&) = delete;
 
+    // Respiración de las capas (breath.h), activa y con una semilla distinta en cada
+    // AudioDevice. Solo con el dispositivo cerrado; fija la semilla o la desactiva.
+    bool set_variation(bool enabled, std::uint32_t seed);
+
     // Abre el dispositivo y pone el reloj en el beat 0. Los trazos se conservan.
     bool start(AudioBackend backend = AudioBackend::System);
     // Funde a silencio, cierra el dispositivo y deja el transporte en Stop.
@@ -54,6 +58,8 @@ public:
     // Igual, en la primera capa libre. Devuelve la asignada, o -1 si no hay sitio.
     int add_stroke(const LayerConfig& config);
     bool remove_stroke(int layer);
+    // Otro trazo se suma a la capa: si descansaba, vuelve a sonar en el acto.
+    bool touch_layer(int layer);
     bool clear_strokes();
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.

@@ -1,7 +1,8 @@
 // Verificación offline de dsp_core. Uso: dsp_test [salida.wav] [grupo]
 // Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
-// lienzo, escenas, escena1 a escena4, densa y cambio. Sin grupo se ejecutan todos.
-// Para escuchar una escena importada: dsp_test salida.wav escena archivo.chroma-scene
+// lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0 y minuto3. Sin grupo
+// se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
 // señal defectuosa a propósito: un detector que nunca falla no demuestra nada.
@@ -30,6 +31,7 @@
 #include <crtdbg.h>
 #endif
 
+#include "chroma/breath.h"
 #include "chroma/demo_layers.h"
 #include "chroma/engine.h"
 #include "chroma/own_scenes.h"
@@ -130,6 +132,7 @@ float bow_curve(double beat) {
 
 std::unique_ptr<Engine> make_viola_engine(double sample_rate = kSampleRate) {
     auto engine = std::make_unique<Engine>();
+    engine->set_variation(false);
     engine->prepare(sample_rate, 120.0);
     engine->set_layer(0, viola_demo_layer());
     engine->set_playing(true);
@@ -897,6 +900,7 @@ LayerConfig sustained_layer() {
 
 std::unique_ptr<Engine> make_layer_engine(const LayerConfig& layer) {
     auto engine = std::make_unique<Engine>();
+    engine->set_variation(false);
     engine->prepare();
     engine->modulation(0).reverb_send = 0.0f; // Antes de crear la capa: parte ya de aquí
     engine->set_layer(0, layer);
@@ -1045,8 +1049,10 @@ void busy_session(Engine& engine, std::uint32_t frame) {
     if (step == 540) engine.set_playing(true);
 }
 
+// Sin respiración: comprueba lo escrito, nota a nota. Con ella, make_breathing_engine().
 std::unique_ptr<Engine> make_empty_engine() {
     auto engine = std::make_unique<Engine>();
+    engine->set_variation(false);
     engine->prepare();
     engine->set_playing(true);
     return engine;
@@ -2141,6 +2147,373 @@ void test_scene_changes(const std::string& folder) {
     check(!engine->set_scene(invalid), "Cambio de escena: rechaza una escena incompleta");
 }
 
+// --- Respiración ------------------------------------------------------------------------------
+
+constexpr std::uint32_t kBreathSeed = 20261224; // Fija: los renders son reproducibles
+constexpr std::uint32_t kSeeds = 40;            // Las reglas se comprueban con muchas semillas
+
+std::unique_ptr<Engine> make_breathing_engine(const Scene& scene, std::uint32_t seed = kBreathSeed) {
+    auto engine = std::make_unique<Engine>();
+    engine->set_variation(true, seed);
+    engine->prepare();
+    engine->set_scene(scene);
+    engine->set_playing(true);
+    return engine;
+}
+
+// Lo que decide LayerBreath, sin audio.
+struct Performance {
+    std::vector<BreathNote> notes;
+    std::vector<std::array<double, 2>> rests; // Clarinete: principio y fin de cada descanso completo
+};
+Performance perform(const Scene& scene, int role, std::uint32_t seed, double beats, double born = 0.0, float agitation = 0.0f) {
+    const LayerBreath::Context context{scene.parts[static_cast<std::size_t>(role)], scene.harmony, scene.bpm / 60.0};
+    const auto breath = std::make_unique<LayerBreath>();
+    Performance out;
+    breath->reset(seed);
+    breath->begin(context, born, born > 0.0);
+    double rest_from = -1.0;
+    while (breath->next_beat() < born + beats) {
+        if (const BreathNote* const note = breath->next()) {
+            out.notes.push_back(*note);
+            breath->pop();
+            continue;
+        }
+        const double now = breath->next_beat();
+        breath->advance(context, agitation);
+        if (breath->resting() && rest_from < 0.0) rest_from = now;
+        if (!breath->resting() && rest_from >= 0.0) {
+            out.rests.push_back({rest_from, now});
+            rest_from = -1.0;
+        }
+    }
+    return out;
+}
+
+bool scale_has(const Chord& chord, int midi) {
+    const int interval = ((midi - chord.root_pc) % 12 + 12) % 12;
+    return std::find(chord.scale.begin(), chord.scale.end(), interval) != chord.scale.end();
+}
+
+// Mayor hueco sin ninguna nota, en beats.
+double widest_gap(const std::vector<BreathNote>& notes) {
+    double covered = 0.0, widest = 0.0;
+    for (const BreathNote& note : notes) {
+        widest = std::max(widest, note.start - covered);
+        covered = std::max(covered, note.end());
+    }
+    return widest;
+}
+
+void test_breath_rules(const char* name, const Scene& scene, bool written_by_hand) {
+    const double beats_60s = scene.bpm;
+    const HarmonyEngine& harmony = scene.harmony;
+    int foreign = 0, overlapping = 0, out_of_range = 0, repeated = 0, bad_cycle = 0, same_shape = 0, bars_compared = 0;
+    int fewest_phrases = 1000, colour = 0, sparkles = 0;
+    double bass_gap = 0.0, pad_gap = 0.0, harp_low = 1.0, harp_high = 0.0, harp_mean = 0.0, celesta_low = 1.0, celesta_high = 0.0,
+           celesta_mean = 0.0, sung_mean = 0.0;
+    for (std::uint32_t seed = 1; seed <= kSeeds; ++seed) {
+        for (int role = 0; role < kRoleCount; ++role) {
+            const LayerConfig& part = scene.parts[static_cast<std::size_t>(role)];
+            const NoteRange range = note_range(part.instrument);
+            const Performance played = perform(scene, role, seed, beats_60s);
+            const double first_rest = played.rests.empty() ? 0.0 : played.rests.front()[0];
+            for (std::size_t i = 0; i < played.notes.size(); ++i) {
+                const BreathNote& note = played.notes[i];
+                out_of_range += note.midi < range.low || note.midi > range.high || !(note.duration > 0.0) || !(note.velocity > 0.05f && note.velocity <= 1.0f);
+                if (i > 0) overlapping += note.start < played.notes[i - 1].start;
+                if (written_by_hand && role != 2 && role != 4 && (role != 3 || note.start < first_rest)) continue; // Lo escrito a mano ya está aprobado
+                const Chord& first = harmony.chord_at(note.start);
+                const bool passing = role == 3 && note.duration <= 0.5;
+                const bool tension = role == 4 && first.tone_count == 3; // 7.ª o 9.ª de la escala sobre una tríada
+                for (double beat = note.start; beat < note.end(); beat += 1.0 / 64.0) {
+                    const Chord& now = harmony.chord_at(beat);
+                    if (!chord_has(now, note.midi) && !((passing || tension) && &now == &first && scale_has(first, note.midi))) {
+                        ++foreign;
+                        break;
+                    }
+                }
+            }
+            if (role == 0) bass_gap = std::max(bass_gap, widest_gap(played.notes));
+            if (role == 1) pad_gap = std::max(pad_gap, widest_gap(played.notes));
+            if (role == 2 || role == 4) {
+                double written = 0.0;
+                for (double loop = 0.0; loop < beats_60s; loop += part.pattern.length_beats()) {
+                    for (std::size_t i = 0; i < part.pattern.size(); ++i) written += loop + part.pattern[i].start_beat < beats_60s;
+                }
+                const double density = static_cast<double>(played.notes.size()) / written;
+                auto& low = role == 2 ? harp_low : celesta_low;
+                auto& high = role == 2 ? harp_high : celesta_high;
+                low = std::min(low, density);
+                high = std::max(high, density);
+                (role == 2 ? harp_mean : celesta_mean) += density / kSeeds;
+            }
+            if (role == 2) { // Dibujo de cada compás frente al de una vuelta antes
+                const double length = part.pattern.length_beats();
+                const auto bar = [&](double from) {
+                    std::vector<std::array<double, 2>> notes;
+                    for (const BreathNote& note : played.notes) {
+                        if (note.start >= from && note.start < from + 4.0) notes.push_back({note.start - from, static_cast<double>(note.midi)});
+                    }
+                    return notes;
+                };
+                for (double from = length; from + 4.0 <= beats_60s; from += 4.0, ++bars_compared) same_shape += bar(from) == bar(from - length);
+            }
+            if (role == 4) {
+                for (const BreathNote& note : played.notes) {
+                    const int interval = ((note.midi - harmony.chord_at(note.start).root_pc) % 12 + 12) % 12;
+                    colour += interval != 0 && interval != 7;
+                    ++sparkles;
+                }
+            }
+            if (role == 3) {
+                // Cada ciclo, como lista de (beat dentro de la frase, nota).
+                std::set<std::vector<std::array<double, 2>>> cycles;
+                double from = 0.0, sung = 0.0;
+                std::size_t phrases = 0;
+                for (const auto& rest : played.rests) {
+                    std::vector<std::array<double, 2>> cycle;
+                    for (const BreathNote& note : played.notes) {
+                        if (note.start >= from && note.start < rest[0]) cycle.push_back({note.start - from, static_cast<double>(note.midi)});
+                    }
+                    const double phrase = rest[0] - from, silence = rest[1] - rest[0];
+                    bad_cycle += cycle.empty() || phrase < 8.0 || phrase > 16.0 || silence < 8.0 || silence > 16.0;
+                    repeated += !cycles.insert(cycle).second;
+                    sung += phrase;
+                    ++phrases;
+                    from = rest[1];
+                }
+                fewest_phrases = std::min(fewest_phrases, static_cast<int>(phrases));
+                sung_mean += from > 0.0 ? sung / from / kSeeds : 0.0;
+            }
+        }
+    }
+    const double seconds = 60.0 / scene.bpm;
+    check(foreign == 0 && overlapping == 0 && out_of_range == 0, "Respiracion: siempre dentro de la armonia y del registro",
+          text("%s, %u semillas: %d, %d y %d fallos", name, kSeeds, foreign, overlapping, out_of_range));
+    check(bass_gap * seconds < 0.30 && pad_gap * seconds < 0.30, "  cello y viola no dejan huecos",
+          text("como mucho %.0f y %.0f ms", 1000 * bass_gap * seconds, 1000 * pad_gap * seconds));
+    check(harp_mean > 0.75 && harp_mean < 0.85 && harp_low > 0.68 && harp_high < 0.92, "  arpa: suena entre el 75 y el 85 % de las corcheas",
+          text("media %.0f %%, de %.0f a %.0f segun la semilla", 100 * harp_mean, 100 * harp_low, 100 * harp_high));
+    check(same_shape * 20 < bars_compared, "  arpa: casi nunca repite un compas de la vuelta anterior", text("%d de %d", same_shape, bars_compared));
+    check(celesta_mean > 0.25 && celesta_mean < 0.45 && celesta_low > 0.15 && celesta_high < 0.50, "  celesta: dispara entre el 25 y el 45 % de los pulsos",
+          text("media %.0f %%, de %.0f a %.0f segun la semilla", 100 * celesta_mean, 100 * celesta_low, 100 * celesta_high));
+    check(colour * 10 > sparkles * 8, "  celesta: sobre todo notas de color", text("%.0f %% sin fundamental ni quinta", 100.0 * colour / sparkles));
+    check(bad_cycle == 0 && repeated == 0 && fewest_phrases >= 1, "  clarinete: frases y silencios de 2 a 4 compases, sin repetir ninguna en 60 s",
+          text("%d ciclos fuera de medida, %d repetidos; canta el %.0f %% del tiempo; al menos %d ciclos", bad_cycle, repeated, 100 * sung_mean, fewest_phrases));
+}
+
+void test_breath() {
+    for (int id = 0; id < kOwnSceneCount; ++id) test_breath_rules(kOwnSceneNames[id], *own_scene(id), id == 0);
+    std::string error;
+    test_breath_rules("densa", *arrange_scene(dense_scene(), error), false);
+
+    const Scene embers = *own_scene(0), tide = *own_scene(3);
+    const auto same = [](const Performance& a, const Performance& b) {
+        return std::equal(a.notes.begin(), a.notes.end(), b.notes.begin(), b.notes.end(), [](const BreathNote& x, const BreathNote& y) {
+            return x.start == y.start && x.duration == y.duration && x.midi == y.midi && x.velocity == y.velocity;
+        });
+    };
+    bool repeatable = true, different = true;
+    for (int role = 0; role < kRoleCount; ++role) {
+        repeatable &= same(perform(tide, role, 5, 200.0), perform(tide, role, 5, 200.0));
+        different &= !same(perform(tide, role, 5, 200.0), perform(tide, role, 6, 200.0));
+    }
+    check(repeatable && different, "Semilla: la misma da lo mismo y otra da otra cosa, en los cinco papeles");
+
+    // Nacer en cualquier punto, incluso a punto de cambiar el acorde: suena ya y en armonía.
+    int late = 0, clashing = 0;
+    for (const Scene& scene : {embers, tide}) {
+        for (int role = 0; role < kRoleCount; ++role) {
+            for (int k = 1; k <= 400; ++k) {
+                const double born = k * 0.0837;
+                const auto notes = perform(scene, role, static_cast<std::uint32_t>(k), 8.0, born).notes;
+                late += notes.empty() || (notes.front().start - born) * 60.0 / scene.bpm > 0.061;
+                if (role < 2 || notes.empty()) continue;
+                const BreathNote& first = notes.front();
+                const double middle = first.start + 0.5 * first.duration;
+                clashing += !scale_has(scene.harmony.chord_at(middle), first.midi);
+            }
+        }
+    }
+    check(late == 0 && clashing == 0, "Tacto: una capa nueva decide sonar en menos de 60 ms, en 4000 puntos", text("%d tarde, %d fuera del acorde", late, clashing));
+
+    // Un gesto a fondo acorta el descanso, pero no lo borra.
+    double calm = 0.0, shaken = 0.0, shortest = 1.0e9;
+    int calm_count = 0, shaken_count = 0;
+    for (std::uint32_t seed = 1; seed <= kSeeds; ++seed) {
+        for (const auto& rest : perform(embers, 3, seed, 240.0).rests) calm += rest[1] - rest[0], ++calm_count;
+        for (const auto& rest : perform(embers, 3, seed, 240.0, 0.0, 1.0f).rests) {
+            shaken += rest[1] - rest[0], ++shaken_count;
+            shortest = std::min(shortest, rest[1] - rest[0]);
+        }
+    }
+    calm /= calm_count;
+    shaken /= shaken_count;
+    const auto sparks = [&](float agitation) { return perform(embers, 4, 3, 480.0, 0.0, agitation).notes.size(); };
+    check(shaken < 0.4 * calm && shortest >= 2.0 && sparks(1.0f) > sparks(0.0f) * 3 / 2, "Gesto: agitar acorta la espera del clarinete y de la celesta",
+          text("descanso medio de %.1f a %.1f beats (minimo %.0f); celesta de %zu a %zu notas", calm, shaken, shortest, sparks(0.0f), sparks(1.0f)));
+}
+
+// Tramos sin sonido de más de `least_s`, en segundos.
+std::vector<std::array<double, 2>> silences(const std::vector<float>& x, double least_s, double threshold = 1.0e-3) {
+    std::vector<std::array<double, 2>> found;
+    double from = 0.0;
+    constexpr double kStep = 0.05;
+    const double total = static_cast<double>(x.size()) / kSampleRate;
+    for (double t = 0.0; t + kStep <= total; t += kStep) {
+        if (rms(x, t, t + kStep) < threshold) continue;
+        if (t - from > least_s) found.push_back({from, t});
+        from = t + kStep;
+    }
+    if (total - from > least_s) found.push_back({from, total});
+    return found;
+}
+
+// Lo mismo, ya con sonido.
+void test_breath_audio() {
+    const Scene embers = *own_scene(0), tide = *own_scene(3);
+    const auto dry = [](Engine& engine) {
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine.modulation(l).reverb_send = 0.0f;
+            engine.modulation(l).filter_cutoff = 1.0f;
+        }
+    };
+    for (const Scene& scene : {embers, tide}) {
+        int slowest = 0, slowest_role = -1;
+        for (int role = 0; role < kRoleCount; ++role) {
+            for (int k = 0; k < 24; ++k) {
+                auto engine = make_breathing_engine(scene, static_cast<std::uint32_t>(k));
+                dry(*engine);
+                render(*engine, static_cast<std::uint32_t>((k * 0.37 + 0.11) * 24000), {512});
+                engine->set_layer(0, role_layer(role));
+                const int onset = onset_after(channel(render(*engine, 24000, {512}), 0), 0, 0.002);
+                if (onset > slowest) {
+                    slowest = onset;
+                    slowest_role = role;
+                }
+            }
+        }
+        check(slowest < 0.100 * kSampleRate, "Tacto: con respiracion, las capas nuevas suenan enseguida",
+              text("la mas lenta, %.0f ms (%s), a %.0f BPM", 1000.0 * slowest / kSampleRate, kInstrumentNames[static_cast<std::size_t>(role_layer(slowest_role).instrument)], scene.bpm));
+    }
+
+    // Un minuto de clarinete solo: canta y calla de verdad.
+    const auto sing = [&](const Automation& automation) {
+        auto engine = make_breathing_engine(embers);
+        dry(*engine);
+        engine->set_layer(0, role_layer(3));
+        return channel(render(*engine, 60 * 48000, {512}, automation), 0);
+    };
+    const auto calm = sing({});
+    const auto rests = silences(calm, 2.5);
+    double silent = 0.0;
+    for (const auto& rest : rests) silent += rest[1] - rest[0];
+    check(rests.size() >= 3 && silent > 15.0 && silent < 42.0, "Clarinete: en 60 s alterna fases activas y silencios reales",
+          text("%zu silencios de mas de 2.5 s, %.0f s en total", rests.size(), silent));
+    if (rests.empty()) return;
+
+    // Tocar o agitar la capa un segundo después de empezar a callar.
+    const auto grid = [](double seconds) { return static_cast<std::uint32_t>(seconds * kSampleRate / kGrid) * kGrid; };
+    const std::uint32_t at = grid(rests.front()[0] + 1.0);
+    const auto touched = sing([&](Engine& e, std::uint32_t frame) {
+        if (frame == at) e.touch_layer(0);
+    });
+    const int answer = onset_after(touched, at, 0.002);
+    check(answer < 0.100 * kSampleRate, "Tacto: sumar un trazo despierta al clarinete que descansaba", text("en %.0f ms", 1000.0 * answer / kSampleRate));
+    const auto shaken = sing([&](Engine& e, std::uint32_t frame) {
+        const bool shaking = frame >= at && frame < at + grid(2.0);
+        e.modulation(0).tremolo = shaking ? 0.8f : 0.0f;
+        e.modulation(0).pitch_wobble = shaking ? 0.9f : 0.0f;
+    });
+    const double waited = onset_after(calm, at, 0.002) / kSampleRate, hurried = onset_after(shaken, at, 0.002) / kSampleRate;
+    check(hurried < 0.6 * waited && hurried > 0.8, "Gesto: agitar la capa adelanta su entrada, sin precipitarla", text("de %.1f a %.1f s", waited, hurried));
+    // Un remolino girando siempre encima no le quita los silencios.
+    const auto swirled = silences(sing([](Engine& e, std::uint32_t frame) {
+        const auto push = static_cast<float>(0.625 - 0.375 * std::cos(frame / kSampleRate * std::numbers::pi)); // Ciclo de 4 beats
+        e.modulation(0).filter_cutoff = 0.65f + 0.28f * push;
+        e.modulation(0).tremolo = 0.6f * push;
+        e.modulation(0).pitch_wobble = 0.4f * push;
+    }), 1.0);
+    double swirled_s = 0.0;
+    for (const auto& rest : swirled) swirled_s += rest[1] - rest[0];
+    check(swirled.size() >= 3 && swirled_s > 8.0 && swirled_s < silent, "Gesto: bajo un remolino descansa menos, pero descansa",
+          text("%zu silencios de mas de 1 s, %.0f s en total", swirled.size(), swirled_s));
+
+    // El lienzo lleno, con altas, bajas, toques y cambios de escena.
+    const Scene mist = *own_scene(2);
+    int most = 0;
+    const auto session = [&](Engine& engine, std::uint32_t frame) {
+        busy_session(engine, frame);
+        const std::uint32_t step = frame / kGrid;
+        if (step < 12) engine.set_layer(step, role_layer(static_cast<int>(step) % kRoleCount));
+        if (step >= 60 && step % 23 == 0) engine.set_layer((step / 23) % 12, role_layer(static_cast<int>(step / 23) % 5));
+        g_count_memory = true;
+        if (step % 17 == 0) engine.touch_layer((step / 17) % 14);
+        if (step == 350) engine.set_scene(mist);
+        if (step == 620) engine.set_scene(embers);
+        g_count_memory = false;
+        most = std::max(most, engine.feedback().active_voices.load());
+    };
+    const auto run = [&](const std::vector<std::uint32_t>& blocks) { return render(*make_breathing_engine(tide), 12 * 48000, blocks, session); };
+    const auto reference = run({512});
+    check(run({64}) == reference && run({1, 37, 211, 480, 7, 128}) == reference, "Respiracion: identica bit a bit con bloques de 64, 512 e irregulares");
+    check(all_finite(reference) && peak(reference) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices), "Respiracion: sin NaN ni clipping y dentro de las 24 voces",
+          text("pico %.1f dBFS, %d voces", db(peak(reference)), most));
+
+    // Las notas que se retoman, se acortan o entran tarde no chasquean.
+    for (const int role : {0, 1, 3}) {
+        auto engine = make_breathing_engine(tide);
+        dry(*engine);
+        engine->set_layer(0, role_layer(role));
+        const auto x = channel(render(*engine, 30 * 48000, {512}, [](Engine& e, std::uint32_t frame) {
+            if (frame % (150 * kGrid) == 0) e.touch_layer(0);
+        }), 0);
+        const ClickReport click = worst_click(x, kSampleRate);
+        check(click.ratio < kClickThreshold, "  sin clicks", text("%s: peor ratio %.2f en %.2f s", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], click.ratio, click.seconds));
+    }
+
+    // Desactivada, todo vuelve a ser lo escrito.
+    auto engine = make_breathing_engine(embers);
+    engine->set_variation(false);
+    check_unchanged("test_ensemble_5 tras desactivar la respiracion", render(*engine, 19 * 48000, {512}, ensemble_session), 0xc36459d120f48111u);
+}
+
+// Un minuto de los cinco instrumentos, para auditar de oído.
+void render_minute(const char* name, const Scene& scene, std::uint32_t seed, const std::string& wav_path, bool with_map = false) {
+    constexpr double kPlaying = 57.0;
+    int most = 0;
+    auto engine = make_breathing_engine(scene, seed);
+    const auto out = render(*engine, 60 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+        scene_session(e, frame, kPlaying);
+        most = std::max(most, e.feedback().active_voices.load());
+    });
+    const auto hot = std::count_if(out.begin(), out.end(), [](float v) { return std::abs(v) > 0.7f; });
+    check(all_finite(out) && peak(out) < 0.98f && peak(out) > 0.05f && hot * 100'000 < static_cast<std::ptrdiff_t>(out.size()) && most <= static_cast<int>(Engine::kMaxVoices),
+          "Un minuto: sin NaN ni clipping, menos del 0.001 % saturado y dentro de las 24 voces",
+          text("%s: pico %.1f dBFS, RMS %.1f dBFS, %d voces", name, db(peak(out)), db(rms(channel(out, 0), 0.0, kPlaying)), most));
+    check(write_wav(wav_path, out), "  WAV", wav_path);
+    if (!with_map) return;
+    // Mapa de cada papel, a solas: un carácter por compás.
+    const double bar_s = 240.0 / scene.bpm;
+    for (std::size_t role = 0; role < kRoleCount; ++role) {
+        auto solo = make_breathing_engine(scene, seed);
+        std::string map;
+        const auto x = channel(render(*solo, static_cast<std::uint32_t>(kPlaying * kSampleRate), {512}, [&](Engine& e, std::uint32_t frame) {
+            scene_session(e, frame, kPlaying);
+            for (std::size_t l = 0; l < kRoleCount; ++l) {
+                e.modulation(l).reverb_send = 0.0f;
+                if (l != role) e.modulation(l).expression = 0.0f;
+            }
+        }), 0);
+        for (double t = 0.0; t + bar_s <= kPlaying; t += bar_s) {
+            const double level = rms(x, t, t + bar_s);
+            map += level < 3.0e-4 ? '.' : level < 0.5 * rms(x, 0.0, kPlaying) ? '-' : '#';
+        }
+        std::printf("[INFO] %-9s |%s|\n", kInstrumentNames[static_cast<std::size_t>(role_layer(static_cast<int>(role)).instrument)], map.c_str());
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2156,7 +2529,7 @@ int main(int argc, char** argv) {
     const int control_ops = g_memory_ops.exchange(0);
 
     const std::string group = argc > 2 ? argv[2] : "";
-    if (group == "escena") { // Render de un archivo, sin más tests
+    if (group == "escena" || group == "minuto") { // Render de un archivo, sin más tests
         std::ifstream file(argc > 3 ? argv[3] : "", std::ios::binary);
         const std::string content{std::istreambuf_iterator<char>(file), {}};
         std::string error;
@@ -2166,15 +2539,21 @@ int main(int argc, char** argv) {
             std::printf("No se puede tocar: %s\n", error.c_str());
             return EXIT_FAILURE;
         }
-        check_parts(spec->name.c_str(), *scene);
-        render_scene(spec->name.c_str(), *scene, wav_path);
+        if (group == "minuto") {
+            test_breath_rules(spec->name.c_str(), *scene, false);
+            render_minute(spec->name.c_str(), *scene, kBreathSeed + 2, wav_path, true);
+        } else {
+            check_parts(spec->name.c_str(), *scene);
+            render_scene(spec->name.c_str(), *scene, wav_path);
+        }
         return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     const auto runs = [&](const char* name) { return group.empty() || group == name; };
     if (!runs("basico") && !runs("render") && !runs("transiciones") && !runs("voces") &&
         !runs("capas") && !runs("instrumentos") && !runs("volumen") && !runs("conjunto") &&
         !runs("lienzo") && !runs("escenas") && !runs("cambio") && !runs("escena1") && !runs("escena2") &&
-        !runs("escena3") && !runs("escena4") && !runs("densa")) {
+        !runs("escena3") && !runs("escena4") && !runs("densa") &&
+        !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -2251,6 +2630,11 @@ int main(int argc, char** argv) {
         const Scene scene = *arrange_scene(dense_scene(), error);
         test_full_ensemble(&scene);
     }
+
+    if (runs("respira")) test_breath();
+    if (runs("tacto")) test_breath_audio();
+    if (runs("minuto0")) render_minute("Brasas", *own_scene(0), kBreathSeed, folder + "test_breath_brasas_60s.wav");
+    if (runs("minuto3")) render_minute("Marea", *own_scene(3), kBreathSeed + 1, folder + "test_breath_marea_60s.wav");
 
     check(g_memory_ops == 0, "Memoria: cero asignaciones y liberaciones en process()",
           text("%d operaciones", g_memory_ops.load()));

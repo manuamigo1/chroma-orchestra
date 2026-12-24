@@ -14,6 +14,7 @@ class Layer:
 var layers := {} # layer_id -> Layer
 var added := 0
 var removed := 0
+var touched := 0
 var errors := 0
 var playing := false
 var beat := 0.0
@@ -43,6 +44,12 @@ func remove_stroke(id: int) -> void:
 	if not layers.erase(id):
 		errors += 1
 	removed += 1
+
+
+func touch_layer(id: int) -> void:
+	if not layers.has(id):
+		errors += 1
+	touched += 1
 
 
 func clear_strokes() -> void:
