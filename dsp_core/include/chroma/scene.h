@@ -22,8 +22,27 @@ struct Scene {
     double bpm = 120.0;
     HarmonyEngine harmony;
     std::array<LayerConfig, kRoleCount> parts{};
+    // Lo que toca cada papel en la sección B, si la armonía la tiene; `parts` es entonces la A.
+    // Cambian las notas, no el instrumento ni el registro.
+    std::array<MidiPattern, kRoleCount> parts_b{};
     std::uint32_t tag = 0; // La elige quien la pide; vuelve en EngineFeedback al entrar
 };
+
+// ¿Tiene cada papel algo que tocar? Con dos secciones, cada parte dura lo que la suya.
+inline bool is_complete(const Scene& scene) noexcept {
+    const bool sections = scene.harmony.has_sections();
+    for (std::size_t role = 0; role < scene.parts.size(); ++role) {
+        const LayerConfig& part = scene.parts[role];
+        if (part.pattern.size() == 0 || part.max_polyphony < 1) return false;
+        if (!sections) continue;
+        const MidiPattern& b = scene.parts_b[role];
+        if (b.size() == 0 || b.length_beats() != scene.harmony.section_length(1) ||
+            part.pattern.length_beats() != scene.harmony.section_length(0)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Escena tal como se escribe o se importa. Lo que sigue es SOLO del hilo de control:
 // reserva memoria.
@@ -31,7 +50,9 @@ struct SceneSpec {
     std::string name;
     Mode mode = Mode::AMinor; // Carácter mayor o menor; la tonalidad puede ser cualquiera
     double bpm = 120.0;
-    std::vector<ProgressionStep> steps;
+    std::vector<ProgressionStep> steps; // Sección A, o la única
+    std::vector<ProgressionStep> steps_b{}; // Sección B; vacía = no tiene
+    std::vector<int> order{}; // 0 = A, 1 = B, hasta HarmonyEngine::kMaxOrder; vacío = A A B A
 };
 
 // `tones` y `key` son clases de altura (0 = Do). La escala contiene todas las notas del
@@ -40,7 +61,8 @@ std::optional<Chord> make_chord(int root_pc, int bass_pc, std::span<const int> t
                                 std::span<const int> key);
 
 // Escribe las cinco partes: voces conducidas con el mínimo movimiento y ninguna nota
-// mantenida sobre un acorde al que no pertenece. Si no es posible, explica por qué.
+// mantenida sobre un acorde al que no pertenece. Si no es posible, explica por qué. La sección
+// A se escribe como si estuviera sola; la B, enlazada con el final y el principio de la A.
 std::optional<Scene> arrange_scene(const SceneSpec& spec, std::string& error);
 
 // Lee un archivo .chroma-scene (tools/import_progressions.py).

@@ -37,6 +37,9 @@ struct BreathNote {
 //   voces       cuántas notas del acorde lleva la viola
 // Y una nota pedal (`held`) lo sustituye todo por una sola nota durante kHeldCycles vueltas.
 //
+// Si la escena tiene dos secciones, los motivos vuelven a empezar con cada una, el clarinete
+// cierra su frase antes de que entre la otra y la nota pedal dura la pieza entera.
+//
 // Sin memoria dinámica: vale en el hilo de audio. Cada decisión sale de la semilla, la
 // vuelta y la nota; nunca del tamaño de bloque ni de cuántas veces se haya llamado.
 class LayerBreath {
@@ -49,6 +52,9 @@ public:
         const HarmonyEngine& harmony;
         double beats_per_second = 2.0;
         int chord_voices = 4; // Las de un acorde completo: menos si hay varios a la vez
+        const MidiPattern* part_b = nullptr; // La parte en la sección B, si la hay
+
+        const MidiPattern& pattern_in(int section) const noexcept { return section == 1 && part_b ? *part_b : part.pattern; }
     };
 
     void reset(std::uint32_t seed) noexcept;

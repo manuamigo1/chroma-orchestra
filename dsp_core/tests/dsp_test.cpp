@@ -1841,7 +1841,8 @@ void test_make_chord() {
 }
 
 // Reglas del reparto, comprobadas nota a nota sobre lo que ha escrito el arreglador.
-void check_parts(const char* name, const Scene& scene) {
+// `second`: es una sección B, que puede no llenar las voces que la A le da a la viola.
+void check_parts(const char* name, const Scene& scene, bool second = false) {
     const HarmonyEngine& harmony = scene.harmony;
     const double length = harmony.length_beats();
     constexpr double kTick = 1.0 / 64.0;
@@ -1914,7 +1915,7 @@ void check_parts(const char* name, const Scene& scene) {
     check(foreign == 0, "Arreglo: ninguna nota se mantiene sobre un acorde ajeno", text("%s: %d", name, foreign));
     check(wrong_bass == 0 && out_of_range == 0 && incomplete == 0, "  bajo real, registros y acorde completo en el arpa",
           text("%d, %d y %d fallos", wrong_bass, out_of_range, incomplete));
-    check(most_pad >= 1 && most_pad <= 3 && scene.parts[1].max_polyphony == most_pad && doubled == 0 && leaps == 0 && (moves == 0 || motion / moves <= 3.0),
+    check(most_pad >= 1 && most_pad <= 3 && (second ? most_pad <= scene.parts[1].max_polyphony : most_pad == scene.parts[1].max_polyphony) && doubled == 0 && leaps == 0 && (moves == 0 || motion / moves <= 3.0),
           "  viola: 3 voces como mucho, sin doblar el bajo y con poco movimiento",
           text("%d voces, %.2f semitonos por cambio, %d saltos de mas de 5:%s", most_pad, moves ? motion / moves : 0.0, leaps, voicings.c_str()));
     const auto line = [&](std::size_t role) {
@@ -2171,7 +2172,7 @@ struct Performance {
     std::vector<std::array<double, 2>> rests; // Clarinete: principio y fin de cada descanso completo
 };
 Performance perform(const Scene& scene, int role, std::uint32_t seed, double beats, double born = 0.0, float agitation = 0.0f) {
-    const LayerBreath::Context context{scene.parts[static_cast<std::size_t>(role)], scene.harmony, scene.bpm / 60.0};
+    const LayerBreath::Context context{scene.parts[static_cast<std::size_t>(role)], scene.harmony, scene.bpm / 60.0, 4, &scene.parts_b[static_cast<std::size_t>(role)]};
     const auto breath = std::make_unique<LayerBreath>();
     Performance out;
     breath->reset(seed);
@@ -2214,6 +2215,8 @@ void test_breath_rules(const char* name, const Scene& scene, bool written_by_han
     const HarmonyEngine& harmony = scene.harmony;
     int foreign = 0, overlapping = 0, out_of_range = 0, repeated = 0, bad_cycle = 0, same_shape = 0, bars_compared = 0;
     int fewest_phrases = 1000, colour = 0, sparkles = 0;
+    // Con dos secciones, el clarinete puede cerrar antes una frase o esperar a la siguiente.
+    const double least_phrase = harmony.has_sections() ? 4.0 : 8.0, most_silence = harmony.has_sections() ? 24.0 : 16.0;
     double bass_gap = 0.0, pad_gap = 0.0, harp_low = 1.0, harp_high = 0.0, harp_mean = 0.0, celesta_low = 1.0, celesta_high = 0.0,
            celesta_mean = 0.0, sung_mean = 0.0;
     for (std::uint32_t seed = 1; seed <= kSeeds; ++seed) {
@@ -2281,7 +2284,7 @@ void test_breath_rules(const char* name, const Scene& scene, bool written_by_han
                         if (note.start >= from && note.start < rest[0]) cycle.push_back({note.start - from, static_cast<double>(note.midi)});
                     }
                     const double phrase = rest[0] - from, silence = rest[1] - rest[0];
-                    bad_cycle += cycle.empty() || phrase < 8.0 || phrase > 16.0 || silence < 8.0 || silence > 16.0;
+                    bad_cycle += cycle.empty() || phrase < least_phrase || phrase > 16.0 || silence < 8.0 || silence > most_silence;
                     repeated += !cycles.insert(cycle).second;
                     sung += phrase;
                     ++phrases;
@@ -2830,7 +2833,7 @@ struct Gestured {
 };
 
 // Suena como el lienzo en reposo (role_sound.gd y musical_stroke.gd), sin tocar los campos.
-void render_gestures(const char* name, const Scene& scene, const std::vector<Gestured>& layers, double seconds, const std::string& wav_path) {
+std::vector<float> play_gestures(const char* name, const Scene& scene, const std::vector<Gestured>& layers, double seconds, const LayerConfig* fixed_bass = nullptr, float expression = 0.55f) {
     constexpr float kRestCutoff[] = {0.55f, 0.45f, 0.75f, 0.65f, 0.82f};
     constexpr float kReverbGain[] = {1.0f, 1.0f, 1.3f, 1.0f, 1.3f};
     int most = 0;
@@ -2843,9 +2846,9 @@ void render_gestures(const char* name, const Scene& scene, const std::vector<Ges
                 LayerModulation& m = e.modulation(l);
                 m.filter_cutoff = kRestCutoff[layer.role];
                 m.reverb_send = 0.15f * kReverbGain[layer.role] + 0.05f;
-                m.expression = 0.55f;
+                m.expression = expression;
                 m.pan = layer.pan;
-                e.set_layer(l, gesture_layer(layer.role, layer.gesture));
+                e.set_layer(l, fixed_bass && layer.role == 0 ? *fixed_bass : gesture_layer(layer.role, layer.gesture));
             }
             if (frame == grid(layer.to)) e.clear_layer(l);
         }
@@ -2855,7 +2858,10 @@ void render_gestures(const char* name, const Scene& scene, const std::vector<Ges
     // Por debajo del umbral del limitador: no ha llegado a actuar.
     check(all_finite(out) && peak(out) < 0.5f && peak(out) > 0.05f && most <= static_cast<int>(Engine::kMaxVoices), "Render de gestos: sin NaN, sin despertar al limitador y dentro de las 24 voces",
           text("%s: pico %.1f dBFS (umbral -6.0), RMS %.1f dBFS, %d voces", name, db(peak(out)), db(rms(channel(out, 0), 0.0, seconds - 3.0)), most));
-    check(write_wav(wav_path, out), "  WAV", wav_path);
+    return out;
+}
+void render_gestures(const char* name, const Scene& scene, const std::vector<Gestured>& layers, double seconds, const std::string& wav_path) {
+    check(write_wav(wav_path, play_gestures(name, scene, layers, seconds)), "  WAV", wav_path);
 }
 
 // --- Nota pedal: trazos largos y bajos -----------------------------------------------------------
@@ -4166,6 +4172,472 @@ void render_mirror(const std::string& wav_path) {
 
 } // namespace
 
+// --- Secciones A y B -------------------------------------------------------------------------------
+
+struct Order {
+    const char* name;
+    std::vector<int> sections;
+};
+const Order kOrders[] = {{"A A B A", {0, 0, 1, 0}}, {"A A B B", {0, 0, 1, 1}}, {"A B A", {0, 1, 0}}, {"A B", {0, 1}}};
+
+// Material propio: A da vueltas en torno a La menor; B se abre por quintas y vuelve por el Mi7.
+SceneSpec suite_spec(const std::vector<int>& order) {
+    struct ChordText {
+        double beats;
+        int root, bass;
+        std::vector<int> tones;
+    };
+    const auto spell = [](const std::vector<ChordText>& chords) {
+        std::vector<ProgressionStep> steps;
+        for (const ChordText& c : chords) steps.push_back({*make_chord(c.root, c.bass, c.tones, kNaturals), c.beats});
+        return steps;
+    };
+    SceneSpec spec{"suite", Mode::AMinor, 96.0, spell({{4, 9, 9, {9, 0, 4, 11}}, {4, 5, 5, {5, 9, 0, 4}}, {4, 0, 4, {0, 4, 7, 2}}, {2, 7, 7, {7, 0, 2}}, {2, 7, 7, {7, 11, 2}}})};
+    spec.steps_b = spell({{4, 2, 2, {2, 5, 9, 0, 4}}, {4, 7, 7, {7, 11, 2, 5, 9}}, {4, 0, 0, {0, 4, 7, 11, 2}}, {2, 5, 5, {5, 9, 0, 4}}, {2, 4, 4, {4, 8, 11, 2}}});
+    spec.order = order;
+    return spec;
+}
+
+SceneSpec joined(const SceneSpec& a, const SceneSpec& b, const std::vector<int>& order) {
+    SceneSpec spec = a;
+    spec.steps_b = b.steps;
+    spec.order = order;
+    return spec;
+}
+
+// Una de las dos secciones como escena suelta.
+Scene section_of(const SceneSpec& spec, const Scene& suite, int section) {
+    Scene alone = suite;
+    alone.harmony.set_progression(section == 0 ? spec.steps : spec.steps_b, spec.mode);
+    for (std::size_t role = 0; section == 1 && role < alone.parts.size(); ++role) alone.parts[role].pattern = suite.parts_b[role];
+    return alone;
+}
+
+// Las parejas con las que se prueba todo: afines, de tonalidades lejanas, densas y de distinta longitud.
+struct Suite {
+    std::string name;
+    SceneSpec spec;
+    Scene scene;
+};
+std::vector<Suite> test_suites() {
+    std::vector<Suite> suites;
+    const auto add = [&](const std::string& name, const SceneSpec& spec) {
+        std::string error;
+        const auto scene = arrange_scene(spec, error);
+        check(scene && is_complete(*scene) && scene->harmony.has_sections(), "Suites: se construyen", name + error);
+        if (scene) suites.push_back({name, spec, *scene});
+    };
+    for (const Order& order : kOrders) add(text("suite %s", order.name), suite_spec(order.sections));
+    add("Marea y Bruma, A A B A", joined(*own_scene_spec(3), *own_scene_spec(2), kOrders[0].sections));
+    add("Bruma y Alba, A B", joined(*own_scene_spec(2), *own_scene_spec(1), kOrders[3].sections)); // 16 y 32 beats
+    add("densa y Constelacion, A A B B", joined(dense_scene(), *own_scene_spec(4), kOrders[1].sections));
+    SceneSpec odd = joined(invented_scene(3, 4.0, {0, 4, 7}, 5), invented_scene(1, 4.0, {0, 3, 7, 10}, 5), {0, 1, 1, 0, 1}); // 12 y 4 beats
+    add("tres compases y uno, A B B A B", odd);
+    return suites;
+}
+
+void test_section_harmony() {
+    int wrong = 0;
+    double drift = 0.0;
+    for (const Suite& suite : test_suites()) {
+        const HarmonyEngine& harmony = suite.scene.harmony;
+        // La pieza desplegada acorde a acorde, dos vueltas.
+        double beat = 0.0, longest = 0.0;
+        std::uint64_t index = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const int section : suite.spec.order) {
+                const double start = beat;
+                for (const ProgressionStep& step : section == 0 ? suite.spec.steps : suite.spec.steps_b) {
+                    for (double in = 0.0; in < step.beats; in += 0.25) {
+                        const Chord& now = harmony.chord_at(beat + in);
+                        wrong += now.root_pc != step.chord.root_pc || now.scale != step.chord.scale || now.tone_count != step.chord.tone_count;
+                        drift = std::max(drift, std::abs(harmony.beats_left(beat + in) - (step.beats - in)));
+                        const auto span = harmony.span_at(beat + in);
+                        wrong += span.index != index || span.section != section || span.start != start;
+                    }
+                    beat += step.beats;
+                }
+                const auto span = harmony.span(index++);
+                wrong += span.start != start || span.end() != beat;
+                longest = std::max(longest, beat);
+            }
+        }
+        wrong += harmony.length_beats() * 2.0 != longest;
+        // El próximo cambio: la primera sección distinta de la que suena.
+        for (double at = 0.1; at < harmony.length_beats(); at += 1.7) {
+            const double change = harmony.next_change(at);
+            wrong += !(change > at) || harmony.span_at(change).section == harmony.span_at(at).section || harmony.span_at(change).start != change ||
+                     harmony.span_at(change - 0.1).section != harmony.span_at(at).section;
+        }
+    }
+    check(wrong == 0 && drift < 1e-9, "Secciones: el acorde, lo que le queda y la seccion de cada beat, en cualquier orden", text("%d fallos", wrong));
+
+    const auto spec = suite_spec({0, 1});
+    HarmonyEngine harmony;
+    const std::vector<int> bad = {0, 2}, endless(9, 0), fine = {0, 1};
+    check(!harmony.has_sections() && std::isinf(harmony.next_change(5.0)) && !harmony.set_sections(spec.steps, spec.steps_b, bad, spec.mode) &&
+              !harmony.set_sections(spec.steps, spec.steps_b, endless, spec.mode) && !harmony.set_sections(spec.steps, {}, fine, spec.mode) &&
+              harmony.chord_at(0.0).root_pc == 9 && harmony.length_beats() == 16.0,
+          "Secciones: rechaza un orden imposible sin tocar lo que habia");
+}
+
+void test_section_arranger() {
+    const auto same_events = [](const MidiPattern& x, const MidiPattern& y, bool durations) {
+        if (x.size() != y.size() || x.length_beats() != y.length_beats()) return false;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            const RelativeNote &m = x[i].note, &n = y[i].note;
+            const bool last = x[i].start_beat + x[i].duration_beat > x.length_beats() - 0.2; // Puede soltar antes, si la B no sigue en su nota
+            if (x[i].start_beat != y[i].start_beat || m.ref != n.ref || m.degree != n.degree || m.octave != n.octave || x[i].velocity != y[i].velocity ||
+                ((durations || !last) && x[i].duration_beat != y[i].duration_beat)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    bool untouched = true;
+    int leaps = 0, bass_leaps = 0, seams = 0;
+    double linked = 0.0, loose = 0.0, inside = 0.0;
+    int inside_count = 0;
+    std::string error;
+    for (const Suite& suite : test_suites()) {
+        SceneSpec only_a = suite.spec, only_b = suite.spec;
+        only_a.steps_b.clear();
+        only_a.order.clear();
+        only_b.steps = suite.spec.steps_b;
+        only_b.steps_b.clear();
+        only_b.order.clear();
+        const Scene alone_a = *arrange_scene(only_a, error), alone_b = *arrange_scene(only_b, error);
+        for (std::size_t role = 0; role < kRoleCount; ++role) {
+            untouched &= same_events(suite.scene.parts[role].pattern, alone_a.parts[role].pattern, role != 1) && suite.scene.parts[role].max_polyphony == alone_a.parts[role].max_polyphony;
+        }
+        check_parts((suite.name + ", B").c_str(), section_of(suite.spec, suite.scene, 1), true);
+
+        // Costuras: lo que se mueven bajo y colchón al entrar y al salir de la B.
+        const Scene b = section_of(suite.spec, suite.scene, 1);
+        const auto voices = [](const Scene& scene, std::size_t role, double beat) {
+            std::vector<int> notes;
+            const LayerConfig& part = scene.parts[role];
+            for (std::size_t i = 0; i < part.pattern.size(); ++i) {
+                const PatternEvent& e = part.pattern[i];
+                if (e.start_beat <= beat && beat < e.start_beat + e.duration_beat) notes.push_back(pitch_of(part, scene.harmony, e));
+            }
+            std::sort(notes.begin(), notes.end());
+            return notes;
+        };
+        const auto motion = [&](const std::vector<int>& from, const std::vector<int>& to, int* wide) {
+            if (from.size() != to.size()) return 0.0; // Una voz al unísono: no hay con qué comparar
+            double sum = 0.0;
+            for (std::size_t i = 0; i < from.size(); ++i) {
+                sum += std::abs(to[i] - from[i]);
+                if (wide) *wide += std::abs(to[i] - from[i]) > 5;
+            }
+            return from.empty() ? 0.0 : sum / static_cast<double>(from.size());
+        };
+        const double end_a = alone_a.harmony.length_beats() - 0.25, end_b = b.harmony.length_beats() - 0.25;
+        for (const std::size_t role : {0u, 1u}) {
+            int* const wide = role == 1 ? &leaps : nullptr;
+            linked += motion(voices(alone_a, role, end_a), voices(b, role, 0.1), wide) + motion(voices(b, role, end_b), voices(alone_a, role, 0.1), wide);
+            if (alone_a.parts[1].max_polyphony == alone_b.parts[1].max_polyphony) {
+                loose += motion(voices(alone_a, role, end_a), voices(alone_b, role, 0.1), nullptr) + motion(voices(alone_b, role, end_b), voices(alone_a, role, 0.1), nullptr);
+            } else {
+                loose += motion(voices(alone_a, role, end_a), voices(b, role, 0.1), nullptr) + motion(voices(b, role, end_b), voices(alone_a, role, 0.1), nullptr);
+            }
+            seams += 2;
+            for (double beat = 4.0; beat < b.harmony.length_beats(); beat += 4.0, ++inside_count) inside += motion(voices(b, role, beat - 0.25), voices(b, role, beat + 0.1), nullptr);
+        }
+        for (const auto& [from, to] : {std::pair{voices(alone_a, 0, end_a), voices(b, 0, 0.1)}, std::pair{voices(b, 0, end_b), voices(alone_a, 0, 0.1)}}) bass_leaps += motion(from, to, nullptr) > 7.0;
+    }
+    check(untouched, "Arreglo: con una B, la A conserva cada nota, ataque y matiz");
+    check(leaps == 0 && bass_leaps == 0, "Arreglo: ni la viola ni el bajo saltan al entrar o salir de la B", text("viola, %d saltos de mas de 5; cello, %d de mas de 7", leaps, bass_leaps));
+    check(linked <= loose && linked / seams < 1.5 * inside / inside_count + 0.5, "  y la costura se mueve como cualquier otro cambio de acorde",
+          text("%.2f semitonos por voz; sin enlazar, %.2f; dentro de la B, %.2f", linked / seams, loose / seams, inside / inside_count));
+
+    // La B se escribe igual en cualquier orden, salvo si se repite; y sin B no hay secciones.
+    SceneSpec plain = suite_spec({0, 0, 0});
+    const Scene repeated = *arrange_scene(plain, error);
+    plain.steps_b.clear();
+    plain.order.clear();
+    const Scene single = *arrange_scene(plain, error);
+    bool same = !repeated.harmony.has_sections() && repeated.harmony.length_beats() == single.harmony.length_beats();
+    for (std::size_t role = 0; role < kRoleCount; ++role) same &= same_events(repeated.parts[role].pattern, single.parts[role].pattern, true);
+    check(same, "Arreglo: un orden sin B es la escena de siempre");
+    SceneSpec implied = suite_spec({});
+    check(arrange_scene(implied, error)->harmony.length_beats() == 64.0 && arrange_scene(implied, error)->harmony.span(2).section == 1, "Arreglo: con B y sin orden, A A B A");
+    const auto rejects = [&](SceneSpec spec) {
+        error.clear();
+        return !arrange_scene(spec, error) && !error.empty();
+    };
+    SceneSpec missing = suite_spec({0, 1}), broken = suite_spec({0, 1});
+    missing.steps_b.clear();
+    broken.steps_b.front().beats = 3.0;
+    check(rejects(missing) && rejects(broken) && rejects(suite_spec({0, 2})) && rejects(suite_spec(std::vector<int>(9, 1))), "Arreglo: rechaza con un motivo una B que falta o no encaja", error);
+}
+
+void test_section_file() {
+    std::string error;
+    const std::string head = "chroma-scene 1\nname Dos\nmode AMinor\nbpm 90\n", a = "chord 4 9 9 9 0 4\nchord 4 5 5 5 9 0\n", b = "chord 4 2 2 2 5 9\nchord 4 4 4 4 8 11\n";
+    const auto old = parse_scene(head + a, error);
+    const auto suite = parse_scene(head + "form A A B B\r\nsection A\r\n" + a + "section B\n" + b, error);
+    const auto implicit = parse_scene(head + a + "section B\n" + b, error);
+    check(old && old->steps.size() == 2 && old->steps_b.empty() && old->order.empty() && !arrange_scene(*old, error)->harmony.has_sections(), "Archivo de escena: los de antes se leen igual");
+    check(suite && suite->steps.size() == 2 && suite->steps_b.size() == 2 && suite->steps_b[1].chord.root_pc == 4 && suite->order == std::vector<int>({0, 0, 1, 1}) &&
+              arrange_scene(*suite, error)->harmony.length_beats() == 32.0,
+          "Archivo de escena: lee dos secciones y su orden", error);
+    check(implicit && implicit->order.empty() && arrange_scene(*implicit, error)->harmony.span(2).section == 1, "  sin orden escrito, A A B A");
+    bool rejected = true;
+    for (const std::string& body : {a + "section C\n" + b, a + "section B\n", a + "form A B\n", a + "section B\n" + b + "form\n", a + "section B\n" + b + "form A X\n",
+                                    a + "section B\n" + b + "form A A A A A A A A B\n", a + "section B b\n" + b, "section B\n" + b}) {
+        rejected &= !parse_scene(head + body, error);
+    }
+    check(rejected, "  y rechaza una seccion que falta, sobra o no existe");
+}
+
+// La respiración a través de las costuras, sin audio.
+void test_section_breath() {
+    int foreign = 0, crossing = 0, phrases = 0, unaligned = 0, motif_foreign = 0, motif_crossing = 0, late = 0, silent_b = 0;
+    double bass_gap = 0.0, pad_gap = 0.0, longest_rest = 0.0;
+    int pedal_moves = 0, pedal_outside = 0;
+    std::string pedals;
+    for (const Suite& suite : test_suites()) {
+        const HarmonyEngine& harmony = suite.scene.harmony;
+        const double beats = 2.0 * harmony.length_beats();
+        // `early`: beats que puede adelantarse al acorde siguiente una capa que nace justo antes de él.
+        const auto count_foreign = [&](const std::vector<BreathNote>& notes, int role, double early = 0.0) {
+            int out = 0;
+            for (const BreathNote& note : notes) {
+                const double from = note.start + (&note == &notes.front() ? early : 0.0) + 1e-6;
+                const Chord& first = harmony.chord_at(from);
+                const bool loose = (role == 3 && note.duration <= 0.5) || (role == 4 && first.tone_count == 3); // De paso, o tensión sobre una tríada
+                for (double beat = from; beat < note.end(); beat += 1.0 / 64.0) {
+                    const Chord& now = harmony.chord_at(beat);
+                    if (chord_has(now, note.midi) || (loose && &now == &first && scale_has(first, note.midi))) continue;
+                    ++out;
+                    break;
+                }
+            }
+            return out;
+        };
+        const auto crosses = [&](const BreathNote& note) { return harmony.next_change(note.start + 1e-6) < note.end() - 1e-6; };
+        for (std::uint32_t seed = 1; seed <= 24; ++seed) {
+            for (int role = 0; role < kRoleCount; ++role) {
+                const Performance played = perform(suite.scene, role, seed, beats);
+                foreign += count_foreign(played.notes, role);
+                if (role == 0) bass_gap = std::max(bass_gap, widest_gap(played.notes) * 60.0 / suite.scene.bpm);
+                if (role == 1) pad_gap = std::max(pad_gap, widest_gap(played.notes) * 60.0 / suite.scene.bpm);
+                if (role != 3) continue;
+                // Cada frase, entera en su sección.
+                double from = 0.0;
+                for (const auto& rest : played.rests) {
+                    ++phrases;
+                    crossing += harmony.next_change(from + 1e-6) < rest[0] - 1e-6;
+                    longest_rest = std::max(longest_rest, rest[1] - rest[0]);
+                    from = rest[1];
+                }
+                bool sings_b = false;
+                for (const BreathNote& note : perform(suite.scene, role, seed, 6.0 * harmony.length_beats()).notes) sings_b |= harmony.span_at(note.start + 1e-6).section == 1;
+                silent_b += !sings_b;
+            }
+        }
+        // Motivos: empiezan de cero con cada sección y no la pasan.
+        for (const float cycle : {1.0f, 2.0f, 4.0f, 8.0f}) {
+            for (int role = 0; role < kRoleCount; ++role) {
+                const Scene shape = with_gesture(suite.scene, shaped(home_tone(role_layer(role).instrument), Voicing::Natural, cycle));
+                const auto notes = perform(shape, role, 3, beats).notes;
+                motif_foreign += count_foreign(notes, role);
+                for (const BreathNote& note : notes) motif_crossing += crosses(note);
+                if (role > 2) continue; // Clarinete y celesta pueden callar al empezar
+                for (auto span = harmony.span(0); span.start < beats; span = harmony.span(span.index + 1)) {
+                    unaligned += std::none_of(notes.begin(), notes.end(), [&](const BreathNote& n) { return std::abs(n.start - span.start) < 0.7; });
+                }
+            }
+        }
+        // Nacer en cualquier punto, también justo antes de una costura.
+        for (int role = 0; role < kRoleCount; ++role) {
+            for (auto span = harmony.span(1); span.index < 6; span = harmony.span(span.index + 1)) {
+                for (const double before : {7.3, 3.1, 1.2, 0.4, 0.03, 0.001, -0.01}) {
+                    const double born = span.start - before;
+                    const auto notes = perform(suite.scene, role, 5, 8.0, born).notes;
+                    late += notes.empty() || (notes.front().start - born) * 60.0 / suite.scene.bpm > 0.061;
+                    foreign += count_foreign(notes, role, before < 0.0 || before > 0.11 * suite.scene.bpm / 60.0 ? 0.0 : before);
+                }
+            }
+        }
+        // Nota pedal: una por pieza, buena en las dos secciones.
+        LayerGesture held{-7, 0.5f, 0.1f};
+        held.held = true;
+        const auto pedal = perform(with_gesture(suite.scene, held), 0, 7, beats).notes;
+        pedal_moves += pedal.size() != 2 || pedal[1].start != harmony.length_beats();
+        int out[2] = {}, total[2] = {};
+        for (double beat = 0.0; beat < harmony.length_beats(); beat += 0.25) {
+            const int section = harmony.span_at(beat).section;
+            ++total[section];
+            out[section] += !scale_has(harmony.chord_at(beat), pedal.front().midi);
+        }
+        if (suite.name.starts_with("suite")) pedal_outside += out[0] + out[1];
+        pedals += text("\n         %s: %d, y %d en la segunda vuelta; fuera de la escala, %.0f %% de la A y %.0f %% de la B", suite.name.c_str(), pedal.front().midi, pedal.back().midi,
+                       100.0 * out[0] / total[0], 100.0 * out[1] / total[1]);
+    }
+    check(foreign == 0, "Secciones: ninguna nota choca al cambiar de seccion", text("%d ajenas, 24 semillas, cinco papeles", foreign));
+    check(crossing == 0 && silent_b == 0, "  el clarinete cierra su frase antes de la otra seccion, y canta en las dos",
+          text("%d de %d frases cruzan; %d tomas sin cantar en la B; descanso mas largo, %.0f beats", crossing, phrases, silent_b, longest_rest));
+    check(bass_gap < 0.30 && pad_gap < 0.30, "  cello y viola no dejan huecos", text("como mucho %.0f y %.0f ms", 1000.0 * bass_gap, 1000.0 * pad_gap));
+    check(motif_foreign == 0 && motif_crossing == 0 && unaligned == 0, "  los motivos vuelven a empezar con cada seccion", text("%d ajenas, %d cruzan, %d entradas perdidas", motif_foreign, motif_crossing, unaligned));
+    check(late == 0, "  una capa que nace junto a la costura suena ya", text("%d tarde", late));
+    check(pedal_moves == 0 && pedal_outside == 0, "Pedal: una sola nota en toda la pieza, dentro de la escala en A y en B", pedals);
+}
+
+void test_section_audio() {
+    std::string error;
+    const auto dry = [](Engine& engine) {
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine.modulation(l).reverb_send = 0.0f;
+            engine.modulation(l).filter_cutoff = 1.0f;
+            engine.modulation(l).expression = 0.55f;
+        }
+    };
+    // Corta, para oír varias costuras: A de 2 compases y B de 1.
+    SceneSpec brief = suite_spec({0, 1, 0, 1, 1});
+    brief.steps.resize(2);
+    brief.steps_b.resize(1);
+    const Scene small = *arrange_scene(brief, error);
+    const double beat_s = 60.0 / small.bpm;
+
+    // Los cinco papeles, con y sin respiración: limpio e independiente del tamaño de bloque.
+    for (const bool breathing : {true, false}) {
+        const auto run = [&](const std::vector<std::uint32_t>& blocks) {
+            auto engine = std::make_unique<Engine>();
+            engine->set_variation(breathing, kBreathSeed);
+            engine->prepare();
+            engine->set_scene(small);
+            engine->set_playing(true);
+            return render(*engine, 24 * 48000, blocks, [](Engine& e, std::uint32_t frame) {
+                ensemble_session(e, frame);
+                if (frame == 700 * kGrid) e.set_layer(5, role_layer(1)); // Nace a mitad de una sección
+                if (frame == 700 * kGrid) e.set_phase_mask(2, 0xFFFF00FFu);
+                if (frame == 900 * kGrid) e.set_playing(false);
+                if (frame == 940 * kGrid) e.set_playing(true);
+                e.modulation(5).expression = 0.5f;
+            });
+        };
+        const auto out = run({512});
+        check(all_finite(out) && peak(out) < 0.98f && peak(out) > 0.05f, breathing ? "Secciones en el motor: sin NaN ni clipping" : "  tambien sin respiracion", text("pico %.3f", peak(out)));
+        check(run({64}) == out && run({1, 37, 211, 480, 7, 128}) == out, "  identico bit a bit con bloques de 64, 512 e irregulares");
+    }
+
+    // Lo que suena en cada sección es lo suyo: solo cello, sin respiración, frente a lo escrito.
+    int wrong = 0, seen = 0;
+    {
+        auto engine = make_empty_engine();
+        engine->set_scene(small);
+        dry(*engine);
+        engine->set_layer(0, role_layer(0));
+        const auto x = channel(render(*engine, static_cast<std::uint32_t>(2.0 * small.harmony.length_beats() * beat_s * kSampleRate), {512}), 0);
+        for (double bar = 0.0; bar < 2.0 * small.harmony.length_beats(); bar += 4.0, ++seen) {
+            const Chord& chord = small.harmony.chord_at(bar);
+            const double at = (bar + 0.8) * beat_s;
+            double best = -1.0;
+            int heard = 0;
+            for (int midi = 36; midi <= 52; ++midi) { // Fundamental y primeros armónicos
+                double energy = 0.0;
+                for (int k = 1; k <= 3; ++k) energy += std::abs(project(x.data() + static_cast<std::ptrdiff_t>(at * kSampleRate), 38400, k * midi_hz(midi), kSampleRate, 0.0));
+                if (energy > best) best = energy, heard = midi;
+            }
+            wrong += (heard - chord.root_pc - chord.scale[static_cast<std::size_t>(chord.bass)]) % 12 != 0;
+        }
+    }
+    check(wrong == 0 && seen >= 14, "Secciones en el motor: se oye el bajo de cada seccion, en su orden", text("%d de %d compases mal", wrong, seen));
+
+    // La goma cuenta por sección: con la primera mitad borrada, calla la primera mitad de cada una.
+    {
+        auto engine = make_breathing_engine(small);
+        dry(*engine);
+        engine->set_layer(0, role_layer(1));
+        const auto x = channel(render(*engine, static_cast<std::uint32_t>(2.0 * small.harmony.length_beats() * beat_s * kSampleRate), {512},
+                                      [](Engine& e, std::uint32_t frame) { if (frame == 0) e.set_phase_mask(0, kFirstHalfGone); }), 0);
+        double loudest_gap = -200.0, quietest = 0.0;
+        for (auto span = small.harmony.span(0); span.start < 2.0 * small.harmony.length_beats(); span = small.harmony.span(span.index + 1)) {
+            const double middle = span.start + 0.5 * span.length;
+            loudest_gap = std::max(loudest_gap, db(rms(x, middle * beat_s - 0.35, middle * beat_s - 0.02)));
+            quietest = std::min(quietest, db(rms(x, middle * beat_s + 0.3, span.end() * beat_s - 0.1)));
+        }
+        check(loudest_gap < quietest - 25.0 && quietest > -45.0, "Goma: el tramo borrado calla en su sitio de cada seccion, dure lo que dure", text("callado %.0f dB, sonando %.0f dB", loudest_gap, quietest));
+    }
+
+    // Instrumento a instrumento, las costuras no chasquean.
+    for (int role = 0; role < kRoleCount; ++role) {
+        if (role == 2 || role == 4) continue; // Su ataque es un pico legítimo
+        auto engine = make_breathing_engine(small);
+        dry(*engine);
+        engine->set_layer(0, role_layer(role));
+        const ClickReport click = worst_click(channel(render(*engine, 20 * 48000, {512}), 0), kSampleRate);
+        check(click.ratio < kClickThreshold, "Secciones: sin clicks en las costuras", text("%s: peor ratio %.2f en %.2f s", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], click.ratio, click.seconds));
+    }
+
+    // De una suite a una escena sin secciones: como si la suite nunca hubiera estado, y al revés.
+    const Scene tide = *own_scene(3);
+    const auto after = [&](const Scene& first, const Scene& second) {
+        auto engine = make_empty_engine();
+        engine->set_scene(first);
+        for (std::size_t l = 0; l < kRoleCount; ++l) engine->set_layer(l, role_layer(static_cast<int>(l)));
+        engine->set_playing(false);
+        render(*engine, 4800, {480});
+        engine->set_scene(second);
+        engine->set_playing(true);
+        return render(*engine, 8 * 48000, {512});
+    };
+    check(after(small, tide) == after(tide, tide) && after(tide, small) == after(small, small), "Cambio de escena: entrar y salir de una suite no deja rastro");
+    Scene invalid = small;
+    invalid.parts_b[3] = MidiPattern();
+    Scene uneven = small;
+    uneven.parts_b[0] = small.parts[0].pattern;
+    auto engine = make_empty_engine();
+    check(!engine->set_scene(invalid) && !engine->set_scene(uneven) && engine->set_scene(small), "Cambio de escena: rechaza una B vacia o que no mide lo que su seccion");
+}
+
+// Para escuchar: la misma música en A A B A y en A A B B, dos vueltas de cada una.
+void render_suite(const std::string& wav_path) {
+    constexpr double kPiece = 40.0; // Segundos: 16 compases a 96
+    const std::vector<Gestured> orchestra = {{0, {}, 0.0, 1e6, 0.0f}, {1, {}, 0.0, 1e6, -0.25f}, {2, {}, 0.0, 1e6, 0.40f}, {3, {}, 0.0, 1e6, 0.15f}, {4, {}, 0.0, 1e6, -0.55f}};
+    std::string error;
+    std::vector<float> both;
+    for (std::size_t i = 0; i < 2; ++i) {
+        const Scene scene = *arrange_scene(suite_spec(kOrders[i].sections), error);
+        const auto take = play_gestures(kOrders[i].name, scene, orchestra, 2.0 * kPiece + 4.0, nullptr, 0.50f);
+        check_no_clicks(take, "  sin clicks");
+        both.insert(both.end(), take.begin(), take.end());
+    }
+    check(write_wav(wav_path, both), "  WAV", wav_path);
+}
+
+// Para decidir: una vuelta con la misma nota pedal en toda la pieza y otra en la que cambia en la B.
+void render_suite_pedal(const std::string& wav_path) {
+    std::string error;
+    const SceneSpec spec = suite_spec(kOrders[0].sections);
+    const Scene scene = *arrange_scene(spec, error);
+    LayerGesture held{-7, 0.5f, 0.1f};
+    held.held = true;
+    const auto pedal_of = [&](const Scene& s) { return perform(with_gesture(s, held), 0, 7, 8.0 * s.harmony.length_beats()).notes; };
+    const int whole = pedal_of(scene).front().midi;
+    const auto own = pedal_of(section_of(spec, scene, 1));
+    const int in_b = own.front().midi != whole ? own.front().midi : own.back().midi; // La mejor de la B que no sea la misma
+    LayerConfig moving = role_layer(0);
+    moving.role = -1;
+    moving.pattern = MidiPattern(spec.mode, scene.harmony.length_beats());
+    const auto add = [&](double from, double beats, int midi) {
+        const int root = resolve_note({NoteRef::ChordTone, 0, 0, 0}, scene.harmony.chord_at(from), moving.register_base);
+        moving.pattern.add({from, beats - 0.02, {NoteRef::ChordTone, 0, 0, midi - root}, 0.58f});
+    };
+    add(0.0, 32.0, whole);
+    add(32.0, 16.0, in_b);
+    add(48.0, 16.0, whole);
+    const std::vector<Gestured> orchestra = {{0, held, 0.0, 1e6, 0.0f}, {1, {}, 0.0, 1e6, -0.25f}, {2, {}, 0.0, 1e6, 0.40f}, {3, {}, 0.0, 1e6, 0.15f}, {4, {}, 0.0, 1e6, -0.55f}};
+    auto both = play_gestures("pedal quieta", scene, orchestra, 44.0, nullptr, 0.50f);
+    const auto second = play_gestures("pedal que cambia en B", scene, orchestra, 44.0, &moving, 0.50f);
+    both.insert(both.end(), second.begin(), second.end());
+    check(in_b != whole, "Render del pedal: dos versiones distintas", text("nota %d toda la pieza; en la otra, %d en la B", whole, in_b));
+    check(write_wav(wav_path, both), "  WAV", wav_path);
+}
+
 // --- Nivel de cada capa, para la imagen ------------------------------------------------------
 
 void test_layer_levels() {
@@ -4253,7 +4725,12 @@ int main(int argc, char** argv) {
             test_breath_rules(spec->name.c_str(), *scene, false);
             render_minute(spec->name.c_str(), *scene, kBreathSeed + 2, wav_path, 0, true);
         } else {
-            check_parts(spec->name.c_str(), *scene);
+            if (scene->harmony.has_sections()) {
+                check_parts((spec->name + ", A").c_str(), section_of(*spec, *scene, 0));
+                check_parts((spec->name + ", B").c_str(), section_of(*spec, *scene, 1), true);
+            } else {
+                check_parts(spec->name.c_str(), *scene);
+            }
             render_scene(spec->name.c_str(), *scene, wav_path);
         }
         return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -4266,7 +4743,8 @@ int main(int argc, char** argv) {
         !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3") &&
         !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad") && !runs("pedal") &&
         !runs("color") && !runs("acorde") && !runs("motivo") && !runs("mascara") && !runs("huecos") && !runs("herramientas") && !runs("slice11") &&
-        !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b")) {
+        !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b") &&
+        !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -4379,6 +4857,17 @@ int main(int argc, char** argv) {
         test_mirror_audio();
     }
     if (runs("slice12b")) render_mirror(folder + "test_slice12b_mirror.wav");
+    if (runs("secciones")) {
+        test_section_harmony();
+        test_section_arranger();
+        test_section_file();
+    }
+    if (runs("costuras")) test_section_breath();
+    if (runs("suite")) test_section_audio();
+    if (runs("slice13")) {
+        render_suite(folder + "test_slice13_suite.wav");
+        render_suite_pedal(folder + "test_slice13_pedal.wav");
+    }
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

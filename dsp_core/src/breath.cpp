@@ -38,6 +38,7 @@ constexpr int kSparkleLow = 76, kSparkleHigh = 93;
 constexpr int kSongLow = 67, kSongHigh = 84;
 constexpr std::size_t kSongPitches = kSongHigh - kSongLow + 1;
 constexpr double kAgitatedRest = 3.0; // A fondo, el descanso corre 1 + 3 veces más deprisa
+constexpr double kUpbeat = 2.0; // Beats: una frase que nace más cerca del cambio de sección ya es de la nueva
 
 // Lo que cambia la densidad del gesto en sus extremos; en 0.5 no cambia nada.
 constexpr float kSpareSoftness = 0.14f;                               // Un trazo liso toca más contenido
@@ -127,15 +128,30 @@ int ladder_steps(const LayerConfig& part, const Chord& chord, int low, int high)
     return steps;
 }
 
-// Primer ataque del patrón en `beat` o después (`strict`: solo después).
-double next_onset(const MidiPattern& pattern, double beat, bool strict) noexcept {
-    const double length = pattern.length_beats();
-    for (double loop = std::max(0.0, std::floor(beat / length));; ++loop) {
-        for (std::size_t i = 0; i < pattern.size(); ++i) {
-            const double start = loop * length + pattern[i].start_beat;
-            if (strict ? start > beat + kEpsilon : start >= beat - kEpsilon) return start;
-        }
+// Recorre las vueltas de lo escrito a partir de la que suena en `beat`: el patrón en bucle o, con
+// dos secciones, la parte de cada una. Para cuando `visit(patrón, principio)` devuelve true.
+template <typename Visit>
+void walk_part(const LayerBreath::Context& context, double beat, Visit&& visit) noexcept {
+    if (context.harmony.has_sections()) {
+        auto span = context.harmony.span_at(std::max(0.0, beat));
+        while (!visit(context.pattern_in(span.section), span.start)) span = context.harmony.span(span.index + 1);
+        return;
     }
+    const MidiPattern& pattern = context.part.pattern;
+    for (double loop = std::max(0.0, std::floor(beat / pattern.length_beats())); !visit(pattern, loop * pattern.length_beats()); ++loop) {}
+}
+
+// Primer ataque de lo escrito en `beat` o después (`strict`: solo después).
+double next_onset(const LayerBreath::Context& context, double beat, bool strict) noexcept {
+    double found = beat;
+    walk_part(context, beat, [&](const MidiPattern& pattern, double origin) {
+        for (std::size_t i = 0; i < pattern.size(); ++i) {
+            found = origin + pattern[i].start_beat;
+            if (strict ? found > beat + kEpsilon : found >= beat - kEpsilon) return true;
+        }
+        return false;
+    });
+    return found;
 }
 
 // Nota del acorde más próxima a `midi`.
@@ -147,11 +163,11 @@ int nearest_tone(const Chord& chord, int midi) noexcept {
     return midi;
 }
 
-// Lo bien que aguanta una nota quieta bajo toda la progresión, por beat: mejor si es del acorde,
-// pasa si es de su escala y molesta si roza una nota del acorde por un semitono.
-double pedal_score(const HarmonyEngine& harmony, int pc) noexcept {
+// Lo bien que aguanta una nota quieta bajo los acordes de una sección, por beat: mejor si es del
+// acorde, pasa si es de su escala y molesta si roza una nota del acorde por un semitono.
+double section_score(const HarmonyEngine& harmony, const HarmonyEngine::Span& section, int pc) noexcept {
     double score = 0.0;
-    for (double beat = 0.0; beat < harmony.length_beats() - kEpsilon;) {
+    for (double beat = section.start; beat < section.end() - kEpsilon;) {
         const Chord& chord = harmony.chord_at(beat + kEpsilon);
         const double beats = std::max(0.25, harmony.beats_left(beat + kEpsilon));
         const int interval = mod12(pc - chord.root_pc);
@@ -164,7 +180,14 @@ double pedal_score(const HarmonyEngine& harmony, int pc) noexcept {
         score += fit * beats;
         beat += beats;
     }
-    score /= harmony.length_beats();
+    return score / section.length;
+}
+
+// Bajo toda la progresión. Con dos secciones cuenta la que peor lleva: una A que suena tres veces
+// no tapa una nota que molesta en la B.
+double pedal_score(const HarmonyEngine& harmony, int pc) noexcept {
+    double score = std::numeric_limits<double>::infinity();
+    for (std::uint64_t i = 0; i < harmony.order_size(); ++i) score = std::min(score, section_score(harmony, harmony.span(i), pc));
     return score + (pc == mod12(harmony.chord_at(0.0).root_pc) ? 0.15 : 0.0); // La casa de la progresión
 }
 
@@ -184,6 +207,13 @@ int above_bass(const Chord& chord, Tone tone, int bass) noexcept {
     if (mod12(midi - bass) == 0 && tone != Tone::Natural) midi = lowest_in(chord, colour, midi + 1);
     while (midi > gesture_range(Instrument::Cello).high) midi -= 12; // Sola en su capa: no embarra aunque baje
     return midi;
+}
+
+// ¿Le compensa al clarinete callar un poco más y entrar con la sección nueva? Sí, si en lo que
+// queda de esta no cabe ni la frase más corta y en la otra hay más sitio. Si lo agitan, no espera.
+bool awaits_change(const HarmonyEngine& harmony, double beat, float agitation) noexcept {
+    const double change = harmony.next_change(beat + kEpsilon), left = change - beat;
+    return agitation < 0.5f && left < 2.0 * kBeatsPerBar - kEpsilon && harmony.next_change(change + kEpsilon) - change > left;
 }
 
 // Sube y baja por `size` peldaños sin repetir los extremos: 0 1 2 3 2 1 0...
@@ -293,16 +323,17 @@ void LayerBreath::insert(const BreathNote& note) noexcept {
 }
 
 void LayerBreath::copy_part(const Context& context, double from, double to) noexcept {
-    const MidiPattern& pattern = context.part.pattern;
-    for (double loop = std::floor(from / pattern.length_beats()); loop * pattern.length_beats() < to; ++loop) {
+    walk_part(context, from, [&](const MidiPattern& pattern, double origin) {
+        if (origin >= to) return true;
         for (std::size_t i = 0; i < pattern.size(); ++i) {
             const PatternEvent& event = pattern[i];
-            const double start = loop * pattern.length_beats() + event.start_beat;
+            const double start = origin + event.start_beat;
             if (start < from || start >= to) continue;
             push({start, event.duration_beat,
                   resolve_note(event.note, context.harmony.chord_at(start), context.part.register_base), event.velocity});
         }
-    }
+        return false;
+    });
 }
 
 void LayerBreath::begin(const Context& context, double beat, bool at_once) noexcept {
@@ -338,7 +369,7 @@ void LayerBreath::begin(const Context& context, double beat, bool at_once) noexc
             break;
         case Instrument::Celesta:
             window_end_ = beat;
-            open_window(next_onset(context.part.pattern, beat * scale, at_once) / scale);
+            open_window(next_onset(context, beat * scale, at_once) / scale);
             break;
         default: write_bar(context, bar); break;
     }
@@ -384,7 +415,7 @@ void LayerBreath::advance(const Context& context, float agitation) noexcept {
                 rest_beats_ = kBeatsPerBar * (2 + pick(3, -1, kRest));
                 rest_beats_ *= 1.0 + kSpareRest * spare_of(context.part) - kExtraRest * extra_of(context.part);
             }
-            if (rested_ >= rest_beats_ - kEpsilon) {
+            if (rested_ >= rest_beats_ - kEpsilon && !awaits_change(context.harmony, window_end_, agitation)) {
                 write_phrase(context, window_end_);
             } else {
                 open_window(window_end_ + 1.0); // Se vuelve a preguntar en cada beat
@@ -393,7 +424,7 @@ void LayerBreath::advance(const Context& context, float agitation) noexcept {
         }
         case Instrument::Celesta: {
             const double scale = context.part.gesture.time_scale;
-            open_window(next_onset(context.part.pattern, window_end_ * scale, true) / scale);
+            open_window(next_onset(context, window_end_ * scale, true) / scale);
             write_sparkle(context, agitation);
             break;
         }
@@ -642,9 +673,16 @@ void LayerBreath::write_chords(const Context& context, double step, bool lilt) n
 // Una figura de `cycle_beats` que se repite. El ritmo y el dibujo se deciden una vez por
 // capítulo; las alturas, en cada vuelta, con el acorde que suene.
 void LayerBreath::write_motif(const Context& context, double beat, float agitation) noexcept {
-    const double cycle = context.part.gesture.cycle_beats;
-    window_end_ = bar_of(beat, cycle);
-    open_window(window_end_ + cycle);
+    const double whole = context.part.gesture.cycle_beats;
+    double origin = 0.0, limit = std::numeric_limits<double>::infinity();
+    if (context.harmony.has_sections()) { // Se cuenta desde el principio de la sección, y no pasa a la siguiente
+        const auto section = context.harmony.span_at(beat + kEpsilon);
+        origin = section.start;
+        limit = section.end();
+    }
+    window_end_ = origin + bar_of(beat - origin, whole);
+    open_window(std::min(window_end_ + whole, limit));
+    const double cycle = std::min(whole, window_end_ - window_start_);
     resting_ = false;
     switch (context.part.instrument) {
         case Instrument::Cello: write_bass_motif(context, cycle); break;
@@ -838,11 +876,12 @@ void LayerBreath::write_sparkle_motif(const Context& context, double cycle, floa
 
 // --- Nota pedal ---------------------------------------------------------------------------
 
-// La nota que mejor aguanta toda la progresión, en la octava grave del instrumento. Las
-// ventanas van desde el principio de la escena: todas las capas cambian a la vez. En las impares
-// toca la segunda mejor, si es casi tan buena.
+// La nota que mejor aguanta toda la progresión, en la octava grave del instrumento. Dura
+// kHeldCycles vueltas o, con dos secciones, la pieza entera. Las ventanas van desde el principio
+// de la escena: todas las capas cambian a la vez. En las impares toca la segunda mejor, si es
+// casi tan buena.
 void LayerBreath::write_held(const Context& context, double beat) noexcept {
-    const double length = kHeldCycles * context.harmony.length_beats();
+    const double length = (context.harmony.has_sections() ? 1 : kHeldCycles) * context.harmony.length_beats();
     const double turn = std::floor(beat / length + kEpsilon);
     window_end_ = turn * length;
     open_window((turn + 1.0) * length);
@@ -1054,7 +1093,7 @@ void LayerBreath::write_first_phrase(const Context& context, double beat) noexce
     const double bar = bar_of(beat);
     open_window(bar); // Solo para que cambie la vuelta
     const int bars = 2 + pick(3, -1, kBars) + (beat - bar > 2.0 ? 1 : 0);
-    window_end_ = bar + kBeatsPerBar * bars;
+    window_end_ = std::min(bar + kBeatsPerBar * bars, context.harmony.next_change(beat + kUpbeat));
     copy_part(context, bar, window_end_);
     for (std::size_t i = 0; i < count_; ++i) {
         notes_[i].velocity *= phrase_arc((notes_[i].start - beat) / (window_end_ - beat));
@@ -1070,7 +1109,10 @@ void LayerBreath::write_phrase(const Context& context, double beat) noexcept {
     int bars = 2 + pick(scale < 1.0 ? 2 : 3, -1, kBars);
     if (scale > 1.0) bars *= 2; // Las frases rápidas llevan más notas, no son más cortas
     if (beat - bar > 0.5 * length) ++bars;
-    window_end_ = bar + length * bars;
+    // Se cierra antes de que entre otra sección, aunque quede más corta.
+    const double change = context.harmony.next_change(beat + kUpbeat);
+    if (bar + length * bars > change) bars = std::max(1, static_cast<int>((change - bar) / length + kEpsilon));
+    window_end_ = std::min(bar + length * bars, change);
     resting_ = false;
     contour_ = pick(static_cast<int>(std::size(kContours)), contour_, kContour);
     Slots slots;
@@ -1097,6 +1139,7 @@ std::size_t LayerBreath::write_rhythm(const Context& context, double beat, int b
     const double shortest = kShortestSeconds * context.beats_per_second;
     // Un hueco por acorde: la línea sigue o se mueve al cambiar la armonía.
     const auto add = [&](double start, double end) {
+        end = std::min(end, window_end_); // Solo recorta una frase que no cabe en su sección
         for (double at = start; at < end - kEpsilon && count < slots.size();) {
             double chord_at = at, until = at + context.harmony.beats_left(at);
             if (until - at < shortest) { // A punto de cambiar: anticipa el acorde siguiente
@@ -1331,7 +1374,8 @@ void LayerBreath::sound_now(const Context& context, double beat) noexcept {
         note.midi = nearest_tone(chord, coming->midi);
         note.velocity = coming->velocity;
     } else {
-        const PatternEvent& event = context.part.pattern[0];
+        const int section = context.harmony.has_sections() ? context.harmony.span_at(chord_at).section : 0;
+        const PatternEvent& event = context.pattern_in(section)[0];
         note.midi = nearest_tone(chord, has_last_ ? last_.midi : resolve_note(event.note, chord, context.part.register_base));
         if (!has_last_ && context.part.gesture.register_shift != 0) note.midi = climb(chord, note.midi, ladder_steps(context.part, chord, note.midi, note.midi));
     }

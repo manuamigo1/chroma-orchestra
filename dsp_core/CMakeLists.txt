@@ -23,6 +23,8 @@ if(BUILD_TESTING)
     target_link_libraries(dsp_test PRIVATE dsp_core)
     if(MSVC)
         target_compile_options(dsp_test PRIVATE /W4 /permissive- /utf-8)
+        # En Debug, MSVC reserva a la vez todas las escenas temporales de una función.
+        target_link_options(dsp_test PRIVATE /STACK:8388608)
     endif()
 
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
@@ -30,7 +32,8 @@ if(BUILD_TESTING)
                   escenas cambio escena1 escena2 escena3 escena4 densa respira tacto minuto0 minuto3
                   gesto compas borrar contraste mezcla7 actividad pedal
                   color acorde motivo mascara huecos herramientas slice11
-                  agua eco brisa matices slice12 espejo reflejo slice12b)
+                  agua eco brisa matices slice12 espejo reflejo slice12b
+                  secciones costuras suite slice13)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

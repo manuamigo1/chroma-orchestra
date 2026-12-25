@@ -297,7 +297,14 @@ void Engine::set_variation(bool enabled, std::uint32_t seed) noexcept {
 
 // Un patrón sin papel no tiene quien lo interprete: se toca tal cual.
 bool Engine::breathes(const Layer& layer) const noexcept {
-    return variation_ && layer.config.role >= 0 && layer.config.role < kRoleCount;
+    return variation_ && has_role(layer);
+}
+
+Engine::Turn Engine::turn_of(const Layer& layer, std::uint64_t loop) const noexcept {
+    const MidiPattern& own = layer.config.pattern;
+    if (!follows_sections(layer)) return {own, static_cast<double>(loop) * own.length_beats()};
+    const HarmonyEngine::Span span = harmony_.span(loop);
+    return {span.section == 0 ? own : scene_.parts_b[static_cast<std::size_t>(layer.config.role)], span.start};
 }
 
 LayerBreath::Context Engine::breath_context(const Layer& layer) const noexcept {
@@ -306,7 +313,8 @@ LayerBreath::Context Engine::breath_context(const Layer& layer) const noexcept {
     const auto full = std::count_if(layers_.begin(), layers_.end(), [](const Layer& other) {
         return other.state == LayerState::On && other.config.gesture.voicing == Voicing::Full;
     });
-    return {layer.config, harmony_, sample_rate_ / clock_.samples_per_beat(), full > 1 ? 3 : 4};
+    const MidiPattern* const part_b = follows_sections(layer) ? &scene_.parts_b[static_cast<std::size_t>(layer.config.role)] : nullptr;
+    return {layer.config, harmony_, sample_rate_ / clock_.samples_per_beat(), full > 1 ? 3 : 4, part_b};
 }
 
 void Engine::touch_layer(std::size_t index) noexcept {
@@ -370,16 +378,24 @@ std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
     std::uint64_t change = ~std::uint64_t{0};
     if (mask != 0xFFFFFFFFu) {
         const LayerGesture& gesture = layer.config.gesture;
-        const double cycle = !breathes(layer)          ? layer.config.pattern.length_beats()
-                             : gesture.cycle_beats > 0 ? static_cast<double>(gesture.cycle_beats)
-                                                       : harmony_.length_beats();
+        const double now = std::max(0.0, clock_.beats() - origin_);
+        double from = 0.0, whole = breathes(layer) ? harmony_.length_beats() : layer.config.pattern.length_beats();
+        std::uint64_t section_end = ~std::uint64_t{0};
+        if (follows_sections(layer)) { // El ciclo vuelve a empezar con cada sección
+            HarmonyEngine::Span span = harmony_.span_at(now);
+            while (clock_.sample_at(origin_ + span.end()) <= clock_.position()) span = harmony_.span(span.index + 1);
+            from = span.start;
+            whole = span.length;
+            section_end = clock_.sample_at(origin_ + span.end());
+        }
+        const double cycle = breathes(layer) && gesture.cycle_beats > 0 ? static_cast<double>(gesture.cycle_beats) : whole;
         const double length = cycle / static_cast<double>(kBits);
-        auto bit = static_cast<std::uint64_t>(std::max(0.0, clock_.beats() - origin_) / length);
-        const auto end_of = [&](std::uint64_t at) { return clock_.sample_at(origin_ + static_cast<double>(at + 1) * length); };
+        auto bit = static_cast<std::uint64_t>(std::max(0.0, now - from) / length);
+        const auto end_of = [&](std::uint64_t at) { return clock_.sample_at(origin_ + from + static_cast<double>(at + 1) * length); };
         while (end_of(bit) <= clock_.position()) ++bit; // La frontera cae en una muestra entera
         open = (mask >> (bit % kBits)) & 1u;
         for (std::uint64_t i = 0; i < kBits && ((mask >> (bit % kBits)) & 1u) == static_cast<std::uint32_t>(open); ++i) ++bit;
-        change = end_of(bit - 1);
+        change = std::min(end_of(bit - 1), section_end);
     }
     if (open != layer.muted) return change;
     layer.muted = !open;
@@ -419,12 +435,12 @@ void Engine::locate(Layer& layer) const noexcept {
         schedule(layer);
         return;
     }
-    const MidiPattern& pattern = layer.config.pattern;
-    layer.loop = static_cast<std::uint64_t>(std::max(0.0, clock_.beats() - origin_) / pattern.length_beats());
+    const double now = std::max(0.0, clock_.beats() - origin_);
+    layer.loop = follows_sections(layer) ? harmony_.span_at(now).index : static_cast<std::uint64_t>(now / layer.config.pattern.length_beats());
     layer.next_event = 0;
     schedule(layer);
     while (layer.next_sample < clock_.position()) {
-        if (++layer.next_event == pattern.size()) {
+        if (++layer.next_event == turn_of(layer, layer.loop).pattern.size()) {
             layer.next_event = 0;
             ++layer.loop;
         }
@@ -442,9 +458,7 @@ double Engine::bar_from_now() const noexcept {
 bool Engine::set_scene(const Scene& scene) noexcept {
     static_assert(std::is_trivially_copyable_v<Scene>); // Copiarla no reserva memoria
     if (!(scene.bpm >= kMinBpm && scene.bpm <= kMaxBpm)) return false;
-    for (const LayerConfig& part : scene.parts) {
-        if (part.pattern.size() == 0 || part.max_polyphony < 1) return false;
-    }
+    if (!is_complete(scene)) return false;
     next_scene_ = scene;
     has_next_scene_ = true;
     // Parado no hay nada que esperar: entra desde el principio del compás actual.
@@ -546,19 +560,17 @@ void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
 }
 
 void Engine::schedule(Layer& layer) const noexcept {
-    const MidiPattern& pattern = layer.config.pattern;
-    if (pattern.size() == 0) return;
+    if (layer.config.pattern.size() == 0) return;
     if (breathes(layer)) {
         layer.next_sample = clock_.sample_at(origin_ + layer.breath.next_beat());
         return;
     }
-    const double loop_start = origin_ + static_cast<double>(layer.loop) * pattern.length_beats();
-    layer.next_sample = clock_.sample_at(loop_start + pattern[layer.next_event].start_beat);
+    const Turn turn = turn_of(layer, layer.loop);
+    layer.next_sample = clock_.sample_at(origin_ + turn.start + turn.pattern[layer.next_event].start_beat);
 }
 
 void Engine::trigger_due_events(std::size_t layer_index) noexcept {
     Layer& layer = layers_[layer_index];
-    const MidiPattern& pattern = layer.config.pattern;
     if (breathes(layer)) {
         while (layer.next_sample <= clock_.position()) {
             if (const BreathNote* const note = layer.breath.next()) {
@@ -579,16 +591,16 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
         return;
     }
     while (layer.next_sample <= clock_.position()) {
-        const PatternEvent& event = pattern[layer.next_event];
-        const double start =
-            origin_ + static_cast<double>(layer.loop) * pattern.length_beats() + event.start_beat;
+        const Turn turn = turn_of(layer, layer.loop);
+        const PatternEvent& event = turn.pattern[layer.next_event];
+        const double start = origin_ + turn.start + event.start_beat;
         const std::uint64_t gate =
             clock_.sample_at(start + event.duration_beat) - layer.next_sample;
         const int midi =
             resolve_note(event.note, harmony_.chord_at(start - origin_), layer.config.register_base);
         if (!layer.muted) start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
 
-        if (++layer.next_event == pattern.size()) {
+        if (++layer.next_event == turn.pattern.size()) {
             layer.next_event = 0;
             ++layer.loop;
         }
@@ -607,7 +619,6 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
         schedule(layer);
         return;
     }
-    const MidiPattern& pattern = layer.config.pattern;
     const std::uint64_t now = clock_.position();
     if (now == 0) return; // Arranque desde el principio: no hay nada que retomar
     const auto shortest = static_cast<std::uint64_t>(kMinJoinSeconds * sample_rate_);
@@ -620,25 +631,40 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
     bool sounding = false;
     const PatternEvent* latest = nullptr;
     double latest_start = 0.0;
-    const double loop = std::floor((clock_.beats() - origin_) / pattern.length_beats());
-    for (std::size_t i = 0; i < pattern.size(); ++i) {
-        const PatternEvent& event = pattern[i];
-        double start = origin_ + loop * pattern.length_beats() + event.start_beat;
-        if (clock_.sample_at(start) >= now) start -= pattern.length_beats();
-        if (start < origin_) continue;
+    const auto resume = [&](const PatternEvent& event, double start) {
+        if (start < origin_) return;
         if (!latest || start >= latest_start) {
             latest = &event;
             latest_start = start;
         }
         const std::uint64_t end = clock_.sample_at(start + event.duration_beat);
-        if (end < now + shortest) continue;
+        if (end < now + shortest) return;
         play(event, start, end - now);
         sounding = true;
+    };
+    if (follows_sections(layer)) {
+        // La vuelta anterior puede ser otra sección, con otras notas.
+        const std::uint64_t current = harmony_.span_at(std::max(0.0, clock_.beats() - origin_)).index;
+        for (std::uint64_t loop = current > 0 ? current - 1 : 0; loop <= current; ++loop) {
+            const Turn turn = turn_of(layer, loop);
+            for (std::size_t i = 0; i < turn.pattern.size(); ++i) {
+                const double start = origin_ + turn.start + turn.pattern[i].start_beat;
+                if (clock_.sample_at(start) < now) resume(turn.pattern[i], start);
+            }
+        }
+    } else {
+        const MidiPattern& pattern = layer.config.pattern;
+        const double loop = std::floor((clock_.beats() - origin_) / pattern.length_beats());
+        for (std::size_t i = 0; i < pattern.size(); ++i) {
+            double start = origin_ + loop * pattern.length_beats() + pattern[i].start_beat;
+            if (clock_.sample_at(start) >= now) start -= pattern.length_beats();
+            resume(pattern[i], start);
+        }
     }
     if (!latest) {
-        latest = &pattern[layer.next_event];
-        latest_start =
-            origin_ + static_cast<double>(layer.loop) * pattern.length_beats() + latest->start_beat;
+        const Turn turn = turn_of(layer, layer.loop);
+        latest = &turn.pattern[layer.next_event];
+        latest_start = origin_ + turn.start + latest->start_beat;
     }
     if (!sounding && layer.next_sample >= now + shortest) {
         play(*latest, latest_start, layer.next_sample - now);

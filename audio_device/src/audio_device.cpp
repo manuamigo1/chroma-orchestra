@@ -248,9 +248,7 @@ void AudioDevice::set_muted(bool muted) { impl_->muted.store(muted, std::memory_
 bool AudioDevice::set_scene(const Scene& scene) {
     Impl& s = *impl_;
     if (!(scene.bpm >= Engine::kMinBpm && scene.bpm <= Engine::kMaxBpm)) return false;
-    for (const LayerConfig& part : scene.parts) {
-        if (part.pattern.size() == 0 || part.max_polyphony < 1) return false;
-    }
+    if (!is_complete(scene)) return false;
     const auto slot = find_free(s.scene_slots);
     if (slot == s.scene_slots.end()) return false;
     slot->scene = scene;

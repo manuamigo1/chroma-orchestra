@@ -55,7 +55,8 @@ public:
     // notas que quedan por decidir. Sin variación no hace nada: se toca lo escrito.
     void set_gesture(std::size_t index, const LayerGesture& gesture) noexcept;
     // Qué tramos del ciclo de la capa suenan: 32, del bit 0 en adelante. El ciclo es el de su
-    // motivo o, sin él, una vuelta de la progresión; también con una nota pedal. En un tramo
+    // motivo o, sin él, una vuelta de la progresión; también con una nota pedal. Con dos secciones
+    // cuenta desde el principio de la que suena, y una vuelta es una sección. En un tramo
     // apagado no ataca nada, lo sostenido se suelta y lo pulsado muere solo; al salir, lo
     // sostenido vuelve en rampa con el acorde de ese instante. No mueve el reloj ni las
     // decisiones de la capa. Con 0 equivale a clear_layer().
@@ -148,6 +149,12 @@ private:
         std::uint64_t order = 0;
     };
 
+    // Una vuelta del patrón de una capa sin respiración. Con dos secciones, cada una es una vuelta.
+    struct Turn {
+        const MidiPattern& pattern;
+        double start; // Beats desde el principio de la escena
+    };
+
     float master_gain(float left, float right) noexcept;
     void read_modulation(std::size_t layer_index, bool snap) noexcept;
     void configure_body(Layer& layer) const noexcept;
@@ -155,6 +162,9 @@ private:
     void finish_fade(std::size_t index) noexcept;
     void join_pattern(std::size_t layer_index) noexcept;
     bool breathes(const Layer& layer) const noexcept;
+    bool has_role(const Layer& layer) const noexcept { return layer.config.role >= 0 && layer.config.role < kRoleCount; }
+    bool follows_sections(const Layer& layer) const noexcept { return harmony_.has_sections() && has_role(layer); }
+    Turn turn_of(const Layer& layer, std::uint64_t loop) const noexcept;
     LayerBreath::Context breath_context(const Layer& layer) const noexcept;
     void measure_agitation(Layer& layer) const noexcept;
     void adopt_part(LayerConfig& config) const noexcept;

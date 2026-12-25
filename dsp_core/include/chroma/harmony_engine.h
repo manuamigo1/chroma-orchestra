@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace chroma {
@@ -52,51 +53,96 @@ inline int resolve_note(const RelativeNote& note, const Chord& chord, int regist
            note.alteration;
 }
 
-// Armonía global: una única progresión en bucle que comparten todas las capas.
+// Armonía global: una única progresión en bucle que comparten todas las capas. Puede tener dos
+// secciones, A y B, que se tocan en el orden que se pida (A A B A, por ejemplo) y vuelta a
+// empezar. Todos los beats se cuentan desde el principio de la escena.
 class HarmonyEngine {
 public:
-    static constexpr std::size_t kMaxSteps = 16;
+    static constexpr std::size_t kMaxSteps = 16;   // Por sección
+    static constexpr std::size_t kMaxSections = 2; // 0 = A, 1 = B
+    static constexpr std::size_t kMaxOrder = 8;
+
+    // Una sección cada vez que suena. `index` las numera desde el principio de la escena.
+    struct Span {
+        std::uint64_t index = 0;
+        int section = 0;
+        double start = 0.0, length = 0.0;
+
+        double end() const noexcept { return start + length; }
+    };
 
     HarmonyEngine() noexcept { set_progression(kAMinorProgression, Mode::AMinor); }
 
-    // Devuelve false, sin modificar nada, si la progresión no es válida.
+    // Una sola sección. Devuelve false, sin modificar nada, si la progresión no es válida.
     bool set_progression(std::span<const ProgressionStep> steps, Mode mode) noexcept {
-        if (steps.empty() || steps.size() > kMaxSteps) return false;
-        double total = 0.0;
-        for (const auto& step : steps) {
-            if (!(step.beats > 0.0) || step.chord.tone_count < 1 || step.chord.tone_count > 7) {
-                return false;
-            }
-            total += step.beats;
+        if (!valid(steps)) return false;
+        store(0, steps);
+        order_[0] = 0;
+        order_count_ = 1;
+        length_beats_ = sections_[0].length;
+        mode_ = mode;
+        return true;
+    }
+
+    // Dos secciones. `order` dice cuál suena cada vez (0 = A, 1 = B). Si algo no vale, igual.
+    bool set_sections(std::span<const ProgressionStep> a, std::span<const ProgressionStep> b, std::span<const int> order, Mode mode) noexcept {
+        if (!valid(a) || !valid(b) || order.empty() || order.size() > kMaxOrder) return false;
+        for (const int section : order) {
+            if (section < 0 || section >= static_cast<int>(kMaxSections)) return false;
         }
-        for (std::size_t i = 0; i < steps.size(); ++i) steps_[i] = steps[i];
-        count_ = steps.size();
-        length_beats_ = total;
+        store(0, a);
+        store(1, b);
+        order_count_ = order.size();
+        length_beats_ = 0.0;
+        for (std::size_t i = 0; i < order_count_; ++i) {
+            order_[i] = static_cast<std::uint8_t>(order[i]);
+            length_beats_ += sections_[order_[i]].length;
+        }
         mode_ = mode;
         return true;
     }
 
     const Chord& chord_at(double beat) const noexcept {
-        double pos = std::fmod(beat, length_beats_);
-        for (std::size_t i = 0; i + 1 < count_; ++i) {
-            if (pos < steps_[i].beats) return steps_[i].chord;
-            pos -= steps_[i].beats;
-        }
-        return steps_[count_ - 1].chord;
+        double pos = 0.0;
+        return step_at(beat, pos).chord;
     }
 
     // Beats que faltan para que acabe el acorde que suena en `beat`; siempre más de 0.
     double beats_left(double beat) const noexcept {
-        double pos = std::fmod(beat, length_beats_);
-        for (std::size_t i = 0; i + 1 < count_; ++i) {
-            if (pos < steps_[i].beats) return steps_[i].beats - pos;
-            pos -= steps_[i].beats;
-        }
-        return steps_[count_ - 1].beats - pos;
+        double pos = 0.0;
+        const ProgressionStep& step = step_at(beat, pos);
+        return step.beats - pos;
     }
 
     Mode mode() const noexcept { return mode_; }
-    double length_beats() const noexcept { return length_beats_; }
+    double length_beats() const noexcept { return length_beats_; } // La pieza entera, con sus repeticiones
+
+    // --- Secciones. Sin ellas, cada vuelta de la progresión cuenta como una sección A.
+
+    bool has_sections() const noexcept { return order_count_ > 1 || order_[0] != 0; }
+    std::size_t order_size() const noexcept { return order_count_; }
+    double section_length(int section) const noexcept { return sections_[static_cast<std::size_t>(section)].length; }
+
+    Span span(std::uint64_t index) const noexcept {
+        const auto place = static_cast<std::size_t>(index % order_count_);
+        double start = static_cast<double>(index / order_count_) * length_beats_;
+        for (std::size_t i = 0; i < place; ++i) start += sections_[order_[i]].length;
+        return {index, order_[place], start, sections_[order_[place]].length};
+    }
+    Span span_at(double beat) const noexcept {
+        Span at = span(static_cast<std::uint64_t>(std::floor(beat / length_beats_)) * order_count_);
+        while (beat >= at.end()) at = span(at.index + 1);
+        return at;
+    }
+    // Beat en el que entra una sección distinta de la que suena en `beat`; infinito si no la hay.
+    double next_change(double beat) const noexcept {
+        const Span now = span_at(beat);
+        for (std::uint64_t i = 1; i < order_count_; ++i) {
+            const Span next = span(now.index + i);
+            if (next.section != now.section) return next.start;
+        }
+        return std::numeric_limits<double>::infinity();
+    }
 
     // i - VI - iv - V en La menor. El V es Mi mayor: usa la sensible (Sol#).
     static constexpr std::array<ProgressionStep, 4> kAMinorProgression{{
@@ -107,8 +153,44 @@ public:
     }};
 
 private:
-    std::array<ProgressionStep, kMaxSteps> steps_{};
-    std::size_t count_ = 0;
+    struct Section {
+        std::array<ProgressionStep, kMaxSteps> steps{};
+        std::size_t count = 0;
+        double length = 0.0;
+    };
+
+    static bool valid(std::span<const ProgressionStep> steps) noexcept {
+        if (steps.empty() || steps.size() > kMaxSteps) return false;
+        for (const auto& step : steps) {
+            if (!(step.beats > 0.0) || step.chord.tone_count < 1 || step.chord.tone_count > 7) return false;
+        }
+        return true;
+    }
+
+    void store(std::size_t index, std::span<const ProgressionStep> steps) noexcept {
+        Section& section = sections_[index];
+        section.length = 0.0;
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+            section.steps[i] = steps[i];
+            section.length += steps[i].beats;
+        }
+        section.count = steps.size();
+    }
+
+    // El acorde de `beat`; `pos` queda en los beats que lleva sonando.
+    const ProgressionStep& step_at(double beat, double& pos) const noexcept {
+        pos = std::fmod(beat, length_beats_);
+        std::size_t place = 0;
+        for (; place + 1 < order_count_ && pos >= sections_[order_[place]].length; ++place) pos -= sections_[order_[place]].length;
+        const Section& section = sections_[order_[place]];
+        std::size_t i = 0;
+        for (; i + 1 < section.count && pos >= section.steps[i].beats; ++i) pos -= section.steps[i].beats;
+        return section.steps[i];
+    }
+
+    std::array<Section, kMaxSections> sections_{};
+    std::array<std::uint8_t, kMaxOrder> order_{};
+    std::size_t order_count_ = 1;
     double length_beats_ = 0.0;
     Mode mode_ = Mode::AMinor;
 };
