@@ -5,6 +5,7 @@ extends Node
 class Layer:
 	var pattern := -1
 	var pan := 0.0
+	var spread := 0.0
 	var cutoff := -1.0
 	var reverb := -1.0
 	var expression := -1.0
@@ -15,6 +16,7 @@ class Layer:
 	var cycle := 0.0
 	var tone := 0
 	var voicing := 0
+	var mirror_voice := false
 	var mask := 0xFFFFFFFF
 	var masks := 0 # Veces que ha cambiado
 	var density := 0.5
@@ -84,7 +86,7 @@ func touch_layer(id: int) -> void:
 	touched += 1
 
 
-func set_layer_gesture(id: int, register_shift: int, density: float, held := false, cycle := 0.0, tone := 0, voicing := 0) -> void:
+func set_layer_gesture(id: int, register_shift: int, density: float, held := false, cycle := 0.0, tone := 0, voicing := 0, mirror_voice := false) -> void:
 	if (not layers.has(id) or absi(register_shift) > 7 or cycle not in [0.0, 1.0, 2.0, 4.0, 8.0]
 			or density < 0.0 or density > 1.0 or tone not in range(4) or voicing not in range(4)):
 		errors += 1
@@ -94,6 +96,7 @@ func set_layer_gesture(id: int, register_shift: int, density: float, held := fal
 	layer.cycle = cycle
 	layer.tone = tone
 	layer.voicing = voicing
+	layer.mirror_voice = mirror_voice
 	layer.density = density
 	layer.held = held
 	layer.gestures += 1
@@ -112,11 +115,12 @@ func clear_strokes() -> void:
 	layers.clear()
 
 
-func set_layer_pan(id: int, pan: float) -> void:
-	if layers.has(id):
-		layers[id].pan = pan
-	else:
+func set_layer_pan(id: int, pan: float, spread := 0.0) -> void:
+	if not layers.has(id) or absf(pan) > 1.0 or spread < 0.0 or spread > 1.0:
 		errors += 1
+		return
+	layers[id].pan = pan
+	layers[id].spread = spread
 
 
 func update_layer_modulation(id: int, cutoff: float, reverb: float, expression: float,

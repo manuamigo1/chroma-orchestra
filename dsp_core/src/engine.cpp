@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "chroma/denormals.h"
+#include "chroma/mirror_voice.h"
 #include "instrument_profiles.h"
 #include "viola_body_ir.h"
 
@@ -15,12 +16,16 @@ namespace {
 
 constexpr double kSmoothingSeconds = 0.020;
 constexpr double kPanSmoothingSeconds = 0.050;
+// Apertura a fondo: cada lado se va casi del todo, pero nunca a un solo oído.
+constexpr float kSpreadReach = 0.85f;
+constexpr double kSideTailSeconds = 0.25; // Lo que tardan en apagarse la caja y el filtro de un lado
 constexpr double kSendSmoothingSeconds = 0.060; // Un matiz entra como agua, no como un interruptor
 // Más lento: cambiar la profundidad mueve el retardo, y eso también desafina.
 constexpr double kWobbleSmoothingSeconds = 0.150;
 constexpr double kLayerFadeInSeconds = 0.025;
 constexpr double kLayerFadeOutSeconds = 0.030;
 constexpr double kMinJoinSeconds = 0.060; // Restos de nota más cortos no se retoman
+constexpr double kStrumBeats = 0.12;      // Las notas de un acorde no entran a la vez exacta
 constexpr double kGestureGrid = 0.5;      // Beats: un gesto nuevo entra en la corchea siguiente
 
 constexpr double kTremoloHz = 5.2;
@@ -161,6 +166,7 @@ void Engine::prepare(double sample_rate, double bpm) {
     };
     fade_in_samples_ = samples(kLayerFadeInSeconds);
     fade_out_samples_ = samples(kLayerFadeOutSeconds);
+    side_tail_samples_ = samples(kSideTailSeconds);
     wobble_range_ = static_cast<float>(kWobbleSeconds * sample_rate);
     const auto decay = [sample_rate](double seconds) { // Por paso de control
         return static_cast<float>(std::exp(-static_cast<double>(kControlInterval) / (seconds * sample_rate)));
@@ -184,10 +190,16 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.join = false;
         layer.muted = layer.replaces = false;
         layer.fade_left = 0;
-        layer.body.prepare(body_irs_[static_cast<std::size_t>(Instrument::Viola)]);
+        for (Side& side : layer.sides) {
+            side.body.prepare(body_irs_[static_cast<std::size_t>(Instrument::Viola)]);
+            side.filter.reset();
+            side.wobble_line.prepare(sample_rate, kWobbleSeconds);
+            side.left.prepare(sample_rate, kPanSmoothingSeconds);
+            side.right.prepare(sample_rate, kPanSmoothingSeconds);
+        }
         configure_body(layer);
-        layer.filter.reset();
-        layer.wobble_line.prepare(sample_rate, kWobbleSeconds);
+        layer.next_side = 0;
+        layer.tail = 0;
         const double spread = 1.0 + kLfoSpread * (static_cast<double>(i % 5) - 2.0);
         layer.tremolo_lfo.prepare(sample_rate, kTremoloHz * spread);
         layer.wobble_lfo.prepare(sample_rate, kWobbleHz * spread);
@@ -196,8 +208,6 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.expression.prepare(sample_rate, kSmoothingSeconds);
         layer.tremolo.prepare(sample_rate, kSmoothingSeconds);
         layer.wobble.prepare(sample_rate, kWobbleSmoothingSeconds);
-        layer.left.prepare(sample_rate, kPanSmoothingSeconds);
-        layer.right.prepare(sample_rate, kPanSmoothingSeconds);
         for (SendSmoother* send : {&layer.water, &layer.echo, &layer.breeze}) send->prepare(sample_rate, kSendSmoothingSeconds);
         read_modulation(i, true);
         layer.level = 0.0f;
@@ -219,6 +229,7 @@ void Engine::prepare(double sample_rate, double bpm) {
     limiter_smoothing_ = coefficient(kLimiterSmoothingSeconds);
     limiter_gain_ = 1.0f;
     note_counter_ = 0;
+    mirror_counter_ = 0;
     control_phase_ = 0;
     was_playing_ = false;
     feedback_.beat_position.store(0.0, std::memory_order_relaxed);
@@ -241,7 +252,9 @@ bool Engine::set_layer(std::size_t index, const LayerConfig& config) noexcept {
 void Engine::configure_body(Layer& layer) const noexcept {
     const auto& ir = body_irs_[static_cast<std::size_t>(layer.config.instrument)];
     layer.has_body = !ir.empty();
-    if (layer.has_body) layer.body.set_response(ir);
+    if (layer.has_body) {
+        for (Side& side : layer.sides) side.body.set_response(ir);
+    }
     layer.low_mode_gain = {};
     if (layer.config.instrument != Instrument::Cello) return;
     for (std::size_t i = 0; i < layer.low_modes.size(); ++i) {
@@ -261,6 +274,7 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     layer.state = LayerState::On;
     layer.join = true;
     layer.muted = layer.replaces = false;
+    layer.next_side = 0;
     layer.fade_length = fade_in_samples_;
     layer.fade_left = was_playing_ ? fade_in_samples_ : 0;
     read_modulation(index, true);
@@ -484,9 +498,8 @@ void Engine::finish_fade(std::size_t index) noexcept {
     layer.state = LayerState::Off;
     layer.muted = false;
     layer.level = 0.0f;
-    layer.body.clear();
-    layer.filter.reset();
-    layer.wobble_line.clear();
+    for (Side& side : layer.sides) side.clear();
+    layer.tail = 0;
     layer.tremolo_lfo.reset();
     layer.wobble_lfo.reset();
     if (layer.has_pending) {
@@ -515,10 +528,18 @@ void Engine::read_modulation(std::size_t layer_index, bool snap) noexcept {
     apply(layer.expression, read_unit(source.expression));
     apply(layer.tremolo, read_unit(source.tremolo));
     apply(layer.wobble, read_unit(source.pitch_wobble));
-    // Potencia constante, normalizada para que el centro tenga ganancia 1.
-    const float angle = (read_pan(source.pan) + 1.0f) * 0.25f * std::numbers::pi_v<float>;
-    apply(layer.left, std::numbers::sqrt2_v<float> * std::cos(angle));
-    apply(layer.right, std::numbers::sqrt2_v<float> * std::sin(angle));
+    // El suelo de la música se queda en su sitio: el cello y la nota pedal no se abren.
+    const bool grounded = layer.config.instrument == Instrument::Cello || layer.config.gesture.held;
+    const float spread = grounded ? 0.0f : read_unit(source.spread);
+    layer.open = spread > 0.0f;
+    const float pan = read_pan(source.pan), away = kSpreadReach * spread;
+    for (std::size_t i = 0; i < layer.sides.size(); ++i) {
+        // Potencia constante, normalizada para que el centro tenga ganancia 1.
+        const float at = std::clamp(i == 0 ? pan - away : pan + away, -1.0f, 1.0f);
+        const float angle = (at + 1.0f) * 0.25f * std::numbers::pi_v<float>;
+        apply(layer.sides[i].left, std::numbers::sqrt2_v<float> * std::cos(angle));
+        apply(layer.sides[i].right, std::numbers::sqrt2_v<float> * std::sin(angle));
+    }
     apply(layer.water, read_unit(source.send_water));
     apply(layer.echo, read_unit(source.send_echo));
     apply(layer.breeze, read_unit(source.send_breeze));
@@ -547,6 +568,7 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
                     layer.replaces = false;
                     start_note(layer_index, fold_into_range(note->midi, layer.config), note->velocity,
                                end > layer.next_sample ? end - layer.next_sample : 1, note->ramp);
+                    if (layer.config.gesture.mirror_voice) start_mirror(layer_index, *note);
                 }
                 layer.breath.pop();
             } else {
@@ -625,13 +647,15 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
 
 void Engine::start_note(std::size_t layer_index, int midi, float velocity,
                         std::uint64_t gate, float ramp) noexcept {
-    const LayerConfig& config = layers_[layer_index].config;
+    Layer& layer = layers_[layer_index];
+    const LayerConfig& config = layer.config;
     const int polyphony = config.gesture.voicing == Voicing::Full ? std::max(config.max_polyphony, 4) : config.max_polyphony;
 
     int held = 0;
     std::size_t sounding = 0;
     Voice* oldest_in_layer = nullptr;
     Voice* quietest_releasing = nullptr;
+    Voice* mirror = nullptr;       // El reflejo que menos se oye: cede su sitio antes que nadie
     Voice* oldest = nullptr;       // Una nota pedal no vuelve en muchos compases: solo si no hay otra
     const auto is_pedal = [this](const Voice& voice) {
         const Layer& owner = layers_[voice.layer];
@@ -640,6 +664,10 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     for (auto& voice : voices_) {
         if (voice.synth->is_idle() || voice.synth->is_fading()) continue;
         ++sounding;
+        if (voice.mirror) {
+            if (!mirror || voice.synth->envelope() < mirror->synth->envelope()) mirror = &voice;
+            continue; // Ni ocupa la polifonía de su capa ni compite con las demás
+        }
         if (!oldest || (is_pedal(voice) != is_pedal(*oldest) ? is_pedal(*oldest) : voice.order < oldest->order)) oldest = &voice;
         if (!voice.synth->is_held()) {
             if (!quietest_releasing ||
@@ -659,9 +687,15 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
 
     if (held >= polyphony) oldest_in_layer->synth->release();
     if (sounding >= kMaxVoices) {
-        (quietest_releasing ? quietest_releasing : oldest)->synth->steal();
+        (mirror ? mirror : quietest_releasing ? quietest_releasing : oldest)->synth->steal();
     }
 
+    // Una nota a cada lado: la melodía se contesta a sí misma y el acorde se abre.
+    if (!layer.open) layer.next_side = 0;
+    free_slot->side = layer.next_side;
+    layer.next_side = 1 - layer.next_side;
+    free_slot->midi = midi;
+    free_slot->mirror = false;
     free_slot->layer = layer_index;
     free_slot->order = note_counter_++;
     // El slot estaba libre: ninguno de sus instrumentos suena.
@@ -672,10 +706,65 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     if (ramp > 0.0f) free_slot->synth->soften(ramp);
 }
 
+// El reflejo de una nota que acaba de empezar. Nunca le quita el sitio a otra: si las 24 están
+// ocupadas, no suena.
+void Engine::start_mirror(std::size_t layer_index, const BreathNote& note) noexcept {
+    Layer& layer = layers_[layer_index];
+    const LayerConfig& config = layer.config;
+    // De un acorde se refleja su nota más grave, y las demás cuentan para no rozarlas.
+    std::array<int, 2 * kMaxVoices> near{};
+    std::size_t count = 0;
+    BreathNote source = note;
+    source.midi = fold_into_range(note.midi, config);
+    for (std::size_t ahead = 1; count < kMaxVoices; ++ahead) {
+        const BreathNote* const other = layer.breath.peek(ahead);
+        if (!other || other->start - note.start > kStrumBeats) break;
+        const int midi = fold_into_range(other->midi, config);
+        near[count++] = midi;
+        source.midi = std::min(source.midi, midi);
+    }
+
+    std::size_t sounding = 0, side = 0;
+    std::uint64_t latest = 0;
+    Voice* before = nullptr;
+    for (auto& voice : voices_) {
+        if (voice.synth->is_idle() || voice.synth->is_fading()) continue;
+        ++sounding;
+        if (voice.layer != layer_index || !voice.synth->is_held()) continue;
+        if (voice.mirror) {
+            before = &voice;
+            continue;
+        }
+        near[count++] = voice.midi;
+        if (voice.order >= latest) {
+            latest = voice.order;
+            side = 1 - voice.side; // Enfrente de la nota que refleja
+        }
+    }
+    // El reflejo de un acorde dura lo que la nota que refleja, aunque las otras se muevan.
+    if (before && config.instrument == Instrument::Viola) return;
+    if (before) before->synth->release();
+    const auto mirrored = mirror_note(source, config, harmony_, {near.data(), count});
+    const auto slot = std::find_if(voices_.begin(), voices_.end(), [](const Voice& voice) { return voice.synth->is_idle(); });
+    if (!mirrored || sounding >= kMaxVoices || slot == voices_.end()) return;
+
+    slot->layer = layer_index;
+    slot->side = layer.open ? side : 0;
+    slot->midi = fold_into_range(mirrored->midi, config);
+    slot->mirror = true;
+    if (config.instrument == Instrument::Viola) slot->viola.set_preset(config.preset);
+    slot->synth = &slot->of(config.instrument);
+    const std::uint64_t now = clock_.position(), end = clock_.sample_at(origin_ + mirrored->end());
+    slot->synth->start(slot->midi, mirrored->velocity, end > now ? end - now : 1, 0x5bd1e995u + ++mirror_counter_);
+    if (mirrored->ramp > 0.0f) slot->synth->soften(mirrored->ramp);
+    // Una melodía se queda en su lado, con el reflejo enfrente, en vez de saltar en cada nota.
+    if (config.instrument != Instrument::Viola) layer.next_side = 0;
+}
+
 void Engine::update_filter(Layer& layer) const noexcept {
     const double cutoff =
         kMinCutoffHz * std::pow(kMaxCutoffHz / kMinCutoffHz, layer.cutoff.value());
-    layer.filter.set(cutoff, kFilterQ, sample_rate_);
+    for (Side& side : layer.sides) side.filter.set(cutoff, kFilterQ, sample_rate_);
 }
 
 // Limitador estéreo enlazado: ataque rápido, recuperación lenta y sin latencia.
@@ -704,11 +793,17 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
         std::array<float, kControlInterval> expression;
         for (std::uint32_t n = 0; n < frames; ++n) expression[n] = layer.expression.next();
 
-        std::array<float, kControlInterval> buffer{};
+        std::array<float, kControlInterval> buffer{}, far_buffer{}; // Un lado y el otro
         for (auto& voice : voices_) {
-            if (voice.layer == i) voice.synth->render_add(buffer.data(), expression.data(), frames);
+            if (voice.layer != i) continue;
+            if (voice.side == 1 && !voice.synth->is_idle()) layer.tail = side_tail_samples_;
+            voice.synth->render_add(voice.side == 0 ? buffer.data() : far_buffer.data(), expression.data(), frames);
         }
-        if (layer.has_body) layer.body.process(buffer.data(), frames);
+        auto& [near_side, far_side] = layer.sides;
+        const bool both = layer.tail > 0;
+        if (layer.has_body) near_side.body.process(buffer.data(), frames);
+        if (layer.has_body && both) far_side.body.process(far_buffer.data(), frames);
+        // Los modos graves son del cello, que nunca se abre.
         for (std::size_t m = 0; m < layer.low_modes.size(); ++m) {
             const float gain = layer.low_mode_gain[m];
             if (gain == 0.0f) continue;
@@ -720,19 +815,29 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
         any_tinted = any_tinted || tinted;
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
-            float sample = layer.filter.lowpass(buffer[n]) * expression[n];
-            sample *= 1.0f - kTremoloDepth * layer.tremolo.next() * layer.tremolo_lfo.next_unipolar();
-            sample = layer.wobble_line.process(
-                sample, ModDelay::kMinDelay +
-                            wobble_range_ * layer.wobble.next() * layer.wobble_lfo.next_unipolar());
+            const float shake = 1.0f - kTremoloDepth * layer.tremolo.next() * layer.tremolo_lfo.next_unipolar();
+            const float delay = ModDelay::kMinDelay + wobble_range_ * layer.wobble.next() * layer.wobble_lfo.next_unipolar();
+            float sample = near_side.filter.lowpass(buffer[n]) * expression[n];
+            sample *= shake;
+            sample = near_side.wobble_line.process(sample, delay);
+            float far_sample = 0.0f;
+            if (both) far_sample = far_side.wobble_line.process(far_side.filter.lowpass(far_buffer[n]) * expression[n] * shake, delay);
             if (layer.fade_left > 0) {
                 const float left =
                     static_cast<float>(--layer.fade_left) / static_cast<float>(layer.fade_length);
                 const float level = layer.state == LayerState::FadingOut ? left : 1.0f - left;
-                sample *= level * level * (3.0f - 2.0f * level); // Sin esquinas en los extremos
+                const float smooth = level * level * (3.0f - 2.0f * level); // Sin esquinas en los extremos
+                sample *= smooth;
+                far_sample *= smooth;
+            }
+            float left = sample * near_side.left.next(), right = sample * near_side.right.next();
+            const float far_left = far_side.left.next(), far_right = far_side.right.next();
+            if (both) {
+                left += far_sample * far_left;
+                right += far_sample * far_right;
+                sample += far_sample; // La reverb, el Agua y el nivel no saben de lados
             }
             layer.level = std::max(std::abs(sample), layer.level * level_decay_);
-            const float left = sample * layer.left.next(), right = sample * layer.right.next();
             dry_left[n] += left;
             dry_right[n] += right;
             wet[n] += sample * layer.send.next();
@@ -743,6 +848,10 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
             echo_right[n] += right * echo;
             breeze_left[n] += left * breeze;
             breeze_right[n] += right * breeze;
+        }
+        if (both) {
+            layer.tail -= std::min(layer.tail, frames);
+            if (layer.tail == 0) far_side.clear(); // Ya calla: la próxima vez empieza de cero
         }
     }
 

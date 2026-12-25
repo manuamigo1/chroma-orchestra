@@ -95,7 +95,15 @@ Object.assign(ICON, { // Los tres matices
   water: '<path d="M12 3.300c2.400 3.100 3.900 5.300 3.900 7.300a3.900 3.900 0 0 1-7.800 0c0-2 1.500-4.200 3.900-7.300z"/><path d="M3.300 17.300c1.900-1.500 3.700-1.500 5.700 0s3.900 1.500 5.900 0 3.900-1.500 5.800 0M6.300 21c1.300-.900 2.500-.900 3.800 0s2.500.900 3.800 0 2.500-.9 3.700 0"/>',
   echo: '<path d="M4.600 6.800c1.700 3.300 1.700 7 0 10.500" stroke-width="2.700"/><path d="M9.500 5.700c2.300 4 2.300 8.600 0 12.700"/><path d="M14.300 4.700c2.800 4.700 2.800 10 0 14.700" stroke-width="1.500"/><path d="M19 3.900c3.100 5.300 3.100 11.100 0 16.300" stroke-width="1.000"/>',
   breeze: '<path d="M2.900 9.700c4 .4 7.700.3 11.500-.2 2.500-.400 3.400-2 2.700-3.500-.8-1.600-3.200-1.500-3.600.200M3.900 13.500c5 .5 9.600.4 14.300-.200 2.600-.300 3.700 1.300 3 2.900-.7 1.500-2.900 1.500-3.300 0M3 17.200c2.700.4 5.200.3 7.700 0 1.900-.200 2.700 1 2.200 2.200-.5 1.200-2.100 1.200-2.500.1"/>' });
-const ICONS = ["play", "pause", "land", "paper", "eraser", "undo", "clear", "mancha", "cielo", "colina", "hierba", "silueta", "book", "deform", "shades", "touch", "none", "sound", "muted", "water", "echo", "breeze"];
+// La simetría: pétalos alrededor del centro, tantos como copias. Sin ella, uno solo y el eje punteado.
+function petals(count, first, wide, faint = "") {
+  let out = ""; const at = (a, r, side) => `${(12 + r * Math.cos(a) - side * Math.sin(a)).toFixed(2)} ${(12 + r * Math.sin(a) + side * Math.cos(a)).toFixed(2)}`;
+  for (let k = 0; k < count; k++) { const a = first + k / Math.max(count, 2) * TAU; out += `<path d="M${at(a, 2.6, 0)}C${at(a, 4.6, wide)} ${at(a, 8.2, wide)} ${at(a, 10.2, 0)}C${at(a, 8.2, -wide)} ${at(a, 4.6, -wide)} ${at(a, 2.6, 0)}z" fill="currentColor" fill-opacity=".32" stroke-width="1.7"/>`; }
+  return out + faint;
+}
+const AXIS = '<path d="M12 2.6v3M12 8v3M12 13.4v3M12 18.8v3" stroke-width="1.4"/>', CROSS = '<path d="M12 2.2v3.6M12 18.2v3.6M2.2 12h3.6M18.2 12h3.6" stroke-width="1.4"/>';
+Object.assign(ICON, { mirror1: petals(1, Math.PI, 5.2, AXIS), mirror2: petals(2, 0, 5.2, AXIS), mirror4: petals(4, Math.PI / 4, 3.7, CROSS), mirror6: petals(6, Math.PI / 6, 3.2), mirror8: petals(8, Math.PI / 8, 2.4) });
+const ICONS = ["play", "pause", "land", "paper", "eraser", "undo", "clear", "mancha", "cielo", "colina", "hierba", "silueta", "book", "deform", "shades", "touch", "none", "sound", "muted", "water", "echo", "breeze", "mirror1", "mirror2", "mirror4", "mirror6", "mirror8"];
 function drawIcon(c, name) {
   c.strokeStyle = c.fillStyle = "#fff"; c.lineWidth = 1.9; c.lineCap = c.lineJoin = "round";
   for (const [, attrs] of ICON[name].matchAll(/<path ([^>]*)\/>/g)) { const get = k => attrs.match(new RegExp(` ${k}="([^"]*)"`))?.[1], P = new Path2D(attrs.match(/d="([^"]*)"/)[1]);

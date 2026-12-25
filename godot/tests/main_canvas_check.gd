@@ -24,9 +24,11 @@ const Welcome := preload("res://ui/welcome.gd")
 const SceneCard := preload("res://ui/scene_card.gd")
 const IconButton := preload("res://ui/icon_button.gd")
 const CanvasBackground := preload("res://scripts/canvas_background.gd")
+const Mirror := preload("res://scripts/mirror.gd")
+const FieldGroup := preload("res://scripts/field_group.gd")
 
-const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "arranque"]
+const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
+		"fondos", "papel", "paisaje", "arranque", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -78,6 +80,15 @@ func _initialize() -> void:
 		await _check_shades_in_groups()
 		await _check_shades_load()
 		await _check_shades_look()
+	if _only in ["", "espejo"]:
+		await _check_mirror_sound()
+		await _check_mirror_button()
+		await _check_mirror_land()
+		_check_mirror_push()
+		await _check_mirror_touch()
+		await _check_mirror()
+	if _only == "coste": # Solo si se pide: es una medida, no una comprobación
+		await _measure_mirror()
 	if _only in ["", "escenas"]:
 		_check_library()
 		await _check_scene_change()
@@ -113,7 +124,9 @@ func _initialize() -> void:
 		await _check_silence()
 		await _check_hints()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
-	if DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless" and _only != "coste":
+		if _only in ["", "espejo"]:
+			await _check_gpu_mirror()
 		await _check_gpu_matches_cpu()
 		await _check_gpu_paper()
 	DirAccess.remove_absolute(_memory())
@@ -506,6 +519,585 @@ func _check_shades_load() -> void:
 	await _seconds(0.5)
 
 
+## Lo que oye el motor de un trazo con copias: centrado y abierto; a 4x, su voz espejo; a 6x y 8x, algo de Eco.
+func _check_mirror_sound() -> void:
+	_canvas.clear()
+	await _seconds(0.2)
+	await _pick(1)
+	var heard := {}
+	for fold: int in Mirror.FOLDS:
+		_canvas._fold = fold
+		_line(Vector2(860, 200), Vector2(980, 260), 0.6)
+		await _seconds(0.6)
+		heard[fold] = _audio.layers[0]
+		_canvas.clear()
+		await _seconds(0.2)
+	var plain: FakeAudioBridge.Layer = heard[1]
+	_check(plain.pan > 0.5 and plain.spread == 0.0 and not plain.mirror_voice and plain.sends == Vector3.ZERO, "Sin copias suena como siempre: en su sitio (%.2f), cerrado y seco" % plain.pan)
+	_check([2, 4, 6, 8].all(func(f: int) -> bool: return absf(heard[f].pan) < 0.01 and heard[f].spread >= Mirror.MIN_SPREAD and heard[f].spread <= 1.0),
+			"Con copias, centrado y abierto (%s)" % ", ".join([2, 4, 6, 8].map(func(f: int) -> String: return "%dx %.2f" % [f, heard[f].spread])))
+	_check(Mirror.FOLDS.all(func(f: int) -> bool: return heard[f].mirror_voice == (f == 4)), "  la voz espejo, solo a 4x")
+	_check(Mirror.FOLDS.all(func(f: int) -> bool: return heard[f].sends.is_equal_approx(Vector3(0.0, Mirror.ECHO_SEND if f >= 6 else 0.0, 0.0))), "  y el Eco, solo a 6x y 8x")
+
+	# Se abre lo que se separan las copias, ya desde el primer punto y también con la goma.
+	_canvas._fold = 2
+	_button(Vector2(600, 200), true)
+	_motion(Vector2(602, 200), 0.6)
+	_check(_audio.layers[0].pan == 0.0 and absf(_audio.layers[0].spread - Mirror.MIN_SPREAD) < 0.06, "Nace ya abierto lo suyo: poco junto al eje (%.2f)" % _audio.layers[0].spread)
+	for i in 40:
+		_motion(Vector2(602 + 12 * i, 200), 0.6)
+	await _seconds(0.4)
+	_check(_audio.layers[0].spread > 0.9, "  y mas segun se aleja el lapiz (%.2f)" % _audio.layers[0].spread)
+	_button(Vector2(1070, 200), false)
+	await _seconds(0.6)
+	var stroke: MusicalStroke = _canvas._strokes[0]
+	var whole := stroke.spread
+	_check(whole > 0.6 and whole < 0.8 and absf(_audio.layers[0].spread - whole) < 0.01, "  al soltar, la media del trazo (%.2f)" % whole)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(590, 200), Vector2(800, 200), 0.6)
+	await _click(_ui("EraseButton"))
+	await _seconds(0.6)
+	_check(stroke.gone.has(1) and stroke.spread > whole + 0.05 and stroke.pan == 0.0 and absf(_audio.layers[0].spread - stroke.spread) < 0.01, "  si la goma se lleva el centro, queda mas abierto (%.2f)" % stroke.spread)
+	_canvas.undo()
+	_check(is_equal_approx(stroke.spread, whole), "  y Deshacer lo deja como estaba")
+	_canvas.clear()
+	await _seconds(0.2)
+
+	# En grupo: la apertura y el Eco, del trazo que más lleve; la voz espejo, del ancla.
+	_canvas._fold = 1
+	_line(Vector2(700, 300), Vector2(800, 330), 0.6)
+	await _seconds(0.3)
+	var layer: FakeAudioBridge.Layer = _audio.layers[0]
+	_canvas._fold = 8
+	_line(Vector2(720, 340), Vector2(820, 370), 0.6)
+	await _seconds(1.5)
+	var second: MusicalStroke = _canvas._strokes[1]
+	_check(_audio.layers.size() == 1 and absf(layer.spread - second.spread) < 0.02 and layer.sends.y == Mirror.ECHO_SEND, "Uno a 8x abre y da Eco a la capa en la que entra (%.2f)" % layer.spread)
+	second.paint_shade(MusicalStroke.Shades.ECHO, second.points[4], 400.0, 1.0, false)
+	await _frames(2)
+	_check(layer.sends.y > 0.95, "  el Eco pintado manda sobre el minimo")
+	_canvas.undo()
+	await _seconds(2.0)
+	_check(layer.spread == 0.0 and layer.sends.y == 0.0 and _canvas._strokes.size() == 1, "  y al quitarlo se cierra del todo y se seca")
+	_canvas._fold = 4
+	_line(Vector2(720, 340), Vector2(820, 370), 0.6)
+	await _frames(2)
+	_check(_audio.layers.size() == 1 and not layer.mirror_voice and layer.sends.y == 0.0, "Uno a 4x que se une no trae la voz: decide el primero")
+	_canvas.clear()
+	await _seconds(0.2)
+	_line(Vector2(700, 300), Vector2(800, 330), 0.6)
+	_canvas._fold = 1
+	_line(Vector2(720, 340), Vector2(820, 370), 0.6)
+	await _frames(2)
+	_check(_audio.layers.size() == 1 and _audio.layers[0].mirror_voice, "  y si el primero es a 4x, la capa la conserva")
+	var first: MusicalStroke = _canvas._strokes[0]
+	_canvas._erasure = null # Una pasada nueva
+	_canvas._open_erasure()
+	for each: MusicalStroke in _canvas._strokes.duplicate():
+		_canvas._erase(each)
+	_canvas._erasure = null
+	_check(_audio.layers.is_empty(), "Al borrar los dos, la capa se apaga")
+	_canvas.undo()
+	await _seconds(1.5)
+	_check(_audio.layers.size() == 1 and _audio.layers[0].mirror_voice and _audio.layers[0].spread > Mirror.MIN_SPREAD and first.copies.size() == 4, "  y Deshacer la devuelve abierta y con su voz")
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+## El botón de la barra, sus avisos y las guías.
+func _check_mirror_button() -> void:
+	_canvas.clear()
+	await _seconds(0.3)
+	var bar: Toolbar = _canvas.get_node("%Toolbar")
+	var guides: Node2D = _canvas.get_node("MirrorGuides")
+	var button: IconButton = _ui("MirrorButton")
+	_canvas._fold = 1
+	bar.show_mirror(1)
+	await _seconds(0.9)
+	_check(not guides.visible and not button.button_pressed and _hint_text("MirrorButton").begins_with("Simetría — repite en espejo"), "Sin simetria no hay guias")
+	var seen := []
+	var told := true
+	for fold: int in [2, 4, 6, 8]:
+		await _click(button)
+		seen.append(_canvas._fold)
+		told = told and bar.announcement[0] == "Simetría %dx" % fold and bar.announced_at == button and button.button_pressed and button.icon_kind == IconButton.Icon.MIRROR_1 + Mirror.FOLDS.find(fold)
+	_check(seen == [2, 4, 6, 8] and told, "El boton pasa por 2x, 4x, 6x y 8x, y lo cuenta %s" % [seen])
+	await _seconds(0.6)
+	_check(guides.visible and guides._level > 0.9 and guides.fold == 8, "  con las guias a la vista")
+	await _click(_ui("EraseButton"))
+	await _seconds(0.9)
+	_check(not guides.visible, "  que se quitan de en medio al borrar")
+	await _click(_ui("EraseButton"))
+	await _click(_ui("ShadesButton"))
+	await _seconds(0.9)
+	_check(not guides.visible, "  y con los matices")
+	await _click(_ui("ShadesButton"))
+	await _seconds(0.6)
+	_check(guides.visible and _canvas._fold == 8, "  y vuelven al pintar, con la misma simetria")
+	_line(Vector2(640, 250), Vector2(760, 200), 0.6)
+	await _click(button)
+	await _seconds(0.9)
+	_check(_canvas._fold == 1 and not guides.visible and not button.button_pressed and bar.announcement[0] == "Sin simetría" and _canvas._strokes[0].copies.size() == 8, "Otro toque la quita, y lo ya pintado no cambia")
+	var widest := 0.0
+	for row: String in ["LandButton", "LandButton", "ShadesButton", "ShadesButton"]:
+		await _click(_ui(row))
+		await _frames(2)
+		widest = maxf(widest, bar.size.x)
+	_check(widest < SIZE.x - 16.0, "La barra cabe en la ventana con el boton nuevo (%.0f px de %d)" % [widest, SIZE.x])
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+## Las formas mudas: una sola, con sus copias en el dibujo y para la goma. Y ni una palabra al motor.
+func _check_mirror_land() -> void:
+	_canvas.clear()
+	_canvas.clear()
+	await _seconds(0.3)
+	var before := _calls()
+	await _click(_ui("LandButton"))
+	var land: CanvasBackground.Landscape = _canvas._landscape
+	var screen := Rect2(Vector2.ZERO, SIZE)
+	var shown := DisplayServer.get_name() != "headless"
+	var fails := []
+	_canvas.get_node("Background").show_paper(Papers.GARDEN, 0, Vector2.ZERO, true)
+	for fold: int in [2, 4, 6, 8]:
+		for tool in 5:
+			_canvas.clear()
+			await _click(_ui("Tools").get_child(tool))
+			await _seconds(0.25)
+			var empty := _screen() if shown else null
+			_canvas._fold = fold
+			var from := Vector2(660, 250)
+			_line(from, from + (Vector2(90, 60) if tool == LandShape.Tool.FIGURE else Vector2(110, -14)), 0.35)
+			if tool == LandShape.Tool.FIGURE: # Un triángulo
+				fails.append_array([] if land.shapes.size() == 1 else ["silueta"])
+				_canvas.undo()
+				_button(from, true)
+				for i in range(1, 31):
+					_motion(from.lerp(from + Vector2(100, 10), i / 15.0) if i < 16 else (from + Vector2(100, 10)).lerp(from + Vector2(40, -80), (i - 15) / 15.0), 0.4)
+				_button(from + Vector2(40, -80), false)
+			_canvas._fold = 1
+			if land.shapes.size() != 1 or land.shapes[0].copies.size() != fold:
+				fails.append("%dx %s: %d formas" % [fold, LandShape.TITLES[tool], land.shapes.size()])
+				continue
+			var shape: LandShape = land.shapes[0]
+			var inside: Vector2 = {LandShape.Tool.GRASS: from + Vector2(55, -20), LandShape.Tool.FIGURE: from + Vector2(50, -15), LandShape.Tool.HILL: from + Vector2(55, 40)}.get(tool, from + Vector2(55, -7))
+			await _seconds(0.25)
+			var painted := _screen() if shown else null
+			for copy in shape.copies:
+				var at := copy * inside
+				if not screen.grow(-12.0).has_point(at):
+					continue
+				if land.shape_at(at, 6.0) != shape or not shape.area().has_point(at):
+					fails.append("%dx %s: la goma no la encuentra en %s" % [fold, LandShape.TITLES[tool], at])
+				if shown and not _soaked(empty, painted, at):
+					fails.append("%dx %s: no se ve en %s" % [fold, LandShape.TITLES[tool], at])
+			if tool == LandShape.Tool.SKY:
+				await _shot("72_cielo_%dx" % fold)
+	_check(fails.is_empty(), "Las cinco formas mudas se reflejan de 2x a 8x, y son una sola %s" % [fails])
+	_check(land.shape_at(Vector2(30, 30), 4.0) == null or land.shapes[0].tool == LandShape.Tool.HILL, "  y donde no hay copia, no hay nada")
+	if shown: # También la aguada, no solo el contorno
+		_canvas.clear()
+		_canvas.get_node("Background").show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
+		_canvas.get_node("UI").visible = false
+		_canvas._guides.modulate.a = 0.0
+		await _seconds(0.3)
+		var empty := _screen()
+		_canvas._fold = 2
+		_canvas._tool = LandShape.Tool.SKY
+		_line(Vector2(760, 200), Vector2(980, 260), 0.5)
+		_canvas._fold = 1
+		await _seconds(1.0)
+		var painted := _screen()
+		var here := 0.0
+		var apart := 0.0
+		for y in range(100, 360, 16):
+			for x in range(700, 1040, 16): # Medias de 8 x 8: el grano del papel no se refleja
+				var sides := [0.0, 0.0]
+				for i in 64:
+					var pixel := Vector2i(x + i % 8, y + i / 8)
+					var other := Vector2i(SIZE.x - 1 - pixel.x, pixel.y)
+					sides[0] += (empty.get_pixelv(pixel).r - painted.get_pixelv(pixel).r) / 64.0
+					sides[1] += (empty.get_pixelv(other).r - painted.get_pixelv(other).r) / 64.0
+				here += absf(sides[0])
+				apart += absf(sides[0] - sides[1])
+		_check(here > 5.0 and apart < 0.12 * here, "  con el mismo pigmento en cada copia (se apartan un %.0f %%)" % (100.0 * apart / here))
+		_canvas.get_node("UI").visible = true
+	# La goma de verdad, en una copia.
+	_canvas.clear()
+	_canvas._fold = 4
+	await _click(_ui("Tools").get_child(LandShape.Tool.BLOT))
+	_line(Vector2(700, 200), Vector2(800, 180), 0.4)
+	_canvas._fold = 1
+	await _click(_ui("EraseButton"))
+	_line(Vector2(400, 380), Vector2(400, 480), 0.5) # Abajo a la izquierda
+	_check(land.shapes.is_empty(), "Borrar una copia se lleva la forma entera")
+	_canvas.undo()
+	_check(land.shapes.size() == 1 and land.shapes[0].copies.size() == 4, "  y Deshacer la devuelve con todas")
+	await _click(_ui("EraseButton"))
+	_check(_calls() == before, "  sin que el motor se entere")
+	await _click(_ui("LandButton"))
+	_canvas.clear()
+	_canvas.clear()
+	_canvas._background.show_biome(_brasas(), Vector2.ZERO, true)
+	await _seconds(0.3)
+
+
+## ¿Se ha pintado algo cerca de `at`? Las formas mudas son tenues y con huecos.
+func _soaked(before: Image, after: Image, at: Vector2) -> bool:
+	var change := 0.0
+	for y in range(-6, 7, 2):
+		for x in range(-6, 7, 2):
+			var a := before.get_pixelv(Vector2i(at) + Vector2i(x, y))
+			var b := after.get_pixelv(Vector2i(at) + Vector2i(x, y))
+			change += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+	return change / 49.0 > 0.03
+
+
+## El empuje reflejado, en la CPU: nunca pliega la cinta, no arrastra más que el lápiz y lejos de los ejes no cambia.
+func _check_mirror_push() -> void:
+	var center := Vector2(SIZE) / 2.0
+	var field := ForceField.new()
+	field.strength = 1.0
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 5
+	var squeeze := 0.0
+	var furthest := 0.0
+	var free := 1.0
+	var uneven := 0.0
+	var least := 1.0
+	var spent := 0
+	for turn in 240:
+		var group := FieldGroup.new([2, 4, 6, 8][turn % 4], center)
+		field.position = center + Vector2.from_angle(dice.randf() * TAU) * 250.0 * dice.randf()
+		if turn % 5 == 0:
+			field.position.x = center.x + dice.randf_range(-6.0, 6.0) # Casi en el eje
+		field.drag = Vector2.from_angle(dice.randf() * TAU) * 90.0
+		var begin := Time.get_ticks_usec()
+		group.follow(field)
+		spent += Time.get_ticks_usec() - begin
+		least = minf(least, group.share)
+		for i in 60:
+			var at := field.position + Vector2.from_angle(dice.randf() * TAU) * field.radius * sqrt(dice.randf())
+			var way := Vector2.from_angle(dice.randf() * TAU) * 0.5
+			squeeze = maxf(squeeze, 1.0 - 0.5 * (_moved(group, field, at + way) - _moved(group, field, at - way)).dot(way) / way.length_squared())
+			furthest = maxf(furthest, _moved(group, field, at).distance_to(at))
+			var copy: Transform2D = group._copies[i % group.fold]
+			uneven = maxf(uneven, (copy * _moved(group, field, at)).distance_to(_moved(group, field, copy * at)))
+	field.position = center + Vector2(430.0, 178.0) # Lejos de los ejes de 2x y 4x
+	field.drag = Vector2(60.0, -60.0)
+	for fold: int in [1, 2, 4]:
+		var group := FieldGroup.new(fold, center)
+		group.follow(field)
+		free = minf(free, group.share)
+		uneven = maxf(uneven, _moved(group, field, field.position).distance_to(field.position + field.drag))
+	_check(squeeze < 1.0, "Empujar con copias no pliega la cinta ni junto al eje (se encoge %.2f; con 1 se plegaria)" % squeeze)
+	_check(furthest < 1.06 * 90.0, "  ni la lleva mas lejos que el lapiz (%.0f px de 90)" % furthest)
+	_check(uneven < 0.01 and free == 1.0, "  todas se mueven igual, y lejos de los ejes es como sin copias")
+	print("       freno minimo %.2f; %.0f us por simetria y fotograma" % [least, spent / 240.0])
+
+
+## Dónde dejan un punto los campos de esa simetría.
+func _moved(group: FieldGroup, field: ForceField, point: Vector2) -> Vector2:
+	var pull := Vector2.ZERO
+	for k in group.fold:
+		pull += group.drags[k] * ForceField.falloff(group.positions[k].distance_to(point), field.radius)
+	return point + pull * field.strength
+
+
+## Tocar una copia es tocar el trazo: suena, se borra y se moja igual.
+func _check_mirror_touch() -> void:
+	for fold: int in [2, 4, 6, 8]:
+		_canvas.clear()
+		await _seconds(0.2)
+		_canvas._fold = fold
+		await _pick(1)
+		_line(Vector2(640, 250), Vector2(760, 170), 0.6)
+		_canvas._fold = 1
+		var stroke: MusicalStroke = _canvas._strokes[0]
+		stroke.update_sound(60.0)
+		var from := stroke.points[5]
+		var to := stroke.points[8]
+		var reached: Array[bool] = []
+		var opened := PackedFloat32Array()
+		var cuts := {}
+		var soaked: Array[PackedFloat32Array] = []
+		var uneven := 0.0
+		for copy in stroke.copies:
+			_canvas._manual_field.position = copy * from
+			_canvas._manual_field.push = 1.0
+			_canvas._manual_field.strength = 0.8
+			var layer = _canvas._pool.layers[0]
+			layer.update(0.0, _canvas._fields)
+			opened.append(layer.modulation.opening)
+			_canvas._manual_field.strength = 0.0
+			stroke.cut(copy * from, 12.0, true)
+			cuts[stroke.gone] = true
+			reached.append(stroke.gone.count(1) > 0 and stroke.gone.count(1) < stroke.points.size())
+			var whole := PackedByteArray()
+			whole.resize(stroke.points.size())
+			stroke.show_only(whole)
+			stroke.paint_shade(0, copy * to, 20.0, 0.8, true)
+			soaked.append(stroke.shades[0])
+			for i in stroke.points.size(): # Al girar el punto se pierden unas milésimas de píxel
+				uneven = maxf(uneven, absf(soaked[-1][i] - soaked[0][i]))
+			reached.append(stroke.sends.x > 0.1)
+			stroke.lift_shade(0, copy * to, 400.0, true)
+			stroke.show_shades([])
+		_check(not reached.has(false) and cuts.size() == 1 and uneven < 0.001, "%dx: la goma y el Agua hacen lo mismo desde cualquiera de las %d copias (%d cortes, %.6f)" % [fold, fold, cuts.size(), uneven])
+		var alike := Array(opened)
+		_check(alike.min() > 0.5 and alike.max() - alike.min() < 0.001, "  y empujar cualquiera se oye igual (%.2f)" % alike.min())
+	# Con el lápiz de verdad, sobre la copia de enfrente.
+	_canvas.clear()
+	await _seconds(0.2)
+	_canvas._fold = 2
+	_line(Vector2(700, 200), Vector2(900, 240), 0.6)
+	_canvas._fold = 1
+	var stroke: MusicalStroke = _canvas._strokes[0]
+	await _click(_ui("EraseButton"))
+	_line(Vector2(352, 150), Vector2(352, 290), 0.6)
+	_check(stroke.gone.has(1) and not stroke.is_gone() and _audio.layers[0].mask != 0xFFFFFFFF, "Borrar en la copia de la izquierda corta el trazo de la derecha y calla ese tramo")
+	_canvas.undo()
+	_check(not stroke.gone.has(1), "  y Deshacer lo devuelve")
+	await _click(_ui("EraseButton"))
+	await _click(_ui("ShadesButton"))
+	await _click(_ui("Shades").get_child(0))
+	_line(Vector2(452, 200), Vector2(252, 240), 0.9)
+	await _frames(2)
+	_check(_audio.layers[0].sends.x > 0.7, "Mojar la copia moja el trazo (%.2f)" % _audio.layers[0].sends.x)
+	await _click(_ui("ShadesButton"))
+	# Dos tamaños de ventana, dos centros: cada trazo se queda con el suyo.
+	var here: FieldGroup = _canvas._field_group(8, Vector2(576, 324))
+	var there: FieldGroup = _canvas._field_group(8, Vector2(960, 540))
+	_check(here != there and _canvas._field_group(8, Vector2(576, 324)) == here and there.first >= here.first + 8, "Cada simetria y cada centro tienen sus campos")
+	for i in 9:
+		_canvas._field_group(8, Vector2(100 * i, 7))
+	_check(_canvas._field_groups[-1].first + _canvas._field_groups[-1].fold <= ForceField.MAX_FIELDS, "  sin pasarse de los que caben en el shader")
+	_canvas.clear()
+	_check(_canvas._field_groups.size() == 1, "  y al limpiar se sueltan")
+	await _seconds(0.3)
+
+
+## En la pantalla: se empuja una copia y todas se doblan como dice la CPU, también donde sus campos se solapan.
+func _check_gpu_mirror() -> void:
+	_canvas.get_node("UI").visible = false
+	for case: Array in [[2, Vector2(620, 300), Vector2(860, 200)], [4, Vector2(610, 290), Vector2(820, 180)], [6, Vector2(610, 250), Vector2(720, 110)], [8, Vector2(610, 230), Vector2(690, 90)]]:
+		_canvas.clear()
+		_canvas._background.show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
+		await _seconds(0.5)
+		var clean := _screen()
+		_canvas._fold = case[0]
+		_button(case[1], true)
+		_canvas._drawing.medium = 2 # La plumilla, como en _check_gpu_paper()
+		_canvas._drawing._ink.set_instance_shader_parameter(&"medium", 2.0)
+		for i in range(1, 41):
+			_motion(case[1].lerp(case[2], i / 40.0), 0.5)
+		_button(case[2], false)
+		_canvas._fold = 1
+		var stroke: MusicalStroke = _canvas._strokes[0]
+		stroke.update_sound(60.0)
+		_canvas.set_process(false)
+		var field: ForceField = _canvas._manual_field
+		@warning_ignore("integer_division")
+		var grabbed := stroke.points[stroke.points.size() / 3]
+		field.position = stroke.copies[-1] * grabbed # El lápiz, sobre la última copia
+		field.drag = Vector2(35, 70)
+		field.strength = 0.9
+		_canvas._upload_fields()
+		await _frames(4)
+		var image := _screen()
+		var group: FieldGroup = _canvas._field_groups[-1]
+		var worst := 0.0
+		var moved := 0.0
+		var measured := 0
+		for i in range(2, stroke.points.size() - 2):
+			var local := _moved(group, field, stroke.points[i])
+			moved = maxf(moved, local.distance_to(stroke.points[i]))
+			var ahead := _moved(group, field, stroke.points[i + 1]) - _moved(group, field, stroke.points[i - 1])
+			for copy in stroke.copies:
+				var expected := copy * local
+				if not Rect2(Vector2.ZERO, SIZE).grow(-14.0).has_point(expected):
+					continue
+				var normal := copy.basis_xform(ahead).normalized().orthogonal()
+				var sum := 0.0
+				var weight := 0.0
+				for k in range(-14, 15):
+					var point := Vector2i((expected + normal * k * 0.5).floor())
+					var ink := maxf(clean.get_pixelv(point).get_luminance() - image.get_pixelv(point).get_luminance() - 0.05, 0.0)
+					sum += ink * k * 0.5
+					weight += ink
+				worst = maxf(worst, absf(sum / weight) if weight > 0.1 else INF)
+				measured += 1
+		_check(worst < 3.0 and moved > 20.0 and measured > 20, "%dx: la GPU dobla todas las copias como la CPU (error maximo %.1f px en %d puntos; freno %.2f, hasta %.0f px)" % [case[0], worst, measured, group.share, moved])
+		await _shot("71_empuje_%dx" % case[0])
+		field.strength = 0.0
+		_canvas.set_process(true)
+	_canvas.clear()
+	_canvas.get_node("UI").visible = true
+	await _seconds(0.5)
+
+
+## Las copias de un trazo: la misma cinta en otro sitio, sin más trazos ni más capas.
+func _check_mirror() -> void:
+	_canvas.clear()
+	await _pick(1)
+	var added := _audio.added
+	var center := Vector2(SIZE) / 2.0
+	var exact := true
+	for fold: int in Mirror.FOLDS:
+		var places := Mirror.copies(fold, center)
+		exact = exact and places.size() == fold and places[0] == Transform2D.IDENTITY
+		var seen: Array[Vector2] = []
+		for place in places:
+			var at := place * Vector2(700, 290)
+			exact = (exact and absf(at.distance_to(center) - Vector2(700, 290).distance_to(center)) < 0.01
+					and seen.all(func(other: Vector2) -> bool: return other.distance_to(at) > 10.0))
+			seen.append(at)
+	var passed: Array[int] = []
+	for i in 5:
+		_key(KEY_M, true)
+		_key(KEY_M, false)
+		passed.append(_canvas._fold)
+	var bar: Toolbar = _canvas.get_node("%Toolbar")
+	_check(passed == [2, 4, 6, 8, 1] and bar.announcement[0] == "Sin simetría", "La tecla M pasa por todas y vuelve a ninguna %s" % [passed])
+	_check(exact, "Cada simetria da sus copias, todas distintas y a la misma distancia del centro")
+	_canvas._fold = 8
+	_line(Vector2(640, 250), Vector2(760, 200), 0.6)
+	await _frames(2)
+	_check(_canvas._strokes.size() == 1 and _audio.added == added + 1 and _canvas._strokes[0].copies.size() == 8, "Un trazo a 8x es un solo trazo y una sola capa")
+	for i in 40:
+		_line(Vector2(200 + 15 * i, 200), Vector2(260 + 15 * i, 240), 0.5, 5)
+	_check(_canvas._strokes.size() == 32, "A 8x caben 32 trazos: 256 cintas (%d)" % _canvas._strokes.size())
+	_canvas._fold = 1
+	_line(Vector2(200, 400), Vector2(300, 420), 0.5, 5)
+	_check(_canvas._strokes.size() == 32, "  y con el lienzo lleno tampoco entra uno sin copias")
+	_canvas.undo()
+	_line(Vector2(200, 400), Vector2(300, 420), 0.5, 5)
+	_check(_canvas._strokes.size() == 32 and _canvas._strokes[-1].copies.size() == 1, "  hasta que Deshacer hace sitio")
+	_canvas.clear()
+	await _seconds(0.4)
+	if DisplayServer.get_name() == "headless":
+		return
+
+	# En la pantalla: cada copia pinta donde le toca, con todos los matices, y el lápiz las dobla.
+	_canvas.get_node("UI").visible = false
+	for skin: Array in [[Papers.SHEET, "papel"], [Papers.STARS, "noche"]]:
+		_canvas._background.show_paper(skin[0], 0, Vector2.ZERO, true)
+		var in_ink: bool = skin[1] == "papel"
+		for fold: int in Mirror.FOLDS:
+			_canvas.clear()
+			await _seconds(0.5)
+			var empty := _screen()
+			_canvas._fold = fold
+			_canvas._on_brush_selected(1)
+			_line(Vector2(610, 270), Vector2(720, 130), 0.5)
+			_canvas._on_brush_selected(0)
+			_line(Vector2(700, 300), Vector2(830, 260), 0.5)
+			for kind in 3:
+				for point: Vector2 in _canvas._strokes[1].points:
+					_canvas._strokes[1].paint_shade(kind, point, 30.0, 0.8, in_ink)
+			await _seconds(0.6)
+			var painted := _screen()
+			var found := 0
+			for stroke: MusicalStroke in _canvas._strokes:
+				@warning_ignore("integer_division")
+				var middle := stroke.points[stroke.points.size() / 2]
+				for copy in stroke.copies:
+					found += int(_marked(empty, painted, copy * middle))
+			_check(found == 2 * fold, "%dx, %s: se ven todas las copias (%d de %d)" % [fold, skin[1], found, 2 * fold])
+			await _shot("70_espejo_%s_%d" % [skin[1], fold])
+	_canvas._fold = 1
+	_canvas.clear()
+	_canvas._background.show_biome(_brasas(), Vector2.ZERO, true)
+	_canvas.get_node("UI").visible = true
+	await _seconds(0.5)
+
+
+## ¿Ha cambiado la pantalla alrededor de `at`?
+func _marked(before: Image, after: Image, at: Vector2) -> bool:
+	var change := 0.0
+	for y in range(-4, 5, 2):
+		for x in range(-4, 5, 2):
+			var pixel := Vector2i(at) + Vector2i(x, y)
+			if Rect2i(Vector2i.ZERO, after.get_size()).has_point(pixel):
+				var a := before.get_pixelv(pixel)
+				var b := after.get_pixelv(pixel)
+				change += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+	return change / 25.0 > 0.08
+
+
+## Lo que cuestan las copias: trazos como los del grupo «matices», uno de cada cuatro con los tres. La GPU cambia de
+## frecuencia según lo que se le pide, así que se la mantiene a tope con un lastre: una carga fija que se mide a la vez.
+## Si el lastre no tarda siempre lo mismo, la medida no vale.
+func _measure_mirror() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var ballast := SubViewport.new()
+	ballast.size = Vector2i(1024, 1024)
+	ballast.disable_3d = true
+	ballast.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var weight := ColorRect.new()
+	weight.size = ballast.size
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item; void fragment() { float v = UV.x; for (int i = 0; i < 9000; i++) { v = fract(sin(v * 12.9 + UV.y) * 43758.5); } COLOR = vec4(v); }"
+	weight.material = ShaderMaterial.new()
+	weight.material.shader = shader
+	ballast.add_child(weight)
+	root.add_child(ballast)
+	for skin: Array in [[Papers.STARS, "noche"], [Papers.SHEET, "papel"]]:
+		_canvas._background.show_paper(skin[0], 0, Vector2.ZERO, true)
+		# Vacío, para restarlo, y el primer caso otra vez al final. Con `true`, trazos largos y a fondo: lo peor.
+		for load: Array in [[0, 1], [128, 1], [128, 2], [128, 4], [128, 8], [128, 4, true], [32, 8, true], [64, 8, true], [128, 1]]:
+			_canvas.clear()
+			await _seconds(0.25)
+			await _fill_canvas(load[0], load[1], skin[1] == "papel", load.size() > 2)
+			var spent := await _gpu_time(ballast)
+			print("       %s, %3d trazos%s a %dx = %4d cintas: %5.2f ms de GPU (lastre, %.2f ms)" % [skin[1], load[0], " largos" if load.size() > 2 else "", load[1], load[0] * load[1], spent.x, spent.y])
+	ballast.queue_free()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+
+
+## Medianas de lo que tarda la GPU en un fotograma: el lienzo, con la hoja de noche si la hay, y el lastre.
+func _gpu_time(ballast: SubViewport) -> Vector2:
+	var background: CanvasBackground = _canvas._background
+	var stages: Array[RID] = [root.get_viewport_rid(), background.night_stage.get_viewport_rid(), ballast.get_viewport_rid()]
+	for stage in stages:
+		RenderingServer.viewport_set_measure_render_time(stage, true)
+	await _frames(20)
+	var canvas: Array[float] = []
+	var fixed: Array[float] = []
+	for i in 60:
+		await _frames(1)
+		var spent := stages.map(func(stage: RID) -> float: return RenderingServer.viewport_get_measured_render_time_gpu(stage))
+		canvas.append(spent[0] + (spent[1] if background.is_night() else 0.0))
+		fixed.append(spent[2])
+	canvas.sort()
+	fixed.sort()
+	return Vector2(canvas[30], fixed[30])
+
+
+func _fill_canvas(count: int, fold: int, in_ink: bool, heavy := false) -> void:
+	for i in count:
+		_canvas._on_brush_selected(i % 4)
+		var place := i * 128 / float(count)
+		var from := Vector2(80 + 330 * (i % 3), 60 + 4 * place)
+		var length := 300
+		if heavy:
+			from = Vector2(80 + 40 * (i % 3), from.y)
+			length = 880
+		_line(from, from + Vector2(length, length / 15.0), 0.95 if heavy else 0.5, 10)
+		@warning_ignore("integer_division")
+		if i % 4 == (i / 4) % 4: # Uno de cada cuatro, repartidos entre las herramientas
+			for kind in 3:
+				for x in range(0, length + 20, 16):
+					_canvas._strokes[-1].paint_shade(kind, from + Vector2(x, x / 16.0), 30.0, 0.7, in_ink)
+	for stroke: MusicalStroke in _canvas._strokes: # Al final, para medir también por encima del tope
+		stroke.set_mirror(fold, Vector2(SIZE) / 2.0)
+	_check(_canvas._ribbons() == count * fold, "%d cintas puestas" % (count * fold))
+	await _frames(3)
+
+
 ## Cada herramienta sola, con cada matiz y con los tres: para mirarlo. Y lo que se puede medir: el centro del trazo no
 ## se quema de noche y en papel nada se mueve solo.
 func _check_shades_look() -> void:
@@ -590,8 +1182,11 @@ func _check_toolbar() -> void:
 	_check(_canvas._strokes.size() == count - 1, "Boton Deshacer, sin pintar debajo")
 	await _click(_ui("ClearButton"))
 	_check(_audio.layers.is_empty() and _canvas._strokes.is_empty(), "Boton Limpiar")
+	await _click(_ui("UndoButton"))
+	_check(_canvas._strokes.size() == count - 1 and not _audio.layers.is_empty(), "  y Deshacer lo devuelve todo")
+	_canvas.clear()
 	await _seconds(0.4)
-	_check(_canvas.get_node("Strokes").get_child_count() == 0, "Los trazos borrados se liberan")
+	_check(_canvas.get_node("Strokes").get_child_count() == 0, "Los trazos soltados se liberan")
 
 
 ## Lo que cuesta un fotograma en la GPU: el papel, y de noche además su hoja y el fondo cuando se recalcula.
@@ -1175,15 +1770,18 @@ func _check_eraser() -> void:
 	await _seconds(0.5)
 	_check(_canvas.get_node("Strokes").get_child_count() == 0 and _canvas._sent_shapes.is_empty() and _canvas._sent_masks.is_empty(), "  ni en memoria")
 
-	# Limpiar también suelta lo borrado.
+	# Limpiar es una pasada más.
 	for i in 3:
 		_line(Vector2(100, 100 + 150 * i), Vector2(400, 100 + 150 * i), 0.6)
 	await _click(_ui("EraseButton"))
 	_line(Vector2(80, 100), Vector2(420, 100), 0.99)
 	await _click(_ui("ClearButton"))
-	_check(_canvas._history.is_empty() and _audio.layers.is_empty() and _ui("UndoButton").disabled, "Limpiar tras borrar no deja nada que deshacer")
-	await _seconds(0.5)
-	_check(_canvas.get_node("Strokes").get_child_count() == 0, "  y libera tambien lo borrado")
+	_check(_canvas._strokes.is_empty() and _audio.layers.is_empty() and not _ui("UndoButton").disabled, "Limpiar tras borrar se puede deshacer")
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes.size() == 2, "  primero vuelve lo que se llevo la papelera")
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes.size() == 3 and _canvas._history.size() == 3, "  y despues, lo que se habia llevado la goma")
+	await _check_wipe()
 
 	# Lo borrado no se acumula sin fin.
 	for pass_index in 5:
@@ -1201,6 +1799,78 @@ func _check_eraser() -> void:
 	_check(_canvas._strokes.is_empty() and _canvas._history.is_empty() and _audio.layers.is_empty(), "  y Deshacer sigue cuadrando")
 	await _click(_ui("EraseButton"))
 	await _seconds(0.5)
+
+
+## La papelera, con el lienzo lleno: todo vuelve a su sitio y sin desbordar la cola del audio, que admite 64 órdenes.
+func _check_wipe() -> void:
+	_canvas.clear()
+	await _seconds(0.3)
+	for i in 128:
+		if i % 32 == 0:
+			await _pick([1, 3, 2, 4][i / 32])
+		var from := Vector2(80 + 125 * (i % 8), 70 + 110 * (i / 8 % 4) + 6 * (i / 32))
+		_line(from, from + Vector2(70, 20), 0.6, 4)
+	_line(Vector2(80, 470), Vector2(180, 480), 0.6) # No cabe: no cuenta
+	await _click(_ui("ShadesButton"))
+	_line(Vector2(60, 80), Vector2(300, 90), 0.8)
+	await _click(_ui("ShadesButton"))
+	var strokes: Array = _canvas._strokes.duplicate()
+	var history: int = _canvas._history.size()
+	var ids: Array = strokes.map(func(stroke: MusicalStroke) -> int: return stroke.layer_id)
+	var shades: Array = strokes.map(func(stroke: MusicalStroke) -> Array: return stroke.shades)
+	await _seconds(2.0) # Cada capa se asienta en su sitio
+	var sound := _heard()
+	_check(strokes.size() == 128 and _audio.layers.size() > 6, "Un lienzo lleno: 128 trazos en %d capas" % _audio.layers.size())
+	await _click(_ui("ClearButton"))
+	_check(_canvas._strokes.is_empty() and _audio.layers.is_empty() and _canvas._history.size() == history + 1, "La papelera se lo lleva todo en un solo paso")
+	_check("Deshacer" in _canvas.get_node("%Toolbar").announcement[1], "  y recuerda que se puede deshacer")
+	var before := [_audio.touched, _audio.added]
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes == strokes and _canvas._history.size() == history, "Deshacer devuelve los 128, en su orden")
+	_check(strokes.map(func(stroke: MusicalStroke) -> int: return stroke.layer_id) == ids and _heard() == sound, "  con sus mismas capas y su mismo sonido")
+	_check(strokes.map(func(stroke: MusicalStroke) -> Array: return stroke.shades) == shades, "  y sus matices")
+	var orders: int = _audio.touched - before[0] + _audio.added - before[1] + 2 * _audio.layers.size()
+	_check(orders <= 48, "  sin llenar la cola del audio (%d ordenes como mucho)" % orders)
+	await _seconds(0.5)
+	_check(strokes.all(func(stroke: MusicalStroke) -> bool: return stroke.visible and stroke._brightness == 1.0), "  y todos a la vista")
+	_key(KEY_Z, true, true)
+	_check(_canvas._strokes.size() == 128 and _canvas._history.size() == history - 1, "  y se sigue deshaciendo desde ahi")
+
+	# El paisaje, igual; y las dos capas, una detrás de otra.
+	_canvas.clear()
+	_line(Vector2(200, 300), Vector2(600, 300), 0.6)
+	await _click(_ui("LandButton"))
+	var land: CanvasBackground.Landscape = _canvas._landscape
+	for tool: int in [0, 2, 3]:
+		await _click(_ui("Tools").get_child(tool))
+		_line(Vector2(200 + 100 * tool, 200), Vector2(400 + 100 * tool, 230), 0.6)
+	var shapes := land.shapes.duplicate()
+	await _click(_ui("ClearButton"))
+	await _click(_ui("ClearButton"))
+	_check(land.shapes.is_empty() and _canvas._strokes.is_empty() and _ui("ClearButton").disabled, "Dos toques vacian paisaje y musica")
+	await _click(_ui("UndoButton"))
+	_check(_canvas._strokes.size() == 1 and land.shapes.is_empty() and _audio.layers.size() == 1, "  y se deshacen uno a uno: primero la musica")
+	await _click(_ui("UndoButton"))
+	_check(land.shapes == shapes and _canvas._history.size() == 4, "  y luego el paisaje")
+	await _click(_ui("Tools").get_child(LandShape.Tool.BLOT))
+	for i in 5: # Vaciar una y otra vez no guarda máscaras sin fin
+		for k in 40:
+			_line(Vector2(60 + 20 * k, 420), Vector2(90 + 20 * k, 440), 0.3, 3)
+		_canvas.wipe()
+	_check(land._masks.size() in range(80, 129), "  sin acumular formas borradas sin fin (%d)" % land._masks.size())
+	await _click(_ui("LandButton"))
+	_canvas.clear()
+	_canvas.clear()
+	await _seconds(0.3)
+
+
+## Lo que fija el sonido de cada capa.
+func _heard() -> Dictionary:
+	var all := {}
+	for id: int in _audio.layers:
+		var layer: FakeAudioBridge.Layer = _audio.layers[id]
+		all[id] = [layer.pattern, layer.register_shift, snappedf(layer.density, 0.001), snappedf(layer.pan, 0.05)]
+	return all
 
 
 ## La goma se lleva el trozo que toca; el resto del trazo sigue, con su sitio y su capa.
@@ -1781,7 +2451,7 @@ func _awake(welcome: Welcome) -> Array:
 func _check_scene_change() -> void:
 	_canvas.clear()
 	_audio.beat = 1.0
-	_line(Vector2(100, 610), Vector2(330, 610), 0.6) # Donde estaría la tira abierta
+	_line(Vector2(100, 480), Vector2(330, 480), 0.6) # Donde estaría la tira abierta
 	_check(_canvas._strokes.size() == 1 and not _strip().visible, "Cerrada, la tira no estorba al lapiz")
 	_canvas.clear()
 	for role in 5:
@@ -2485,7 +3155,7 @@ func _check_clear() -> void:
 	_line(Vector2(200, 400), Vector2(900, 400), 0.6)
 	await _click(_ui("ClearButton"))
 	var bar: Toolbar = _canvas.get_node("%Toolbar")
-	_check(_canvas._strokes.is_empty() and land.shapes.size() == 1 and "otra vez" in bar.announcement[1], "Limpiar borra la musica y avisa de que queda el paisaje")
+	_check(_canvas._strokes.is_empty() and land.shapes.size() == 1 and "otro toque" in bar.announcement[1], "Limpiar borra la musica y avisa de que queda el paisaje")
 	await _click(_ui("ClearButton"))
 	_check(land.shapes.is_empty() and "blanco" in bar.announcement[1] and _ui("ClearButton").disabled, "  y otro toque, tambien el paisaje")
 	if DisplayServer.get_name() != "headless":
@@ -2676,7 +3346,7 @@ func _check_hints() -> void:
 			plain = plain and word not in bar.hint_of(control)[1]
 		plain = plain and control.tooltip_text.is_empty()
 	_canvas._set_land(false)
-	_check(told == bar._hints.size() and told == 25 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
+	_check(told == bar._hints.size() and told == 26 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
 	_check(short and plain, "  breves y sin tecnicismos")
 	_hover(_ui("EraseButton"))
 	await _seconds(0.5)

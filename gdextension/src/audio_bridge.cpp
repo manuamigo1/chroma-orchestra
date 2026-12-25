@@ -59,7 +59,7 @@ void AudioBridge::touch_layer(int layer_id) {
                       "La capa no existe o la cola de audio esta llena.");
 }
 
-void AudioBridge::set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing) {
+void AudioBridge::set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice) {
     ERR_FAIL_INDEX_MSG(tone, 4, "El color no existe.");
     ERR_FAIL_INDEX_MSG(voicing, 4, "La forma del acorde no existe.");
     chroma::LayerGesture gesture;
@@ -69,6 +69,7 @@ void AudioBridge::set_layer_gesture(int layer_id, int register_shift, float gest
     gesture.cycle_beats = cycle_beats;
     gesture.tone = static_cast<chroma::Tone>(tone);
     gesture.voicing = static_cast<chroma::Voicing>(voicing);
+    gesture.mirror_voice = mirror_voice;
     ERR_FAIL_COND_MSG(!audio_->set_layer_gesture(layer_id, gesture),
                       "La capa no existe o la cola de audio esta llena.");
 }
@@ -82,10 +83,11 @@ void AudioBridge::clear_strokes() {
     ERR_FAIL_COND_MSG(!audio_->clear_strokes(), "Cola de audio llena: orden descartada.");
 }
 
-void AudioBridge::set_layer_pan(int layer_id, float pan) {
+void AudioBridge::set_layer_pan(int layer_id, float pan, float spread) {
     chroma::LayerModulation* modulation = audio_->modulation(layer_id);
     ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
     modulation->pan.store(pan, std::memory_order_relaxed);
+    modulation->spread.store(spread, std::memory_order_relaxed);
 }
 
 void AudioBridge::remove_stroke(int layer_id) {
@@ -185,11 +187,11 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("add_stroke", "layer_id", "pattern_id", "pan"),
                          &AudioBridge::add_stroke);
     ClassDB::bind_method(D_METHOD("touch_layer", "layer_id"), &AudioBridge::touch_layer);
-    ClassDB::bind_method(D_METHOD("set_layer_gesture", "layer_id", "register_shift", "gesture_density", "held", "cycle_beats", "tone", "voicing"),
-                         &AudioBridge::set_layer_gesture, DEFVAL(false), DEFVAL(0.0f), DEFVAL(0), DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("set_layer_gesture", "layer_id", "register_shift", "gesture_density", "held", "cycle_beats", "tone", "voicing", "mirror_voice"),
+                         &AudioBridge::set_layer_gesture, DEFVAL(false), DEFVAL(0.0f), DEFVAL(0), DEFVAL(0), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_layer_mask", "layer_id", "mask"), &AudioBridge::set_layer_mask);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
-    ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan"), &AudioBridge::set_layer_pan);
+    ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &AudioBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);

@@ -10,6 +10,7 @@ extends RefCounted
 
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+const Mirror := preload("res://scripts/mirror.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 
@@ -33,13 +34,16 @@ const WHOLE := 0xFFFFFFFF # Ningún tramo callado
 const VIOLA := 1 # El único papel que toca acordes
 const STRIKES := 97 # Repartos de chispas distintos antes de repetir
 const GROUP_PAN_TIME := 0.25 # Hacia el centroide; una pincelada sola usa PAN_TIME
+const CLOSED := 0.004 # Una apertura menor es ninguna: el motor deja de repartir las notas
 
 var id := -1
 var role := 0
 var strokes: Array[MusicalStroke] = []
 var pan := 0.0 ## [-1, 1]
+var spread := 0.0 ## Cuánto se abre alrededor de `pan`, en [0, 1]: la del trazo que más se abra
 var gesture: StrokeGesture ## La del ancla; null mientras se dibuja
 var tone := 0 ## El de su pigmento (MusicalStroke.tone)
+var mirror_voice := false ## La lleva si el ancla tiene cuatro copias (mirror.gd)
 var modulation := LayerModulation.new() ## La del grupo: el pico de cada parámetro
 
 var _one := LayerModulation.new() # La de una pincelada
@@ -57,7 +61,15 @@ var _strike := 0
 func start_with(stroke: MusicalStroke) -> void:
 	strokes.append(stroke)
 	stroke.layer_id = id
-	pan = stroke.pan
+	place()
+
+
+## Suena desde el primer instante donde están sus trazos.
+func place() -> void:
+	pan = _center_pan()
+	spread = 0.0
+	for stroke in strokes:
+		spread = maxf(spread, stroke.spread)
 
 
 ## Pincelada que se une a una capa que ya suena.
@@ -73,6 +85,7 @@ func settle(stroke: MusicalStroke) -> void:
 	if gesture == null:
 		gesture = stroke.gesture
 		tone = stroke.tone()
+		mirror_voice = stroke.copies.size() == Mirror.VOICE_FOLD
 
 
 ## Cada pincelada unida acerca la densidad al máximo; al borrarla, vuelve atrás.
@@ -83,7 +96,7 @@ func density() -> float:
 ## Lo que se manda al motor, en el orden de AudioBridge.set_layer_gesture().
 func shape() -> Array:
 	return [gesture.register_shift, density(), is_held(), gesture.cycle_beats, tone,
-			gesture.voicing if role == VIOLA else StrokeGesture.NATURAL]
+			gesture.voicing if role == VIOLA else StrokeGesture.NATURAL, mirror_voice]
 
 
 ## Los tramos que siguen sonando, uno por bit.
@@ -104,8 +117,8 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 	_accent *= exp(-delta / ACCENT_TIME)
 	_presence = lerpf(_presence, MAX_PRESENCE * (1.0 - 1.0 / strokes.size()),
 			1.0 - exp(-delta / PRESENCE_TIME))
-	pan = lerpf(pan, _center_pan(),
-			1.0 - exp(-delta / (GROUP_PAN_TIME if strokes.size() > 1 else MusicalStroke.PAN_TIME)))
+	var follow := 1.0 - exp(-delta / (GROUP_PAN_TIME if strokes.size() > 1 else MusicalStroke.PAN_TIME))
+	pan = lerpf(pan, _center_pan(), follow)
 
 	modulation.opening = 0.0
 	modulation.reverb = 0.0
@@ -113,7 +126,9 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 	modulation.tremolo = 0.0
 	modulation.wobble = 0.0
 	modulation.sends = Vector3.ZERO
+	var widest := 0.0
 	for stroke in strokes:
+		widest = maxf(widest, stroke.spread)
 		_measure(stroke, fields)
 		modulation.opening = maxf(modulation.opening, _one.opening)
 		modulation.reverb = maxf(modulation.reverb, _one.reverb)
@@ -121,6 +136,10 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 		modulation.tremolo = maxf(modulation.tremolo, _one.tremolo)
 		modulation.wobble = maxf(modulation.wobble, _one.wobble)
 		modulation.sends = modulation.sends.max(stroke.sends) # Un matiz es de la capa: manda el trazo que más lleve
+		modulation.sends.y = maxf(modulation.sends.y, Mirror.echo_of(stroke.copies.size())) # Ni se ve ni se borra
+	spread = lerpf(spread, widest, follow)
+	if widest == 0.0 and spread < CLOSED:
+		spread = 0.0
 	modulation.expression = minf(modulation.expression + _presence + _accent, 1.0)
 
 
@@ -150,7 +169,7 @@ func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:
 	_one.wobble = 0.0
 	for field in fields:
 		if field.strength > 0.0:
-			var distance := stroke.distance_to(field.position, field.radius)
+			var distance := stroke.nearest_to(field.position, field.radius)
 			if distance < field.radius:
 				field.apply_to(_one, distance)
 

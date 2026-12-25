@@ -9,6 +9,7 @@ const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const Brushes := preload("res://scripts/brushes.gd")
 const Shades := preload("res://scripts/shades.gd")
 const StrokeShades := preload("res://scripts/stroke_shades.gd")
+const Mirror := preload("res://scripts/mirror.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -75,11 +76,13 @@ var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
+var spread := 0.0 ## Cuánto se abre alrededor de `pan`, en [0, 1]: solo con copias (mirror.gd)
 var gesture: StrokeGesture ## Su forma, medida al terminarlo; antes, null
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 var gone := PackedByteArray() ## Por punto, 1 si la goma se lo ha llevado. No se modifica: se sustituye
 var shades: Array[PackedFloat32Array] = [] ## Cuánto lleva cada punto de cada matiz (shades.gd). Tampoco se modifica
+var copies: Array[Transform2D] = [Transform2D.IDENTITY] ## Dónde se repite su dibujo (mirror.gd); él es el primero
 var sends := Vector3.ZERO ## Lo que manda por ello a cada bus del motor, en [0, 1]
 
 var _finished := false
@@ -142,7 +145,8 @@ func setup(materials: Array[ShaderMaterial], light_layer: int, ink_layer: int) -
 		add_child(drawing)
 		drawing.draw.connect(func() -> void:
 				if mesh.get_surface_count() > 0:
-					drawing.draw_mesh(mesh, null))
+					for copy in copies:
+						drawing.draw_mesh(mesh, null, copy))
 
 
 func begin(pos: Vector2, pressure: float) -> void:
@@ -151,12 +155,25 @@ func begin(pos: Vector2, pressure: float) -> void:
 	_control = pos
 	_last_pos = pos
 	_last_pressure = pressure
-	pan = _pan_at(pos.x)
+	_place([pos])
 	opening = pressure
 	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
 	_tell(&"seed", _seed)
 	_ink.set_instance_shader_parameter(&"fresh", 1.0)
 	show_activity(REST_ACTIVITY, 0.0, 0.0, REST_ACTIVITY)
+
+
+## Repite el dibujo en simetría alrededor de `center`. Va antes de begin(): de ella depende dónde se oye.
+func set_mirror(fold: int, center: Vector2) -> void:
+	copies = Mirror.copies(fold, center)
+	_halo.show_copies(copies)
+	_light.queue_redraw()
+	_ink.queue_redraw()
+
+
+## Cuáles de los campos del shader son los de su simetría (field_group.gd).
+func set_fields(span: Vector2) -> void:
+	_tell(&"field_span", span)
 
 
 ## Para unirse a una capa que ya suena: parte del reposo y no de golpe en la presión.
@@ -288,7 +305,7 @@ func _fade_to(level: float, time: float) -> void:
 
 func extend_to(pos: Vector2, pressure: float) -> void:
 	_last_pos = pos
-	pan = _pan_at(pos.x)
+	_place([pos])
 	_last_pressure = pressure
 	if points.size() == 1:
 		pressures[0] = pressure # La pulsación no trae presión real; el movimiento sí
@@ -313,12 +330,10 @@ func finish() -> void:
 	_rebuild()
 	_finished = true
 	gone.resize(points.size())
-	var sum := 0.0
 	_bounds = Rect2(points[0], Vector2.ZERO)
 	for point in points:
-		sum += point.x
 		_bounds = _bounds.expand(point)
-	pan = _pan_at(sum / points.size())
+	_place(points)
 	gesture = StrokeGesture.measure(points, get_viewport_rect().size)
 
 
@@ -344,22 +359,45 @@ func distance_to(pos: Vector2, reach := INF) -> float:
 	return sqrt(nearest)
 
 
-## Borra el trozo de trazo que toca la goma en `pos`, de lado a lado: cuenta la cinta que se ve, no solo su eje.
+## Como distance_to(), pero desde la copia más cercana.
+func nearest_to(pos: Vector2, reach := INF) -> float:
+	var nearest := INF
+	for copy in copies:
+		nearest = minf(nearest, distance_to(copy * pos, minf(reach, nearest)))
+	return nearest
+
+
+## Dónde caería el lápiz sobre el trazo original si toca una copia: los sitios a menos de `margin` de él. Las copias son
+## un grupo, así que deshacer cada una da otra de ellas.
+func _touches(pos: Vector2, margin: float) -> PackedVector2Array:
+	var box := _bounds.grow(margin)
+	var found := PackedVector2Array()
+	for copy in copies:
+		var at := copy * pos
+		if box.has_point(at):
+			found.append(at)
+	return found
+
+
+## Borra el trozo de trazo que toca la goma en `pos`, en cualquiera de sus copias, de lado a lado: cuenta la cinta que
+## se ve, no solo su eje.
 ## Devuelve si ha quitado algo. Lo borrado es una marca por punto: el trazo conserva su sitio y su capa.
 func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
 	var widest := INK_HALF_WIDTH[medium].y if in_ink else LIGHT_HALF_WIDTH.y
-	if points.size() < 2 or not _bounds.grow(1.2 * widest + radius).has_point(pos):
+	var touches := _touches(pos, 1.2 * widest + radius)
+	if points.size() < 2 or touches.is_empty():
 		return false
 	var left: PackedByteArray # Una copia: quien guardó la anterior para Deshacer la conserva intacta
-	for i in points.size():
-		var to := pos - points[i]
-		if gone[i] or absf(to.x) + absf(to.y) > 1.5 * (radius + widest):
-			continue
-		var along := Vector2.from_angle(_headings[mini(i, _headings.size() - 1)])
-		if absf(to.dot(along)) <= radius and absf(to.cross(along)) <= radius + BODY * half_width_at(i, in_ink):
-			if left.is_empty():
-				left = gone.duplicate()
-			left[i] = 1
+	for at in touches:
+		for i in points.size():
+			var to := at - points[i]
+			if gone[i] or absf(to.x) + absf(to.y) > 1.5 * (radius + widest):
+				continue
+			var along := Vector2.from_angle(_headings[mini(i, _headings.size() - 1)])
+			if absf(to.dot(along)) <= radius and absf(to.cross(along)) <= radius + BODY * half_width_at(i, in_ink):
+				if left.is_empty():
+					left = gone.duplicate()
+				left[i] = 1
 	if left.is_empty():
 		return false
 	_drop_crumbs(left)
@@ -387,11 +425,14 @@ func lift_shade(kind: int, pos: Vector2, radius: float, in_ink: bool) -> bool:
 ## `change` recibe lo que lleva un punto y a qué distancia está del pincel (1 = en su borde).
 func _change_shade(kind: int, pos: Vector2, radius: float, in_ink: bool, change: Callable) -> bool:
 	var widest := INK_HALF_WIDTH[medium].y if in_ink else LIGHT_HALF_WIDTH.y
-	if points.size() < 2 or not _bounds.grow(1.2 * widest + radius).has_point(pos):
+	var touches := _touches(pos, 1.2 * widest + radius)
+	if points.size() < 2 or touches.is_empty():
 		return false
 	var changed: PackedFloat32Array # Una copia, como en cut()
 	for i in points.size():
-		var away := pos.distance_to(points[i])
+		var away := INF
+		for at in touches: # Junto a un eje el pincel toca dos copias: cuenta la más cercana, no las dos
+			away = minf(away, at.distance_to(points[i]))
 		if gone[i] or away > radius + widest:
 			continue
 		var reach := radius + BRUSHED * half_width_at(i, in_ink)
@@ -485,15 +526,13 @@ func show_only(left: PackedByteArray) -> void:
 	gone = left
 	if is_gone():
 		return # Se queda como estaba mientras se desvanece
-	var sum := 0.0
-	var first := true
+	var kept := PackedVector2Array()
 	for i in points.size():
 		if gone[i]:
 			continue
-		sum += points[i].x
-		_bounds = Rect2(points[i], Vector2.ZERO) if first else _bounds.expand(points[i])
-		first = false
-	pan = _pan_at(sum / points_left())
+		_bounds = _bounds.expand(points[i]) if not kept.is_empty() else Rect2(points[i], Vector2.ZERO)
+		kept.append(points[i])
+	_place(kept)
 	_measure_sends()
 	if not _reshape_due: # Una vez por fotograma, por muchas muestras que lleguen del lápiz
 		_reshape_due = true
@@ -527,7 +566,7 @@ func half_width_at(i: int, in_ink: bool) -> float:
 	return _ink_widths[i] if in_ink else _light_widths[i]
 
 
-func _tell(parameter: StringName, value: float) -> void:
+func _tell(parameter: StringName, value: Variant) -> void:
 	_light.set_instance_shader_parameter(parameter, value)
 	_ink.set_instance_shader_parameter(parameter, value)
 	_halo.tell_light(parameter, value)
@@ -543,6 +582,26 @@ func _show_colors(flame: Color, edge: Color, ink: Color) -> void:
 	_ink.set_instance_shader_parameter(&"pigment", ink)
 	_halo.tell_light(&"flame_color", flame)
 	_halo.tell_ink(&"pigment", ink)
+
+
+## Dónde se oye lo que hay en `where`. Un trazo con copias es simétrico: suena centrado y se abre hasta donde
+## se ven ellas.
+func _place(where: PackedVector2Array) -> void:
+	if copies.size() == 1:
+		var sum := 0.0
+		for point in where:
+			sum += point.x
+		pan = _pan_at(sum / where.size())
+		return
+	var reach := 0.0
+	var count := 0
+	@warning_ignore("integer_division")
+	for i in range(0, where.size(), 1 + where.size() / 32): # Con unas cuantas muestras basta
+		for copy in copies:
+			reach += absf(_pan_at((copy * where[i]).x))
+			count += 1
+	pan = 0.0
+	spread = Mirror.spread_at(reach / count)
 
 
 func _pan_at(x: float) -> float:

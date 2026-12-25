@@ -41,6 +41,9 @@ struct LayerGesture {
     float cycle_beats = 0.0f;
     Tone tone = Tone::Natural;
     Voicing voicing = Voicing::Natural;
+    // Simetría arriba y abajo: una voz más que refleja a la capa (mirror_voice.h). Solo entra si
+    // sobra sitio en las 24, y es la primera que se va cuando falta.
+    bool mirror_voice = false;
 
     bool operator==(const LayerGesture&) const = default;
 };
@@ -81,7 +84,8 @@ inline LayerGesture limit_gesture(LayerGesture gesture, Instrument instrument) n
     limited.time_scale = scale > 0.0f && scale < 0.75f ? 0.5f : scale >= 1.5f && !bowed ? 2.0f : 1.0f;
     limited.held = gesture.held;
     if (!std::isnan(gesture.density)) limited.density = std::clamp(gesture.density, 0.0f, 1.0f);
-    if (gesture.held) return limited; // Una nota pedal no tiene motivo ni color
+    if (gesture.held) return limited; // Una nota pedal no tiene motivo, color ni reflejo
+    limited.mirror_voice = gesture.mirror_voice && instrument != Instrument::Cello; // Dos bajos embarran
     const float cycle = gesture.cycle_beats;
     if (cycle > 0.0f) { // El motivo ya dice a qué paso va
         limited.cycle_beats = cycle < 1.5f ? 1.0f : cycle < 3.0f ? 2.0f : cycle < 6.0f ? 4.0f : 8.0f;

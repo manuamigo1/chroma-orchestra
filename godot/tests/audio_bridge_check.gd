@@ -28,9 +28,9 @@ func _check_bridge() -> void:
 	for id in 12: # Todas las capas, con los cinco patrones
 		_check(audio.add_stroke(id, id % 5, id / 5.5 - 1.0), "add_stroke %d" % id)
 		audio.touch_layer(id)
-		audio.set_layer_gesture(id, id - 5, id / 11.0, id % 4 == 0, [0.0, 1.0, 2.0, 4.0, 8.0][id % 5], id % 4, id % 3)
+		audio.set_layer_gesture(id, id - 5, id / 11.0, id % 4 == 0, [0.0, 1.0, 2.0, 4.0, 8.0][id % 5], id % 4, id % 3, id % 2 == 0)
 		audio.set_layer_mask(id, 0xFFFF0000 if id != 1 else 0xFFFFFFFF)
-		audio.set_layer_pan(id, 0.0)
+		audio.set_layer_pan(id, 0.0, id / 11.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
 	audio.set_layer_sends(0, 1.0, 0.5, 0.2) # Sobre una capa callada
 	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, casi inaudible
@@ -60,6 +60,7 @@ func _check_bridge() -> void:
 			"Cada capa cuenta lo que suena ella (%.5f; las calladas, %.5f)" % [viola, peaks[-1]])
 	_check(absf(rate - 2.0) < 0.1, "Reloj de audio a 120 BPM (medido: %.1f)" % (rate * 60.0))
 
+	await _check_all_back(audio)
 	await _check_scenes(audio)
 
 	audio.stop_audio()
@@ -67,6 +68,34 @@ func _check_bridge() -> void:
 	await create_timer(0.1).timeout
 	_check(audio.get_clock_beat() == stopped, "stop_audio detiene el reloj")
 	audio.free()
+
+
+## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
+func _check_all_back(audio: Node) -> void:
+	audio.set_muted(true) # Los niveles se miden igual
+	for id in 12:
+		audio.remove_stroke(id)
+	var back := true
+	for id in 12:
+		back = audio.add_stroke(id, id % 5, 0.0) and back
+	for id in 12:
+		audio.set_layer_gesture(id, 0, 0.5)
+		audio.set_layer_mask(id, 0xFFFFFFFF)
+		audio.update_layer_modulation(id, 0.5, 0.0, 0.5, 0.0, 0.0)
+	_check(back, "Doce capas se van y vuelven en el mismo instante")
+	var peaks := PackedFloat32Array()
+	peaks.resize(12)
+	var begin := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - begin < 5000:
+		await process_frame
+		var levels: PackedFloat32Array = audio.get_layer_levels()
+		for id in 12:
+			peaks[id] = maxf(peaks[id], levels[id])
+	var faint := Array(peaks).min() as float
+	_check(faint > 0.001, "  y las doce vuelven a sonar (la mas floja, %.4f)" % faint)
+	for id in 12:
+		audio.update_layer_modulation(id, 0.5, 0.0, 0.0, 0.0, 0.0)
+	audio.set_muted(false)
 
 
 func _check_scenes(audio: Node) -> void:
@@ -80,7 +109,7 @@ func _check_scenes(audio: Node) -> void:
 	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2}, "load_scene añade una escena")
 
 	# Lejos de la frontera, para ver la cola.
-	while fposmod(audio.get_clock_beat(), 4.0) > 1.0:
+	while absf(fposmod(audio.get_clock_beat(), 4.0) - 1.0) > 0.5:
 		await process_frame
 	audio.set_scene(2)
 	audio.set_scene(5)

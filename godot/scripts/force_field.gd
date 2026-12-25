@@ -3,8 +3,9 @@ extends RefCounted
 
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
 
-## Debe coincidir con MAX_FIELDS en stroke_deform.gdshader.
-const MAX_FIELDS := 12
+## Los que caben en el shader, contando los reflejos: uno sin copias y todas las simetrías en dos centros distintos,
+## por si la ventana cambia de tamaño a medio dibujo. Debe coincidir con MAX_FIELDS en ribbon.gdshaderinc.
+const MAX_FIELDS := 41
 
 var position := Vector2.ZERO
 var radius := 170.0
@@ -23,9 +24,15 @@ var tremolo_depth := 0.0
 var wobble_depth := 0.0
 
 
-## Debe ser idéntica a falloff() en stroke_deform.gdshader.
+## Debe ser idéntica a falloff() en ribbon.gdshaderinc.
 static func falloff(distance: float, field_radius: float) -> float:
 	return 1.0 - smoothstep(0.0, field_radius, distance)
+
+
+## Derivada de falloff() respecto a la distancia, también como en el shader.
+static func falloff_slope(distance: float, field_radius: float) -> float:
+	var t := minf(distance / field_radius, 1.0)
+	return -6.0 * t * (1.0 - t) / field_radius
 
 
 ## Suma su efecto sobre un trazo situado a `distance`.

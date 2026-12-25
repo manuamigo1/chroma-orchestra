@@ -2,7 +2,7 @@
 // Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
 // gesto, compas, borrar, contraste, mezcla7, actividad, pedal, color, acorde, motivo, mascara, huecos,
-// herramientas, slice11, agua, eco, brisa, matices y slice12. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// herramientas, slice11, agua, eco, brisa, matices, slice12, espejo, reflejo y slice12b. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -35,6 +35,7 @@
 #include "chroma/breath.h"
 #include "chroma/demo_layers.h"
 #include "chroma/engine.h"
+#include "chroma/mirror_voice.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
 #include "chroma/send_fx.h"
@@ -3852,6 +3853,317 @@ void render_tints(const std::string& wav_path) {
     check(write_wav(wav_path, out), "  WAV", wav_path);
 }
 
+// --- Espejo: apertura -----------------------------------------------------------------------------
+
+void test_spread() {
+    // Seis notas sueltas, con silencio entre ellas: cada una a un lado, empezando por la izquierda.
+    LayerConfig steps = sustained_layer();
+    steps.pattern = MidiPattern(Mode::AMinor, 8.0);
+    for (int i = 0; i < 6; ++i) steps.pattern.add({static_cast<double>(i), 0.4, {}, 0.8f});
+    const auto lean = [&](float pan, float spread) { // dB de izquierda sobre derecha, nota a nota
+        auto engine = make_layer_engine(steps);
+        engine->modulation(0).pan = pan;
+        engine->modulation(0).spread = spread;
+        render(*engine, 8 * 24000, {512}); // La primera vuelta coloca los lados
+        const auto out = render(*engine, 6 * 24000, {512});
+        std::array<double, 6> by{};
+        for (std::size_t i = 0; i < by.size(); ++i) {
+            const double from = 0.5 * static_cast<double>(i) + 0.05;
+            by[i] = db(rms(channel(out, 0), from, from + 0.15) / rms(channel(out, 1), from, from + 0.15));
+        }
+        return by;
+    };
+    const auto wide = lean(0.0f, 1.0f), half = lean(0.0f, 0.4f), shut = lean(0.0f, 0.0f), aside = lean(0.5f, 0.4f);
+    bool turns = true, milder = true, still = true, around = true;
+    for (std::size_t i = 0; i < wide.size(); ++i) {
+        const double sign = i % 2 == 0 ? 1.0 : -1.0;
+        turns = turns && sign * wide[i] > 12.0 && std::abs(wide[i] + wide[(i + 1) % 6]) < 0.5;
+        milder = milder && sign * half[i] > 3.0 && sign * half[i] < sign * wide[i] - 3.0;
+        still = still && std::abs(shut[i]) < 0.01;
+        around = around && aside[i] < shut[i] && sign * (aside[i] - aside[(i + 1) % 6]) > 6.0;
+    }
+    check(turns && still, "Apertura: una nota a cada lado, por igual; cerrada, todas en su sitio", text("%+.1f y %+.1f dB", wide[0], wide[1]));
+    check(milder && around, "  a medias se abre menos, y siempre alrededor del paneo", text("a 0.4: %+.1f y %+.1f dB; con paneo 0.5: %+.1f y %+.1f dB", half[0], half[1], aside[0], aside[1]));
+
+    // Un acorde se reparte: La y Mi a la vez, cada una por su canal.
+    LayerConfig chord = sustained_layer();
+    chord.pattern = MidiPattern(Mode::AMinor, 64.0);
+    chord.pattern.add({0.0, 63.0, {}, 0.8f});
+    chord.pattern.add({0.0, 63.0, {NoteRef::ChordTone, 2}, 0.8f});
+    auto pair = make_layer_engine(chord);
+    pair->modulation(0).spread = 1.0f;
+    const auto both = render(*pair, 2 * 48000, {512});
+    const auto tone = [&](std::size_t side, double hz) { return std::abs(project(channel(both, side).data() + 48000, 24000, hz, kSampleRate, 0.0)); };
+    const double low = db(tone(0, midi_hz(57)) / tone(1, midi_hz(57))), high = db(tone(1, midi_hz(64)) / tone(0, midi_hz(64)));
+    check(low > 12.0 && high > 12.0, "Apertura: las voces de un acorde se reparten entre los dos lados", text("La3 %.1f dB a la izquierda, Mi4 %.1f dB a la derecha", low, high));
+
+    // Cada papel, con respiración: mismo volumen abierto que cerrado, y el suelo no se mueve.
+    const Scene embers = *own_scene(0), dawn = *own_scene(1), mist = *own_scene(2);
+    const auto solo = [&](int role, const LayerGesture& gesture, float spread, std::uint32_t seconds) {
+        auto engine = make_breathing_engine(embers);
+        LayerConfig layer = role_layer(role);
+        layer.gesture = gesture;
+        engine->modulation(0).reverb_send = 0.0f;
+        engine->modulation(0).expression = 0.55f;
+        engine->modulation(0).spread = spread;
+        engine->set_layer(0, layer);
+        return render(*engine, seconds * 48000, {512});
+    };
+    const auto power = [](const std::vector<float>& x) {
+        double sum = 0.0;
+        for (const float v : x) sum += static_cast<double>(v) * v;
+        return std::sqrt(sum);
+    };
+    LayerGesture pedal;
+    pedal.held = true;
+    check(solo(0, {}, 1.0f, 12) == solo(0, {}, 0.0f, 12) && solo(1, pedal, 1.0f, 12) == solo(1, pedal, 0.0f, 12),
+          "Apertura: cello y nota pedal, identicos bit a bit a no tenerla");
+    for (int role = 1; role < kRoleCount; ++role) {
+        const auto closed = solo(role, {}, 0.0f, 30), open = solo(role, {}, 1.0f, 30);
+        const double change = db(power(open) / power(closed));
+        const auto left = channel(open, 0), right = channel(open, 1);
+        const double balance = db(power(left) / power(right));
+        check(std::abs(change) < 0.8 && std::abs(balance) < 4.0 && channel(closed, 0) == channel(closed, 1), "Apertura: ni mas fuerte ni mas floja, y repartida",
+              text("%s: %+.2f dB; izquierda sobre derecha, %+.1f dB", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], change, balance));
+        const ClickReport click = worst_click(left, kSampleRate), other = worst_click(right, kSampleRate), bare = worst_click(channel(closed, 0), kSampleRate);
+        check(std::max(click.ratio, other.ratio) < std::max(kClickThreshold, 1.15 * bare.ratio), "  sin clicks", text("peor ratio %.2f (cerrada, %.2f)", std::max(click.ratio, other.ratio), bare.ratio));
+    }
+
+    // Abrir y cerrar en marcha, con altas, bajas, otro instrumento en la misma ranura, todos los FX y otra escena.
+    const auto session = [&](Engine& e, std::uint32_t frame) {
+        const std::uint32_t tick = frame / kGrid;
+        ensemble_session(e, frame);
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            e.modulation(l).spread = (tick / 90 + l) % 3 == 0 ? 0.0f : 0.5f + 0.5f * std::sin(static_cast<float>(tick) * 0.03f + static_cast<float>(l));
+            e.modulation(l).send_echo = l % 4 == 1 ? 0.5f : 0.0f;
+        }
+        if (tick == 260) e.clear_layer(2);
+        if (tick == 330) e.set_layer(2, role_layer(3));
+        if (tick == 420) e.set_layer(1, role_layer(4));
+        if (tick == 500) e.set_scene(mist);
+        if (tick == 800) e.set_playing(false);
+        if (tick == 840) e.set_playing(true);
+    };
+    const auto run = [&](const std::vector<std::uint32_t>& blocks) { return render(*make_breathing_engine(dawn), 12 * 48000, blocks, session); };
+    const auto reference = run({512});
+    check(run({64}) == reference && run({1, 37, 211, 480, 7, 128}) == reference, "Apertura: identica con bloques de 64, 512 e irregulares");
+    check_no_clicks(reference, "  sin clicks al abrir, cerrar y cambiar de capa");
+    check(all_finite(reference) && peak(reference) < 1.0f, "  sin NaN ni clipping", text("pico %.3f", peak(reference)));
+
+    // Al cerrarse vuelve al centro, igual que tras mover el paneo: el suavizado se queda siempre a unas
+    // cienmilésimas de su destino.
+    const auto apart_after = [&](std::atomic<float> LayerModulation::*parameter) {
+        auto engine = make_layer_engine(steps);
+        const auto out = render(*engine, 8 * 48000, {512}, [&](Engine& e, std::uint32_t frame) { e.modulation(0).*parameter = frame < 200 * kGrid ? 1.0f : 0.0f; });
+        double apart = 0.0;
+        for (std::size_t i = 2 * 5 * 48000; i < out.size(); i += 2) apart = std::max(apart, static_cast<double>(std::abs(out[i] - out[i + 1])));
+        return apart / peak(out);
+    };
+    const double after_spread = apart_after(&LayerModulation::spread), after_pan = apart_after(&LayerModulation::pan);
+    check(after_spread < 2.0 * after_pan && db(after_spread) < -70.0, "Apertura: al cerrarla, todo vuelve al centro", text("%.0f dB; tras mover el paneo, %.0f dB", db(after_spread), db(after_pan)));
+
+    auto broken = make_layer_engine(steps);
+    const auto odd = render(*broken, 4 * 48000, {512}, [](Engine& e, std::uint32_t frame) {
+        const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -5.0f, 1.0e30f};
+        e.modulation(0).spread = bad[(frame / kGrid / 20) % 4];
+    });
+    check(all_finite(odd) && peak(odd) < 1.0f && peak(odd) > 0.01f, "Apertura: aguanta valores imposibles");
+
+    // Lienzo lleno, las doce abiertas: ni una voz más, ni satura. Y lo que cuesta.
+    const auto full = [&](float spread, double& ms, int& most) {
+        auto engine = make_breathing_engine(dawn);
+        for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+            engine->modulation(l).spread = spread;
+            fx_layer(*engine, l, static_cast<int>(l) % kRoleCount, 0.0f);
+        }
+        const auto start = std::chrono::steady_clock::now();
+        auto out = render(*engine, 20 * 48000, {512}, [&](Engine& e, std::uint32_t) { most = std::max(most, e.feedback().active_voices.load()); });
+        ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 20.0;
+        return out;
+    };
+    double closed_ms = 0.0, open_ms = 0.0;
+    int closed_most = 0, open_most = 0;
+    const auto shut_all = full(0.0f, closed_ms, closed_most), open_all = full(1.0f, open_ms, open_most);
+    check(open_most == closed_most && peak(open_all) < 0.98f && std::abs(db(power(open_all) / power(shut_all))) < 1.0, "Apertura en doce capas: las mismas voces y el mismo volumen",
+          text("%d voces, %+.2f dB, pico %.1f dBFS (cerradas %.1f); %.1f ms de CPU por segundo (cerradas %.1f)", open_most, db(power(open_all) / power(shut_all)), db(peak(open_all)), db(peak(shut_all)), open_ms, closed_ms));
+}
+
+// --- Espejo: la voz que refleja a su capa ----------------------------------------------------------
+
+void test_mirror_rules() {
+    // Todas las notas que tocan los cuatro papeles, con varias formas de trazo, en todas las escenas.
+    std::array<int, kRoleCount> notes{}, missing{}, opposed{}, moves{};
+    int foreign = 0, crossing = 0, close = 0, outside = 0, late = 0;
+    for (const Scene& scene : test_scenes()) {
+        for (const LayerGesture& gesture : {LayerGesture{}, LayerGesture{6, 1.0f, 0.9f}, LayerGesture{-6, 1.0f, 0.9f}, shaped(Tone::Dark, Voicing::Natural, 4.0f, 0.8f), shaped(Tone::Light, Voicing::Natural, 2.0f, 0.8f)}) {
+            const Scene own = [&] {
+                Scene copy = scene;
+                for (LayerConfig& part : copy.parts) part.gesture = limit_gesture(gesture, part.instrument);
+                return copy;
+            }();
+            for (int role = 1; role < kRoleCount; ++role) {
+                const auto r = static_cast<std::size_t>(role);
+                const LayerConfig& part = own.parts[r];
+                const PitchRange range = gesture_range(part.instrument);
+                const BreathNote* before = nullptr;
+                int before_mirror = 0;
+                const auto played = perform(own, role, 7, 64.0);
+                for (const BreathNote& note : played.notes) {
+                    const int sounding[] = {note.midi};
+                    const auto mirrored = mirror_note(note, part, own.harmony, sounding);
+                    ++notes[r];
+                    if (!mirrored) {
+                        ++missing[r];
+                        before = nullptr;
+                        continue;
+                    }
+                    const Chord& chord = own.harmony.chord_at(note.start + 1.0e-6);
+                    const auto belongs = [](const Chord& c, int midi) {
+                        for (int i = 0; i < c.tone_count; ++i) {
+                            if ((c.root_pc + c.scale[static_cast<std::size_t>(c.tones[static_cast<std::size_t>(i)])]) % 12 == midi % 12) return true;
+                        }
+                        return false;
+                    };
+                    foreign += !belongs(chord, mirrored->midi);
+                    close += std::abs(mirrored->midi - note.midi) < 3;
+                    outside += mirrored->midi < range.low || mirrored->midi > range.high;
+                    late += mirrored->start != note.start || mirrored->end() > note.end() + 1.0e-9 || mirrored->duration <= 0.0;
+                    for (double beat = note.start + 0.01; beat < mirrored->end() - 0.01; beat += 0.05) crossing += !belongs(own.harmony.chord_at(beat), mirrored->midi);
+                    if (before && std::abs(note.midi - before->midi) >= 3) {
+                        ++moves[r];
+                        opposed[r] += (note.midi - before->midi) * (mirrored->midi - before_mirror) <= 0;
+                    }
+                    before = &note;
+                    before_mirror = mirrored->midi;
+                }
+            }
+        }
+    }
+    check(foreign == 0 && crossing == 0, "Voz espejo: siempre dentro del acorde, y no cruza a uno que no es suyo", text("%d ajenas, %d instantes fuera", foreign, crossing));
+    check(close == 0 && outside == 0 && late == 0, "  sin rozar a la nota que refleja, en su registro y a la vez que ella", text("%d, %d y %d", close, outside, late));
+    for (std::size_t r = 1; r < kRoleCount; ++r) {
+        const double present = 100.0 - 100.0 * missing[r] / notes[r], contrary = 100.0 * opposed[r] / std::max(moves[r], 1);
+        check(present > 90.0 && contrary > 90.0, "Voz espejo: si la melodia sube, ella baja",
+              text("%s: %.0f %% de %d notas con reflejo; %.0f %% de %d saltos, al contrario", kInstrumentNames[static_cast<std::size_t>(role_layer(static_cast<int>(r)).instrument)], present, notes[r], contrary, moves[r]));
+    }
+}
+
+void test_mirror_audio() {
+    const Scene embers = *own_scene(0), dawn = *own_scene(1), mist = *own_scene(2);
+    LayerGesture mirrored;
+    mirrored.mirror_voice = true;
+    LayerGesture pedal;
+    pedal.held = true;
+    LayerGesture mirrored_pedal = pedal;
+    mirrored_pedal.mirror_voice = true;
+    const auto solo = [&](int role, const LayerGesture& gesture, float spread = 0.0f) {
+        auto engine = make_breathing_engine(embers);
+        engine->modulation(0).reverb_send = 0.0f;
+        engine->modulation(0).expression = 0.55f;
+        engine->modulation(0).spread = spread;
+        engine->set_layer(0, gesture_layer(role, gesture));
+        return render(*engine, 24 * 48000, {512});
+    };
+    check(solo(0, mirrored) == solo(0, {}) && solo(1, mirrored_pedal) == solo(1, pedal), "Voz espejo: ni el cello ni una nota pedal la llevan");
+    for (int role = 1; role < kRoleCount; ++role) {
+        const auto plain = solo(role, {}), with = solo(role, mirrored), wide = solo(role, mirrored, 1.0f);
+        std::vector<float> added(plain.size());
+        for (std::size_t i = 0; i < added.size(); ++i) added[i] = with[i] - plain[i];
+        const double level = db(rms(channel(added, 0), 0.0, 24.0) / rms(channel(plain, 0), 0.0, 24.0));
+        const double balance = db(rms(channel(wide, 0), 0.0, 24.0) / rms(channel(wide, 1), 0.0, 24.0));
+        check(level > -12.0 && level < 0.0 && std::abs(balance) < 9.0, "Voz espejo: se oye, por debajo de su melodia",
+              text("%s: %.1f dB; abierta, izquierda sobre derecha %+.1f dB", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], level, balance));
+        const ClickReport click = worst_click(channel(with, 0), kSampleRate), bare = worst_click(channel(plain, 0), kSampleRate);
+        check(click.ratio < std::max(kClickThreshold, 1.15 * bare.ratio), "  sin clicks", text("peor ratio %.2f (sin ella, %.2f)", click.ratio, bare.ratio));
+    }
+
+    // Nunca le quita el sitio a nadie. Una capa sin espejo, sola a la izquierda, con otras once a la derecha
+    // hasta llenar las 24 voces: a la izquierda debe oírse lo mismo tengan espejo o no.
+    double worst = 0.0;
+    int most = 0, crowded = 0;
+    bool linear = true;
+    for (int watched = 0; watched < kRoleCount; ++watched) {
+        const auto run = [&](bool mirror, bool count) {
+            auto engine = make_breathing_engine(embers);
+            for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
+                LayerModulation& m = engine->modulation(l);
+                m.reverb_send = 0.0f;
+                m.expression = 0.18f; // Muy por debajo del limitador, que es común
+                m.pan = l == 0 ? -1.0f : 1.0f;
+                LayerGesture gesture;
+                gesture.density = 1.0f;
+                gesture.mirror_voice = mirror && l > 0;
+                engine->set_layer(l, gesture_layer(l == 0 ? watched : static_cast<int>(l) % kRoleCount, gesture));
+            }
+            const auto out = render(*engine, 24 * 48000, {512}, [&](Engine& e, std::uint32_t) {
+                if (!count) return;
+                most = std::max(most, e.feedback().active_voices.load());
+                crowded += e.feedback().active_voices.load() == static_cast<int>(Engine::kMaxVoices);
+            });
+            linear = linear && peak(out) < 0.5f;
+            return channel(out, 0);
+        };
+        const auto alone = run(false, false), among = run(true, true);
+        double apart = 0.0;
+        for (std::size_t i = 0; i < alone.size(); ++i) apart = std::max(apart, static_cast<double>(std::abs(alone[i] - among[i])));
+        worst = std::max(worst, apart / peak(alone));
+    }
+    check(linear && db(worst) < -90.0 && most <= static_cast<int>(Engine::kMaxVoices) && crowded > 50, "Voz espejo: con las 24 voces llenas no quita ni una nota",
+          text("lo demas cambia %.0f dB; %d voces como mucho, llenas en %d bloques", db(worst), most, crowded));
+
+    // Entra y sale en marcha, con altas, bajas, máscara, pausa y otra escena.
+    const auto session = [&](Engine& e, std::uint32_t frame) {
+        const std::uint32_t tick = frame / kGrid;
+        ensemble_session(e, frame);
+        for (std::size_t l = 0; l < kRoleCount; ++l) {
+            e.modulation(l).spread = 0.8f;
+            LayerGesture gesture = shaped(l % 2 ? Tone::Light : Tone::Natural, Voicing::Natural, 0.0f, 0.8f);
+            gesture.mirror_voice = (tick / 130 + l) % 3 != 0;
+            if (tick % 130 == 65) e.set_gesture(l, gesture);
+        }
+        if (tick == 300) e.set_phase_mask(3, 0xF0F0F0F0u);
+        if (tick == 420) e.clear_layer(2);
+        if (tick == 500) e.set_scene(mist);
+        if (tick == 700) e.set_layer(2, gesture_layer(3, mirrored));
+        if (tick == 800) e.set_playing(false);
+        if (tick == 840) e.set_playing(true);
+    };
+    const auto run = [&](const std::vector<std::uint32_t>& blocks) { return render(*make_breathing_engine(dawn), 12 * 48000, blocks, session); };
+    const auto reference = run({512});
+    check(run({64}) == reference && run({1, 37, 211, 480, 7, 128}) == reference, "Voz espejo: identica con bloques de 64, 512 e irregulares");
+    check_no_clicks(reference, "  sin clicks al ponerla, quitarla y cambiar de escena");
+    check(all_finite(reference) && peak(reference) < 1.0f, "  sin NaN ni clipping", text("pico %.3f", peak(reference)));
+}
+
+// Para escuchar, mejor con auriculares: cada instrumento abierto, como a 2x, y a mitad con su voz espejo, como a
+// 4x. Al final, los cinco; y por último, como a 6x: abiertos y con un Eco mínimo, sin voz espejo.
+void render_mirror(const std::string& wav_path) {
+    constexpr double kEach = 14.0, kAll = 24.0, kMandala = 14.0;
+    constexpr float kOpen = 0.8f, kEcho = 0.25f; // Lo que manda el lienzo (mirror.gd)
+    const auto at = [](double seconds) { return static_cast<std::uint32_t>(seconds * kSampleRate / kGrid) * kGrid; };
+    LayerGesture mirrored;
+    mirrored.mirror_voice = true;
+    auto engine = make_breathing_engine(*own_scene(1)); // Alba
+    const auto out = render(*engine, at(4.0 * kEach + kAll + kMandala + 4.0), {512}, [&](Engine& e, std::uint32_t frame) {
+        constexpr int kOrder[] = {2, 1, 3, 4}; // Arpa, viola, clarinete y celesta
+        for (std::size_t i = 0; i < 4; ++i) {
+            const double from = kEach * static_cast<double>(i);
+            if (frame == at(from)) e.modulation(i).spread = kOpen, fx_layer(e, i, kOrder[i], 0.0f);
+            if (frame == at(from + 0.5 * kEach)) e.set_gesture(i, mirrored);
+            if (frame == at(from + 0.5 * kEach)) e.touch_layer(i); // Que el clarinete no esté descansando
+            if (frame == at(from + kEach - 0.3)) e.clear_layer(i);
+        }
+        const double all = 4.0 * kEach;
+        if (frame == at(all)) for (std::size_t l = 0; l < kRoleCount; ++l) e.modulation(5 + l).spread = kOpen, fx_layer(e, 5 + l, static_cast<int>(l), 0.0f);
+        if (frame == at(all + 0.5 * kAll)) for (std::size_t l = 0; l < kRoleCount; ++l) e.set_gesture(5 + l, mirrored);
+        if (frame == at(all + kAll)) for (std::size_t l = 0; l < kRoleCount; ++l) e.modulation(5 + l).send_echo = kEcho, e.set_gesture(5 + l, {});
+        if (frame == at(all + kAll + kMandala)) e.set_playing(false);
+    });
+    check(all_finite(out) && peak(out) < 0.7f && peak(out) > 0.05f, "Render del espejo: limpio", text("%.0f s, pico %.1f dBFS", static_cast<double>(out.size()) / 2.0 / kSampleRate, db(peak(out))));
+    check_no_clicks(out, "  sin clicks");
+    check(write_wav(wav_path, out), "  WAV", wav_path);
+}
+
 } // namespace
 
 // --- Nivel de cada capa, para la imagen ------------------------------------------------------
@@ -3954,7 +4266,7 @@ int main(int argc, char** argv) {
         !runs("respira") && !runs("tacto") && !runs("minuto0") && !runs("minuto3") &&
         !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad") && !runs("pedal") &&
         !runs("color") && !runs("acorde") && !runs("motivo") && !runs("mascara") && !runs("huecos") && !runs("herramientas") && !runs("slice11") &&
-        !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12")) {
+        !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -4061,6 +4373,12 @@ int main(int argc, char** argv) {
     if (runs("brisa")) test_breeze_bus();
     if (runs("matices")) test_tints_in_engine();
     if (runs("slice12")) render_tints(folder + "test_slice12_fx.wav");
+    if (runs("espejo")) test_spread();
+    if (runs("reflejo")) {
+        test_mirror_rules();
+        test_mirror_audio();
+    }
+    if (runs("slice12b")) render_mirror(folder + "test_slice12b_mirror.wav");
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

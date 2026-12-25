@@ -35,11 +35,13 @@ public:
     //   cycle_beats     lo que dura su motivo: 1, 2, 4 u 8; 0 = la frase completa
     //   tone            0 el del instrumento, 1 tierras, 2 cuerpo, 3 luces
     //   voicing         0 lo escrito, 1 la nota más aguda, 2 el acorde completo, 3 la fundamental
-    void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing);
+    //   mirror_voice    una voz más, que refleja a la capa (mirror_voice.h); solo entra si sobra sitio
+    void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice);
     // Los 32 tramos del ciclo de la capa que siguen sonando, uno por bit; con 0 queda libre.
     void set_layer_mask(int layer_id, std::int64_t mask);
     void clear_strokes();
-    void set_layer_pan(int layer_id, float pan);
+    // `spread`, en [0, 1], abre la capa alrededor de `pan`: sus notas se reparten a los dos lados.
+    void set_layer_pan(int layer_id, float pan, float spread);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression,
                                  float tremolo, float pitch_wobble);
     // Cuánto de cada matiz lleva pintado la capa, en [0, 1] (send_fx.h). Una capa nueva empieza sin ninguno.

@@ -86,6 +86,20 @@ private:
     static_assert(kControlInterval <= BodyFilter::kMaxFrames);
 
     enum class LayerState : std::uint8_t { Off, On, FadingOut };
+    // Cada lado de una capa abierta. Todo es lineal, así que dos cadenas iguales suenan como una;
+    // la segunda solo trabaja mientras tenga algo que decir.
+    struct Side {
+        BodyFilter body;
+        Svf filter;
+        ModDelay wobble_line;
+        OnePoleSmoother left, right;
+
+        void clear() noexcept {
+            body.clear();
+            filter.reset();
+            wobble_line.clear();
+        }
+    };
     struct Layer {
         LayerState state = LayerState::Off;
         LayerConfig config;
@@ -103,14 +117,15 @@ private:
         float agitation = 0.0f;        // [0, 1]; cuánto la está moviendo el gesto
         float travel = 0.0f, last_expression = 0.0f, last_cutoff = 0.0f;
         float level = 0.0f;            // Pico de su salida, que decae solo
-        BodyFilter body;
+        std::array<Side, 2> sides;     // Cerrada, solo suena por la primera
+        bool open = false;             // Reparte las notas entre las dos
+        std::size_t next_side = 0;
+        std::uint32_t tail = 0;        // Muestras que le quedan a la segunda tras su última nota
         bool has_body = false;
         std::array<Svf, 2> low_modes;           // Resonancias que la IR no resuelve
         std::array<float, 2> low_mode_gain{};   // 0 = sin modo
-        Svf filter;
-        ModDelay wobble_line;
         Lfo tremolo_lfo, wobble_lfo;
-        OnePoleSmoother cutoff, send, expression, tremolo, wobble, left, right;
+        OnePoleSmoother cutoff, send, expression, tremolo, wobble;
         SendSmoother water, echo, breeze;    // Envíos a los buses globales (send_fx.h)
     };
     // Cada slot tiene ya creados los cinco instrumentos; `synth` apunta al que suena.
@@ -127,6 +142,9 @@ private:
         Voice& operator=(const Voice&) = delete;
         IInstrumentVoice& of(Instrument instrument) noexcept;
         std::size_t layer = 0;
+        std::size_t side = 0;
+        int midi = 0;
+        bool mirror = false; // Es el reflejo de otra
         std::uint64_t order = 0;
     };
 
@@ -146,6 +164,7 @@ private:
     void enter_scene(double bar) noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
     void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate, float ramp = 0.0f) noexcept;
+    void start_mirror(std::size_t layer_index, const BreathNote& note) noexcept;
     std::uint64_t follow_mask(std::size_t layer_index) noexcept;
     void release_held(std::size_t layer_index) noexcept;
     void update_filter(Layer& layer) const noexcept;
@@ -167,13 +186,14 @@ private:
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::uint64_t note_counter_ = 0;
+    std::uint32_t mirror_counter_ = 0; // Aparte: un reflejo no cambia el azar de las demás notas
     bool variation_ = true;
     std::uint32_t seed_ = 1;
     std::uint32_t births_ = 0;    // Capas creadas: cada una tiene su propia semilla
     float travel_decay_ = 1.0f, agitation_decay_ = 1.0f;
     float level_decay_ = 1.0f;    // Por muestra
     std::uint32_t control_phase_ = 0;
-    std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1;
+    std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1, side_tail_samples_ = 1;
     float wobble_range_ = 0.0f; // Muestras
     bool was_playing_ = false;
     float limiter_level_ = 0.0f, limiter_attack_ = 1.0f, limiter_release_ = 1.0f;

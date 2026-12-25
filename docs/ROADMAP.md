@@ -47,7 +47,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - La máscara es un evento discreto y va por la cola SPSC. Deshacer la restaura.
 - **Decidido:** si varios trazos comparten capa, su máscara es la unión (OR) de las de sus trazos vivos: un tramo suena mientras lo conserve alguno. Si queda en 0, la capa se libera.
 
-**Modo espejo (fuera del Slice 11, sin implementar).** El Slice 11 solo deja la capa lógica separada de las copias visuales. Simetría por niveles: `2x` vertical, `4x` por cuadrantes, `6x` y `8x` radial o mandala.
+**Modo espejo (hecho en el Slice 12b).** El Slice 11 solo dejó la capa lógica separada de las copias visuales. Simetría por niveles: `2x` vertical, `4x` por cuadrantes, `6x` y `8x` radial o mandala.
 - **Regla estricta del motor:** un trazo simétrico es una única capa lógica. Nunca N capas duplicadas que agoten las 24 voces.
 - El nivel modula el espacio y la armonía:
   - `2x`: apertura estéreo o antifonía izquierda-derecha.
@@ -66,7 +66,12 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 12b — Modo espejo
 
-`dsp_core` y Godot. Las reglas están en el Slice 11: una sola capa lógica, nunca copias que gasten voces. El eco espacial de `6x` y `8x` usa el bus de Eco. Los matices, como la goma, se reflejan en todas las copias.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
+
+- **Decidido:** `6x` y `8x` son mandalas con reflejo, no solo giros.
+- **Decidido:** la simetría se fija al empezar cada trazo; cambiarla no toca lo ya pintado.
+- **Decidido:** empujar, borrar o pintar un matiz en una copia lo hace en todas.
+- **A revisar en el hito móvil:** empujar 32 trazos largos a `8x` cuesta hasta 3,6 ms de CPU por fotograma en el PC.
 
 ### Slice 13 — Suites A–A–B–A
 

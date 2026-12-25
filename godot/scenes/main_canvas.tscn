@@ -20,6 +20,7 @@
 [ext_resource type="Shader" path="res://shaders/strokes/breeze_water.gdshader" id="23"]
 [ext_resource type="Shader" path="res://shaders/strokes/echo_dry.gdshader" id="24"]
 [ext_resource type="Shader" path="res://shaders/strokes/echo_water.gdshader" id="25"]
+[ext_resource type="Script" path="res://scripts/mirror_guides.gd" id="26"]
 
 [sub_resource type="ShaderMaterial" id="StrokeMaterial"]
 shader = ExtResource("3")
@@ -102,6 +103,11 @@ script = ExtResource("2")
 layer = -1
 script = ExtResource("10")
 environment = SubResource("Environment")
+
+[node name="MirrorGuides" type="Node2D" parent="."]
+visible = false
+visibility_layer = 3
+script = ExtResource("26")
 
 [node name="Strokes" type="Node2D" parent="."]
 visibility_layer = 3

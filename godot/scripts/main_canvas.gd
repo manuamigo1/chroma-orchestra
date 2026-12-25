@@ -5,10 +5,13 @@ extends Node2D
 
 const StylusInput := preload("res://scripts/stylus_input.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+const Mirror := preload("res://scripts/mirror.gd")
+const MirrorGuides := preload("res://scripts/mirror_guides.gd")
 const AudioLayer := preload("res://scripts/audio_layer.gd")
 const LayerPool := preload("res://scripts/layer_pool.gd")
 const RoleSound := preload("res://scripts/role_sound.gd")
 const ForceField := preload("res://scripts/force_field.gd")
+const FieldGroup := preload("res://scripts/field_group.gd")
 const ManualForceField := preload("res://scripts/manual_force_field.gd")
 const Shades := preload("res://scripts/shades.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
@@ -27,8 +30,9 @@ const Hint := preload("res://ui/hint.gd")
 const Mode := Toolbar.Mode
 
 const MAX_STROKES := 128
+const MAX_RIBBONS := 256 # Contando las copias de los simétricos: 32 trazos a 8x. Largos y a fondo, más no caben en un fotograma
 const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
-const MAX_ERASED := 128 # Trazos borrados que se guardan para Deshacer
+const MAX_ERASED := 128 # Trazos y formas borrados que se guardan para Deshacer
 const TAP_DISTANCE := 8.0 # px: con la goma, menos es un toque suelto
 const SHADE_STEP := 8.0 # px entre dos toques de un pincel de matices
 const SHADE_EASE := 0.4 # Por muestra: la presión no da saltos dentro de una pasada
@@ -77,6 +81,7 @@ var _tool := LandShape.Tool.BLOT
 var _land_pigments: Array[int] = LandShape.NATURAL_COLOR.duplicate() # El que recuerda cada una
 var _on_shades := false # Se pintan matices sobre los trazos que ya hay
 var _shade := Shades.WATER
+var _fold := 1 # Copias de cada trazo nuevo (mirror.gd)
 var _muted := false
 var _playing := true
 var _waiting := false # La música no ha empezado: espera a Play o al primer trazo
@@ -104,6 +109,7 @@ var _was_down := false
 
 var _manual_field := ManualForceField.new()
 var _fields: Array[ForceField] = [_manual_field]
+var _field_groups: Array[FieldGroup] = [FieldGroup.new()] # Uno por simetría en uso; el primero, sin copias
 var _brushes: Array[ShaderMaterial] = [] # Todo lo que pinta trazos
 var _pool := LayerPool.new()
 var _sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
@@ -115,6 +121,7 @@ var _scene := 0 # La que suena
 @onready var _audio: Node = $AudioBridge
 @onready var _stylus: StylusInput = $StylusInput
 @onready var _eraser_cursor: EraserCursor = $EraserCursor
+@onready var _guides: MirrorGuides = $MirrorGuides
 @onready var _background: CanvasBackground = $Background
 @onready var _landscape: Landscape = _background.landscape
 @onready var _halo: Sprite2D = $Halo
@@ -150,7 +157,7 @@ func _ready() -> void:
 	_toolbar.erase_pressed.connect(func() -> void:
 			_set_mode(Mode.PAINT if _mode == Mode.ERASE else Mode.ERASE))
 	_toolbar.undo_pressed.connect(undo)
-	_toolbar.clear_pressed.connect(clear)
+	_toolbar.clear_pressed.connect(wipe)
 	_toolbar.play_pressed.connect(toggle_playing)
 	_toolbar.touch_start_toggled.connect(func(on: bool) -> void: _sound_on_touch = on)
 	_toolbar.scenes_pressed.connect(func() -> void:
@@ -161,6 +168,7 @@ func _ready() -> void:
 			_strip.fold()
 			_paints.fold()
 			_picker.toggle())
+	_toolbar.mirror_pressed.connect(_next_mirror)
 	_toolbar.land_pressed.connect(func() -> void: _set_land(not _on_land))
 	_toolbar.tool_selected.connect(func(tool: int) -> void:
 			_tool = tool as LandShape.Tool
@@ -217,6 +225,8 @@ func _process(delta: float) -> void:
 	_eraser_cursor.wet = _on_shades and not erasing
 	_eraser_cursor.update(delta, (erasing or _on_shades and _active_mode() == Mode.PAINT) and not _welcome.is_waiting()
 			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos, _erasing or _shading != null)
+	_guides.update(delta, _fold > 1 and _active_mode() == Mode.PAINT and not _on_shades and not _welcome.is_waiting(),
+			_background.darkness())
 	_hint.update(delta, _toolbar, _stylus.can_hover and not pen.is_down)
 	_picker.update(delta)
 	_paints.update(delta, _toolbar.pigment_button_center().x)
@@ -244,6 +254,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_mode_changed()
 	elif event.keycode == KEY_Z and event.pressed and event.is_command_or_control_pressed():
 		undo()
+	elif event.keycode == KEY_M and event.pressed:
+		_next_mirror()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -419,7 +431,8 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	elif _drawing == null:
 		if began and _active_mode() == Mode.PAINT:
 			if _on_land:
-				if not _landscape.begin(_tool, _land_pigments[_tool], sample.pos, sample.pressure):
+				if not _landscape.begin(_tool, _land_pigments[_tool], sample.pos, sample.pressure,
+						Mirror.copies(_fold, get_viewport_rect().get_center())):
 					_toolbar.flash_count()
 			else:
 				_begin_drawing(sample)
@@ -441,6 +454,14 @@ func _set_playing(playing: bool) -> void:
 	_playing = playing
 	_audio.set_playing(playing)
 	_toolbar.show_playing(playing, _waiting)
+
+
+## La simetría siguiente, para lo próximo que se pinte: 2x, 4x, 6x, 8x y ninguna.
+func _next_mirror() -> void:
+	_fold = Mirror.FOLDS[(Mirror.FOLDS.find(_fold) + 1) % Mirror.FOLDS.size()]
+	_guides.show_fold(_fold)
+	_toolbar.show_mirror(_fold)
+	_toolbar.announce_mirror(_fold)
 
 
 ## Calla o devuelve el sonido, sin tocar nada más: ni la música se para ni el dibujo se apaga.
@@ -485,14 +506,40 @@ func undo() -> void:
 	_show_count()
 
 
-## Deja limpia la capa en la que se está, incluido lo que se esté dibujando. Si ya lo está, la otra. No se
-## deshace.
+## La papelera: deja limpia la capa en la que se está o, si ya lo está, la otra. Es una pasada de goma que se lo lleva
+## todo, así que Deshacer lo devuelve de una vez.
+func wipe() -> void:
+	_erasing = false
+	_shading = null
+	_finish_drawing()
+	var land := _land_to_clear()
+	_erasure = null
+	if land:
+		for shape: LandShape in _landscape.shapes.duplicate():
+			_open_erasure()
+			_erasure.shapes.append(shape)
+			_erasure.shape_places.append(_landscape.remove(shape))
+	else:
+		for stroke: MusicalStroke in _strokes.duplicate():
+			_erase(stroke)
+	if _erasure == null: # Ya no había nada
+		return
+	_erasure = null
+	_erased_something()
+	_toolbar.announce_cleared(land, _has_music() if land else _has_land())
+
+
+## La capa en la que se está, salvo que esté vacía.
+func _land_to_clear() -> bool:
+	return not _on_land if (not _has_land() if _on_land else not _has_music()) else _on_land
+
+
+## Como wipe(), pero lo suelta todo para siempre, con su historial y lo que se esté dibujando. No tiene botón: lo usan
+## los tests para empezar de cero.
 func clear() -> void:
 	_erasing = false
 	_shading = null
-	var land := _on_land
-	if (not _has_land() if land else not _has_music()):
-		land = not land
+	var land := _land_to_clear()
 	if land:
 		_clear_land()
 	else:
@@ -523,6 +570,7 @@ func _clear_music() -> void:
 			entry.strokes.clear()
 			entry.cuts.clear()
 	_strokes.clear()
+	_field_groups.resize(1)
 	_pool.layers.clear()
 	_sent_shapes.clear()
 	_sent_masks.clear()
@@ -545,13 +593,15 @@ func _clear_land() -> void:
 
 
 func _begin_drawing(sample: StylusInput.Sample) -> void:
-	if _strokes.size() >= MAX_STROKES:
+	if _strokes.size() >= MAX_STROKES or _ribbons() + _fold > MAX_RIBBONS:
 		_toolbar.flash_count()
 		return
 	_drawing = MusicalStroke.new()
 	_drawing.setup(_brushes, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
 	$Strokes.add_child(_drawing)
 	_drawing.set_brush(_brush, _pigments[_brush], _dressed().palette, _dressed().ink)
+	_drawing.set_mirror(_fold, get_viewport_rect().get_center())
+	_drawing.set_fields(_field_group(_fold, get_viewport_rect().get_center()).span())
 	_drawing.begin(sample.pos, sample.pressure)
 	if _waiting:
 		_waiting = false
@@ -563,6 +613,33 @@ func _begin_drawing(sample: StylusInput.Sample) -> void:
 	if _sound_on_touch and not _sound_due:
 		_start_sound(_drawing)
 		_show_count()
+
+
+## Los campos que siente un trazo con esas copias.
+func _field_group(fold: int, center: Vector2) -> FieldGroup:
+	if fold < 2:
+		return _field_groups[0]
+	var last := _field_groups[-1]
+	var same: FieldGroup = null
+	for group in _field_groups:
+		if group.fold == fold:
+			same = group
+			if group.center == center:
+				return group
+	var first := last.first + last.fold
+	if first + fold > ForceField.MAX_FIELDS: # Solo tras cambiar varias veces el tamaño de la ventana sin limpiar
+		return same if same != null else _field_groups[0]
+	_field_groups.append(FieldGroup.new(fold, center, first))
+	_field_groups[-1].follow(_manual_field)
+	return _field_groups[-1]
+
+
+## Las cintas que hay a la vista: cada trazo cuenta con sus copias.
+func _ribbons() -> int:
+	var count := 0
+	for stroke in _strokes:
+		count += stroke.copies.size()
+	return count
 
 
 func _finish_drawing() -> void:
@@ -746,6 +823,8 @@ func _restore(erasure: Erasure) -> void:
 		_landscape.insert(erasure.shapes[i], erasure.shape_places[i])
 	for stroke: MusicalStroke in erasure.cuts:
 		stroke.show_only(erasure.cuts[stroke])
+	var reopened: Array[AudioLayer] = []
+	var woken: Array[AudioLayer] = [] # Un aviso por capa, no por trazo: en la cola del audio caben 64
 	for i in range(erasure.strokes.size() - 1, -1, -1):
 		var stroke := erasure.strokes[i]
 		var layer := erasure.layers[i]
@@ -755,16 +834,22 @@ func _restore(erasure: Erasure) -> void:
 		if layer == null:
 			continue
 		if layer in _pool.layers:
-			_audio.touch_layer(layer.id)
+			if layer not in woken:
+				_audio.touch_layer(layer.id)
+				woken.append(layer)
 		elif not _pool.reopen(layer):
 			continue
 		elif not _audio.add_stroke(layer.id, layer.role, stroke.pan):
 			_pool.layers.erase(layer)
 			continue
 		else:
-			layer.pan = stroke.pan
+			reopened.append(layer)
+			woken.append(layer)
 		layer.strokes.insert(mini(erasure.turns[i], layer.strokes.size()), stroke)
 		stroke.layer_id = layer.id
+	for layer in reopened: # Ya con todos los suyos: vuelven a su sitio, sin deslizarse hasta él
+		layer.place()
+	for layer in woken:
 		_update_layer(layer, 0.0)
 	_send_gestures()
 
@@ -774,7 +859,7 @@ func _forget_oldest() -> void:
 	var erasures := _history.filter(func(entry: Object) -> bool: return entry is Erasure)
 	var kept := 0
 	for erasure: Erasure in erasures:
-		kept += erasure.strokes.size()
+		kept += erasure.strokes.size() + erasure.shapes.size()
 	while kept > MAX_ERASED and erasures.size() > 1:
 		var oldest: Erasure = erasures.pop_front()
 		_history.erase(oldest)
@@ -785,7 +870,7 @@ func _forget_oldest() -> void:
 			_history.erase(shape)
 			_landscape.forget(shape)
 		_forget_shading(oldest.strokes)
-		kept -= oldest.strokes.size()
+		kept -= oldest.strokes.size() + oldest.shapes.size()
 
 
 ## El contador es el de lo que se está creando: trazos o formas.
@@ -975,7 +1060,7 @@ func _update_layer(layer: AudioLayer, delta: float) -> void:
 			modulation.tremolo * RoleSound.TREMOLO_GAIN[role],
 			modulation.wobble * RoleSound.WOBBLE_GAIN[role])
 	_audio.set_layer_sends(layer.id, modulation.sends.x, modulation.sends.y, modulation.sends.z)
-	_audio.set_layer_pan(layer.id, layer.pan)
+	_audio.set_layer_pan(layer.id, layer.pan, layer.spread)
 
 
 func _update_visuals(delta: float) -> void:
@@ -1023,10 +1108,12 @@ func _upload_fields() -> void:
 	var drags := PackedVector2Array()
 	shapes.resize(ForceField.MAX_FIELDS)
 	drags.resize(ForceField.MAX_FIELDS)
-	for i in _fields.size():
-		var field := _fields[i]
-		shapes[i] = Vector4(field.position.x, field.position.y, field.radius, field.strength)
-		drags[i] = field.drag
+	for group in _field_groups:
+		group.follow(_manual_field)
+		for k in group.fold:
+			var at := group.positions[k]
+			shapes[group.first + k] = Vector4(at.x, at.y, _manual_field.radius, _manual_field.strength)
+			drags[group.first + k] = group.drags[k]
 	for paint in _brushes:
 		paint.set_shader_parameter("field_shape", shapes)
 		paint.set_shader_parameter("field_drag", drags)

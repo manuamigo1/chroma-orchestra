@@ -66,6 +66,8 @@ public:
 
     // Próxima nota de la ventana, o nullptr si ya no quedan.
     const BreathNote* next() const noexcept { return next_ < count_ ? &notes_[next_] : nullptr; }
+    // Las que van detrás de ella en la ventana: 1, la siguiente.
+    const BreathNote* peek(std::size_t ahead) const noexcept { return next_ + ahead < count_ ? &notes_[next_ + ahead] : nullptr; }
     void pop() noexcept;
     // Beat en el que hay algo que hacer: tocar la próxima nota o llamar a advance().
     double next_beat() const noexcept { return next_ < count_ ? notes_[next_].start : window_end_; }

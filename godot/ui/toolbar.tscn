@@ -130,6 +130,14 @@ toggle_mode = true
 script = ExtResource("2")
 icon_kind = 3
 
+[node name="MirrorButton" type="Button" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(42, 42)
+layout_mode = 2
+toggle_mode = true
+script = ExtResource("2")
+icon_kind = 22
+
 [node name="Separator3" type="Control" parent="Row"]
 custom_minimum_size = Vector2(13, 26)
 layout_mode = 2

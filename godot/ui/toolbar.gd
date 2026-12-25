@@ -10,6 +10,7 @@ signal pigment_pressed
 signal land_pressed
 signal tool_selected(tool: int)
 signal paper_pressed
+signal mirror_pressed
 signal mode_pressed
 signal shades_pressed
 signal shade_selected(kind: int)
@@ -35,6 +36,7 @@ const SceneLibrary := preload("res://scripts/scene_library.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Shades := preload("res://scripts/shades.gd")
+const Mirror := preload("res://scripts/mirror.gd")
 
 # Lo que se hace con cada cosa, en pocas palabras y sin tecnicismos.
 const BRUSH_HINTS: Array[String] = ["los graves; uno largo y bajo lo sostiene todo",
@@ -49,6 +51,9 @@ const MODE_HINTS: Array[String] = ["toca y empuja con el lápiz lo que has pinta
 		"toca para volver a pintar"]
 const SHADE_HINTS: Array[String] = ["pásala por encima de un trazo: lo moja y le da espacio", "pásalo por encima de un trazo: se repite y se aleja",
 		"pásala por encima de un trazo: tiembla y se despeina"]
+## Por simetría, en el orden de Mirror.FOLDS.
+const MIRROR_HINTS: Array[String] = ["lo que pintes se queda como lo pintas", "lo que pintes se repite al otro lado",
+		"lo que pintes se repite a los lados, arriba y abajo", "lo que pintes gira en seis pétalos", "lo que pintes gira en ocho pétalos"]
 const CREATURE_ZOOM := 0.72
 
 const RECOLOR_TIME := 0.5
@@ -57,6 +62,7 @@ const RECOLOR_TIME := 0.5
 @onready var _pigment_button: IconButton = %PigmentButton
 @onready var _land_button: IconButton = %LandButton
 @onready var _paper_button: IconButton = %PaperButton
+@onready var _mirror_button: IconButton = %MirrorButton
 @onready var _mode_button: IconButton = %ModeButton
 @onready var _shades_button: IconButton = %ShadesButton
 @onready var _erase_button: IconButton = %EraseButton
@@ -110,6 +116,7 @@ func _ready() -> void:
 			brush.pressed.connect(shade_selected.emit.bind(kind)))
 	_land_button.pressed.connect(land_pressed.emit)
 	_paper_button.pressed.connect(paper_pressed.emit)
+	_mirror_button.pressed.connect(mirror_pressed.emit)
 	_mode_button.pressed.connect(mode_pressed.emit)
 	_shades_button.pressed.connect(shades_pressed.emit)
 	_erase_button.pressed.connect(erase_pressed.emit)
@@ -122,12 +129,13 @@ func _ready() -> void:
 			_explain_touch(on)
 			touch_start_toggled.emit(on))
 	_explain(_paper_button, "Fondo", "cambia de papel o de cielo; la música sigue igual")
-	_explain(_undo_button, "Deshacer", "vuelve un paso atrás")
+	_explain(_undo_button, "Deshacer", "vuelve un paso atrás, también después de Limpiar")
 	_explain(_scenes_button, "Biomas", "toca la criatura activa para otra melodía")
 	_explain_touch(true)
 	show_mode(Mode.PAINT)
 	show_land(false)
 	show_shades(false, 0)
+	show_mirror(1)
 	show_muted(false)
 	_wear()
 
@@ -425,10 +433,29 @@ func announce_missed(shade: int, lifting: bool) -> void:
 	announced.emit()
 
 
+## La simetría de lo próximo que se pinte: el botón la lleva dibujada y pasa a la siguiente.
+func show_mirror(fold: int) -> void:
+	var place := Mirror.FOLDS.find(fold)
+	_mirror_button.icon_kind = IconButton.Icon.MIRROR_1 + place as IconButton.Icon
+	_mirror_button.set_pressed_no_signal(fold > 1)
+	if fold > 1:
+		var next := Mirror.FOLDS[(place + 1) % Mirror.FOLDS.size()]
+		_explain(_mirror_button, "Simetría %dx" % fold, "%s; toca para %s" % [MIRROR_HINTS[place], "pasar a %dx" % next if next > 1 else "quitarla"])
+	else:
+		_explain(_mirror_button, "Simetría", "repite en espejo lo que pintes; lo ya pintado no cambia")
+
+
+func announce_mirror(fold: int) -> void:
+	announcement = ["Simetría %dx" % fold if fold > 1 else "Sin simetría", MIRROR_HINTS[Mirror.FOLDS.find(fold)]]
+	announced_at = _mirror_button
+	announced.emit()
+
+
 ## Lo que se acaba de limpiar, para decirlo junto al botón.
 func announce_cleared(land: bool, other_left: bool) -> void:
 	var done := "Paisaje borrado" if land else "Trazos borrados"
-	announcement = [done, ("toca otra vez y se van también los trazos" if land else "toca otra vez y se va también el paisaje")
-			if other_left else "el lienzo está en blanco otra vez"]
+	announcement = [done, ("Deshacer lo devuelve; otro toque se lleva también los trazos" if land
+			else "Deshacer los devuelve; otro toque se lleva también el paisaje")
+			if other_left else "el lienzo queda en blanco; Deshacer lo devuelve"]
 	announced_at = _clear_button
 	announced.emit()

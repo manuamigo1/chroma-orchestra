@@ -1,7 +1,8 @@
 extends RefCounted
 ## Una forma del paisaje mudo: mancha, cielo, colina, hierba o silueta. Como los trazos musicales, es un
 ## objeto vectorial, pero no suena: no conoce el puente de audio ni tiene capa. Aquí está su geometría;
-## el color lo pone shaders/landscape.gdshader según el fondo.
+## el color lo pone shaders/landscape.gdshader según el fondo. Con simetría (mirror.gd), su máscara lleva también las
+## copias: sigue siendo una sola forma.
 
 enum Tool { BLOT, SKY, HILL, GRASS, FIGURE }
 
@@ -27,6 +28,7 @@ var color := 0 ## Su sitio en la caja del paisaje (Papers.Paper.land)
 var seed_value := randf() * 50.0
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
+var copies: Array[Transform2D] ## Dónde se repite; ella es la primera
 
 var _screen := Vector2.ONE
 var _box := Rect2()
@@ -37,7 +39,8 @@ var _bodies: Array[PackedVector2Array] = [] # Colina y silueta: contornos sin cr
 var _walked := 0.0
 
 
-func _init(kind: Tool, pigment: int, screen: Vector2) -> void:
+func _init(kind: Tool, pigment: int, screen: Vector2, placed: Array[Transform2D] = [Transform2D.IDENTITY]) -> void:
+	copies = placed
 	tool = kind
 	color = pigment
 	_screen = screen
@@ -76,12 +79,22 @@ func fit(screen: Vector2) -> void:
 
 ## Lo que ocupa en pantalla, con el aire que necesita su borde.
 func area() -> Rect2:
-	var full := _box.grow(ROOM).intersection(Rect2(Vector2.ZERO, _screen))
+	var full := _box
+	for copy in copies:
+		full = full.merge(copy * _box)
+	full = full.grow(ROOM).intersection(Rect2(Vector2.ZERO, _screen))
 	return Rect2(full.position.floor(), full.size.ceil().max(Vector2.ONE))
 
 
 ## Pinta la máscara en `canvas`: blanco donde hay forma.
 func draw_mask(canvas: CanvasItem, soft: Texture2D) -> void:
+	for i in range(copies.size() - 1, -1, -1): # La que se ha dibujado, encima
+		canvas.draw_set_transform_matrix(copies[i])
+		_draw_one(canvas, soft)
+	canvas.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+func _draw_one(canvas: CanvasItem, soft: Texture2D) -> void:
 	match tool:
 		Tool.BLOT:
 			for stamp in _stamps:
@@ -108,9 +121,22 @@ func draw_mask(canvas: CanvasItem, soft: Texture2D) -> void:
 				canvas.draw_polygon(body, shades)
 
 
+## Lo que necesita el shader para reflejar también la aguada: el centro y cuántos ejes.
+func mirror() -> Vector3:
+	if copies.size() == 1:
+		return Vector3.ZERO
+	var center := Vector2.ZERO # La media de las copias de un punto cualquiera está siempre en el eje; con varios, en su cruce
+	for copy in copies:
+		center += copy.origin / copies.size()
+	return Vector3(center.x, center.y, 0.5 * copies.size())
 
-## ¿Hay forma a menos de `radius` de ahí?
+
+## ¿Hay forma, o una de sus copias, a menos de `radius` de ahí? Las copias son un grupo: deshacer cada una da otra.
 func touches(pos: Vector2, radius: float) -> bool:
+	return copies.any(func(copy: Transform2D) -> bool: return _touches_one(copy * pos, radius))
+
+
+func _touches_one(pos: Vector2, radius: float) -> bool:
 	if not _box.grow(radius).has_point(pos):
 		return false
 	match tool:
@@ -215,6 +241,8 @@ func _down_to_ground() -> PackedVector2Array:
 	if top[0].x > top[-1].x:
 		top.reverse()
 	var ground := _screen.y + 30.0
+	# Girada, sus lados tienen que llegar a cualquier esquina de la pantalla.
+	var beyond := Vector2.ONE * 0.5 * _screen.length() - 0.5 * _screen if copies.size() > 4 else Vector2.ZERO
 	var line := PackedVector2Array()
 	var start := top[0]
 	var end := top[-1]
@@ -223,14 +251,17 @@ func _down_to_ground() -> PackedVector2Array:
 			var t := i / 12.0
 			line.append(Vector2(start.x - (_screen.y - start.y) * FLANK * pow(1.0 - t, 1.6), lerpf(ground, start.y, pow(t, 0.75))))
 	else:
-		line.append_array([Vector2(-30.0, ground), Vector2(-30.0, start.y)])
+		line.append_array([Vector2(-30.0 - beyond.x, ground), Vector2(-30.0 - beyond.x, start.y)])
 	line.append_array(top)
 	if end.x < _screen.x - 30.0:
 		for i in range(1, 13):
 			var t := i / 12.0
 			line.append(Vector2(end.x + (_screen.y - end.y) * FLANK * pow(t, 1.6), lerpf(end.y, ground, 1.0 - pow(1.0 - t, 0.75))))
 	else:
-		line.append_array([Vector2(_screen.x + 30.0, end.y), Vector2(_screen.x + 30.0, ground)])
+		line.append_array([Vector2(_screen.x + 30.0 + beyond.x, end.y), Vector2(_screen.x + 30.0 + beyond.x, ground)])
+	if beyond.y > 0.0:
+		line.insert(0, Vector2(line[0].x, ground + beyond.y))
+		line.append(Vector2(line[-1].x, ground + beyond.y))
 	return line
 
 

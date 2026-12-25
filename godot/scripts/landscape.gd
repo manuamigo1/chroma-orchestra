@@ -98,11 +98,11 @@ func update() -> void:
 # --- Dibujar -------------------------------------------------------------------------
 
 
-## False si no caben más.
-func begin(tool: LandShape.Tool, color: int, pos: Vector2, pressure: float) -> bool:
+## False si no caben más. `copies`, dónde se repite (mirror.gd).
+func begin(tool: LandShape.Tool, color: int, pos: Vector2, pressure: float, copies: Array[Transform2D]) -> bool:
 	if shapes.size() >= MAX_SHAPES:
 		return false
-	sketch = LandShape.new(tool, color, _size)
+	sketch = LandShape.new(tool, color, _size, copies)
 	sketch.extend_to(pos, pressure)
 	_show_sketch()
 	return true
@@ -222,6 +222,7 @@ func _dress_view(view: ColorRect, shape: LandShape, paper_id: int, mask: Texture
 	paint.set_shader_parameter("kind", shape.tool)
 	paint.set_shader_parameter("pigment", Papers.raw(paper.land[shape.color]))
 	paint.set_shader_parameter("seed", shape.seed_value)
+	paint.set_shader_parameter("mirror", shape.mirror())
 	paint.set_shader_parameter("night", 1.0 if paper.night else 0.0)
 
 

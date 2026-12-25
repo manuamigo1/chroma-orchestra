@@ -22,6 +22,7 @@ var _aura: Node2D
 var _wash: Node2D
 var _breeze: Node2D
 var _echoes: Array[Node2D] = [] # De la más lejana a la más cercana
+var _copies: Array[Transform2D] = [Transform2D.IDENTITY] # Las del trazo (mirror.gd)
 var _light := {} # Los parámetros que conocen sus shaders, por si una pieza nace después
 var _ink := {}
 
@@ -44,6 +45,14 @@ func tell_ink(parameter: StringName, value: Variant) -> void:
 	for piece: Node2D in [_wash, _breeze] + _echoes:
 		if piece != null:
 			piece.set_instance_shader_parameter(parameter, value)
+
+
+## Dónde se repite el trazo y, con él, sus matices.
+func show_copies(copies: Array[Transform2D]) -> void:
+	_copies = copies
+	for piece: Node2D in [_aura, _wash, _breeze] + _echoes:
+		if piece != null:
+			piece.queue_redraw()
 
 
 ## Rehace la rejilla de una hoja con el ancho que tiene allí el trazo. `shades` y el resto, por punto.
@@ -129,7 +138,10 @@ func _dress(piece: Node2D, paint: Paint, mesh: ArrayMesh, wanted: bool) -> Node2
 		add_child(piece)
 		piece.draw.connect(func() -> void:
 				if mesh.get_surface_count() > 0:
-					piece.draw_mesh(mesh, null))
+					# Las repeticiones del Eco van desplazadas: en cada copia, hacia su lado.
+					var aside := Transform2D(0.0, piece.position)
+					for copy in _copies:
+						piece.draw_mesh(mesh, null, aside.affine_inverse() * copy * aside))
 		var known := _light if paint == Paint.AURA else _ink
 		for parameter: StringName in known:
 			piece.set_instance_shader_parameter(parameter, known[parameter])
