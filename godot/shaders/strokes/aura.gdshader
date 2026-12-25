@@ -4,14 +4,15 @@ render_mode unshaded, blend_add;
 #include "res://shaders/strokes/halo.gdshaderinc"
 
 uniform float beat = 0.0;
+uniform float seconds = 0.0; // El reloj de la obra (painting.gd), no TIME: a paso fijo sale lo mismo
 uniform float gain = 1.5;
 
 instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
 
 // Agua: un halo mojado en el que tiembla la luz, sin líneas.
 vec3 water_light(float m, vec3 pure) {
-	float q = max(apart + (noise(place * 0.018 + TIME * 0.10) - 0.5) * 16.0, 0.0) / max(room_of(24.0, 44.0) * m, 1.0);
-	vec2 drift = vec2(noise(place * 0.013 + TIME * 0.13), noise(place * 0.013 + 40.0 - TIME * 0.11)) * 2.2;
+	float q = max(apart + (noise(place * 0.018 + seconds * 0.10) - 0.5) * 16.0, 0.0) / max(room_of(24.0, 44.0) * m, 1.0);
+	vec2 drift = vec2(noise(place * 0.013 + seconds * 0.13), noise(place * 0.013 + 40.0 - seconds * 0.11)) * 2.2;
 	float net = noise(place * vec2(0.014, 0.034) + drift);
 	float other = noise(place * vec2(0.020, 0.046) - drift + 20.0);
 	return mix(flame_color, vec3(0.10, 0.55, 0.85), 0.35) * pow(max(1.0 - q, 0.0), 1.7) * (0.13 + 0.42 * smoothstep(0.20, 0.52, net * other))
@@ -36,7 +37,7 @@ vec3 breeze_light(float m, vec3 pure) {
 	float s = seed * 13.0;
 	float reach = room_of(19.0, 36.0) * m * mix(0.45, 1.50, smoothstep(-0.8, 0.8, lee));
 	float y = apart + wide * 0.14;
-	vec2 flow = place - WIND * TIME * 34.0; // Todo corre con el viento
+	vec2 flow = place - WIND * seconds * 34.0; // Todo corre con el viento
 	float sum = 0.0;
 	for (float k = 0.0; k < 4.0; k++) {
 		float along = (dot(flow, WIND) + 60.0 * (noise(place * 0.010 + k * 11.0 + s) - 0.5)) / 210.0 + k * 0.37 + s;

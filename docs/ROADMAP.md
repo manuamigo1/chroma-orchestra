@@ -119,9 +119,24 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 `dsp_core` y Godot. Que una pieza se pueda volver a ver. Cuánto dura lo decide el Slice 13.
 
-- **Grabar la pieza:** guardar los gestos con su beat (trazos, goma, matices, escenas y niveles), no el audio. Con la semilla de la respiración, la misma grabación da siempre la misma música.
-- **Línea de tiempo animada:** la pieza vuelve a dibujarse sola mientras suena, sobre una tira de papel que se puede recorrer con el lápiz. Nada de pistas ni rejillas.
-- **Exportar el vídeo:** la línea de tiempo fotograma a fotograma, con el audio del renderizador del Slice 14a, que recibe la grabación en lugar de una foto fija. *A decidir:* el formato y el codificador, y si en el móvil se hace en la app.
+- **Grabar la pieza:** guardar los gestos con su beat (trazos, goma, matices, espejo, paisaje, escenas y niveles), no el audio. Con la semilla de la respiración, la misma grabación da siempre la misma música y el mismo dibujo.
+  - **Decidido:** respeta Deshacer, y los ratos en los que se piensa entre dos trazos no se quedan como pausas largas.
+- **Línea de tiempo animada:** la pieza vuelve a dibujarse sola mientras suena, desde el lienzo en blanco, sobre una tira de papel que se puede recorrer con el lápiz. Nada de pistas, rejillas ni letras.
+  - **Decidido:** la tira refleja el recorrido `A A B B`. Al salir, el lienzo está como se dejó y se puede seguir pintando.
+- **Exportar el vídeo:** la línea de tiempo fotograma a fotograma, sin barra ni cursor, con el audio del renderizador del Slice 14a, que recibe la grabación en lugar de una foto fija. Respeta los niveles, ignora el altavoz en silencio y conserva la cola final.
+  - **Decidido:** `.mp4` con vídeo H.264 y audio AAC, diálogo nativo y nombre sugerido `chroma_<bioma>_<fecha>.mp4`.
+  - **Decidido:** codifica el sistema operativo, sin `ffmpeg` ni ninguna otra dependencia externa: ni binarios que empaquetar ni licencias GPL en las tiendas, y codificación por hardware en las tablets.
+  - **Decidido:** una interfaz común `VideoWriter` en C++, fuera de `dsp_core`, con una implementación por plataforma. En este slice, Windows con Media Foundation (`IMFSinkWriter`).
+  - **Decidido:** en el móvil también se exporta dentro de la propia app: `AVAssetWriter` en iOS, y `AMediaCodec` con `AMediaMuxer` (NDK) en Android. Se implementan en el hito móvil.
+  - **Decidido:** los tests validan el `.mp4` con `IMFSourceReader`.
+
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
+
+- **Decidido:** el sonido de la repetición se toca entero en memoria y lleva el reloj del dibujo; el motor en vivo espera parado y sigue después en la misma muestra.
+- **Decidido:** arrastrar hacia atrás deshace con el historial de la obra, sin guardar estados.
+- **Decidido:** sin tope de duración. Acaba al final de una vuelta, con al menos 4 compases de obra terminada, más la cola de 4 s.
+- **A revisar en el hito móvil:** mientras guarda el vídeo hay tres obras vivas a la vez, la del lienzo, la de la tira y la del vídeo. En una tablet puede convenir parar la de la tira.
+- **A revisar:** de noche, en los giros cerrados de un trazo, se ven rayitas claras de lado a lado de la cinta. Vienen de antes y en el vídeo, a 1920 px, se notan más. En papel ya se resolvió con una malla propia (`_rebuild_ink`).
 
 ## Ideas sin slice asignado
 

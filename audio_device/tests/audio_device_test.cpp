@@ -24,6 +24,7 @@
 #include "chroma/own_scenes.h"
 #include "chroma/spsc_queue.h"
 #include "chroma/role_layers.h"
+#include "chroma/score_recorder.h"
 
 namespace {
 std::atomic<bool> g_count_memory{false};
@@ -464,6 +465,138 @@ void test_export() {
     fs::remove_all(folder);
 }
 
+// La repetición: el motor en vivo se congela y al volver sigue en la misma muestra.
+void test_replay() {
+    constexpr std::uint32_t kBlock = 480;
+    const auto fill = [](AudioDevice& audio) {
+        audio.set_variation(true, 5);
+        for (int role = 0; role < 3; ++role) audio.add_stroke(role, role_layer(role), 0.3f * static_cast<float>(role) - 0.3f);
+        audio.set_playing(true);
+    };
+    const auto listen = [](AudioDevice& audio, std::uint32_t frames) {
+        std::vector<float> out(2 * static_cast<std::size_t>(frames));
+        for (std::uint32_t n = 0; n < frames; n += kBlock) {
+            g_count_memory = true;
+            audio.render(out.data() + 2 * static_cast<std::size_t>(n), std::min(kBlock, frames - n));
+            g_count_memory = false;
+        }
+        return out;
+    };
+    const auto top = [](const std::vector<float>& sound) {
+        float peak = 0.0f;
+        for (const float s : sound) peak = std::max(peak, std::abs(s));
+        return peak;
+    };
+    const auto roughest = [](const std::vector<float>& sound) { // El mayor salto entre dos muestras seguidas de un canal
+        float jump = 0.0f;
+        for (std::size_t i = 2; i < sound.size(); ++i) jump = std::max(jump, std::abs(sound[i] - sound[i - 2]));
+        return jump;
+    };
+
+    ScoreRecorder recorder(9);
+    recorder.set_scene(*own_scene(0));
+    for (std::size_t role = 0; role < 3; ++role) recorder.add_layer(role, role_layer(static_cast<int>(role)), 0.0f);
+    recorder.finish(24.0); // 12 s y la cola
+    Score reference = recorder.score();
+    OfflineRenderer renderer(reference);
+    std::vector<float> wanted(2 * 16 * 48000);
+    renderer.render(wanted.data(), 16 * 48000);
+    const auto sound = std::make_shared<ReplaySound>(recorder.score(), 48000, recorder.duration());
+    check(sound->frames() == 16 * 48000 && sound->sample_rate() == 48000, "Repeticion: dura la pieza y su cola");
+
+    AudioDevice audio, twin;
+    fill(audio);
+    fill(twin);
+    const auto before = listen(audio, 48000);
+    listen(twin, 48000);
+    const double paused = beat(audio);
+    const int memory = g_memory_ops;
+    audio.play_replay(true); // Sin ninguna abierta no hace nada
+    audio.open_replay(sound);
+    const auto leaving = listen(audio, 4800);
+    check(audio.in_replay() && std::all_of(leaving.end() - 2 * 4000, leaving.end(), [](float s) { return s == 0.0f; }) &&
+              roughest(leaving) <= 1.2f * roughest(before) && beat(audio) - paused < 0.02,
+          "Repeticion: el motor calla sin chasquido y se para");
+    const double frozen = beat(audio);
+    check(audio.replay_seconds() == 0.0, "Repeticion: espera al principio");
+
+    audio.play_replay(true);
+    while (sound->ready() < sound->frames() && !sound->failed()) std::this_thread::sleep_for(1ms);
+    const auto heard = listen(audio, 2 * 48000);
+    float worst = 0.0f;
+    for (std::size_t i = 2 * 400; i < heard.size(); ++i) worst = std::max(worst, std::abs(heard[i] - wanted[i]));
+    check(worst < 5.0e-5f && std::abs(audio.replay_seconds() - 2.0) < 1.0e-3, "Repeticion: se oye lo mismo que se exporta");
+    const auto levels = sound->levels(45);
+    check(*std::max_element(levels.begin(), levels.end()) > 0.01f && levels[7] == 0.0f && sound->levels(1u << 20)[0] == 0.0f,
+          "Repeticion: sabe cuanto suena cada capa en cada paso");
+
+    // Recorrerla a saltos seguidos, cada vez más juntos que su fundido.
+    std::vector<float> scrubbed;
+    for (int i = 0; i < 120; ++i) {
+        audio.seek_replay(1.0 + 0.09 * (i * 37 % 120));
+        if (i % 3 == 0) audio.seek_replay(2.0 + 0.05 * i);
+        const auto part = listen(audio, i % 4 == 0 ? 96 : 700);
+        scrubbed.insert(scrubbed.end(), part.begin(), part.end());
+    }
+    std::printf("[INFO] Salto entre muestras: %.4f al recorrer, %.4f al escuchar seguido\n", roughest(scrubbed), roughest(wanted));
+    check(top(scrubbed) > 0.05f && roughest(scrubbed) < 1.5f * roughest(wanted), "Repeticion: recorrerla no da chasquidos");
+    audio.seek_replay(7.5);
+    check(audio.replay_seconds() == 7.5, "Repeticion: un salto se sabe antes de que suene");
+    listen(audio, 960);
+    check(std::abs(audio.replay_seconds() - 7.52) < 0.002, "  y despues sigue desde ahi");
+    audio.set_muted(true);
+    listen(audio, 4800);
+    const double muted_at = audio.replay_seconds();
+    check(top(listen(audio, 4800)) == 0.0f && std::abs(audio.replay_seconds() - muted_at - 0.1) < 1.0e-3, "Repeticion: el altavoz la calla y ella sigue");
+    audio.set_muted(false);
+    audio.play_replay(false);
+    listen(audio, 4800);
+    const double held = audio.replay_seconds();
+    check(top(listen(audio, 4800)) == 0.0f && audio.replay_seconds() == held, "Repeticion: en pausa, silencio y quieta");
+    audio.play_replay(true);
+    audio.seek_replay(99.0);
+    listen(audio, 9600);
+    check(audio.replay_seconds() == 16.0 && top(listen(audio, 4800)) == 0.0f, "Repeticion: al final se queda en el final");
+    audio.seek_replay(3.0);
+    listen(audio, 4800);
+    check(beat(audio) == frozen, "Repeticion: mientras tanto, el reloj en vivo no se mueve");
+
+    const auto blank = std::make_shared<ReplaySound>(ScoreRecorder(1).score(), 48000, 4.0);
+    while (blank->ready() < blank->frames()) std::this_thread::sleep_for(1ms); // Su hilo sí reserva
+    listen(audio, 4800);
+    audio.open_replay(blank); // Una por otra, sin cerrarla
+    const auto swapped = listen(audio, 9600);
+    check(roughest(swapped) < 1.5f * roughest(wanted) && top({swapped.end() - 9600, swapped.end()}) == 0.0f && beat(audio) == frozen,
+          "Repeticion: se cambia por otra sin que asome el motor");
+
+    audio.close_replay();
+    auto back = listen(audio, 9600);
+    check(!audio.in_replay() && roughest(back) < 1.5f * roughest(wanted), "Repeticion: vuelve sin chasquido");
+    const auto resumed = static_cast<std::uint32_t>(std::llround((beat(audio) - paused) * 24000.0));
+    std::vector<float> same = listen(twin, resumed);
+    const auto after = listen(audio, 48000), expected = listen(twin, 48000);
+    check(after == expected, "Repeticion: el motor sigue como si nada, muestra a muestra");
+    check(g_memory_ops == memory, "Repeticion: ni una reserva de memoria en el hilo de audio");
+
+    // Leer por delante de lo que ya está tocado, y soltarla a medias.
+    recorder.finish(4000.0);
+    const auto endless = std::make_shared<ReplaySound>(recorder.score(), 48000, recorder.duration());
+    audio.open_replay(endless);
+    audio.play_replay(true);
+    listen(audio, 960);
+    audio.seek_replay(1900.0);
+    check(top(listen(audio, 9600)) < 1.0f && std::abs(audio.replay_seconds() - 1900.0) < 0.001, "Repeticion: si aun no esta tocado, espera callada");
+    audio.open_replay(sound); // Sin cerrar la anterior
+    audio.play_replay(true);
+    listen(audio, 9600);
+    check(top(listen(audio, 48000)) > 0.02f, "Repeticion: se puede cambiar por otra en marcha");
+    const auto begin = std::chrono::steady_clock::now();
+    endless->cancel();
+    check(std::chrono::steady_clock::now() - begin < 200ms && endless->ready() < endless->frames(), "Repeticion: se deja a medias al momento");
+    audio.close_replay();
+    listen(audio, 960);
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     if (!audio.start(backend)) {
@@ -512,6 +645,7 @@ int main(int argc, char** argv) {
     test_mute();
     test_snapshot();
     test_export();
+    test_replay();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

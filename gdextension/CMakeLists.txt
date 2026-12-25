@@ -12,9 +12,10 @@ add_subdirectory(godot-cpp)
 add_library(chroma_gdextension SHARED
     src/audio_bridge.cpp
     src/register_types.cpp
+    src/score_bridge.cpp
     src/stroke_halo.cpp
 )
-target_link_libraries(chroma_gdextension PRIVATE godot-cpp audio_device)
+target_link_libraries(chroma_gdextension PRIVATE godot-cpp audio_device video_writer)
 
 # El nombre debe coincidir con godot/bin/chroma.gdextension.
 get_target_property(suffix godot-cpp GODOTCPP_SUFFIX)

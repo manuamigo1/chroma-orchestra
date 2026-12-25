@@ -69,6 +69,7 @@ func _check_bridge() -> void:
 	_check(audio.get_clock_beat() == stopped, "stop_audio detiene el reloj")
 	audio.free()
 	await _check_export()
+	await _check_replay()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -107,7 +108,9 @@ func _check_scenes(audio: Node) -> void:
 			"Un archivo que no es una escena se descarta")
 	var text := "chroma-scene 1\nname Inventada\nmode CMajor\nbpm 90\nchord 4 0 0 0 4 7\nchord 4 5 5 5 9 0"
 	var info: Dictionary = audio.load_scene(text)
-	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2, "form": PackedInt32Array([0])}, "load_scene añade una escena")
+	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2, "form": PackedInt32Array([0]), "bpm": 90.0, "beats": 64.0},
+			"load_scene añade una escena, con su tempo y lo que dura la pieza")
+	_check(audio.get_variation_seed() > 0 and audio.get_variation_seed() == audio.get_variation_seed(), "La semilla de la respiracion se puede guardar")
 
 	# Lejos de la frontera, para ver la cola.
 	while absf(fposmod(audio.get_clock_beat(), 4.0) - 1.0) > 0.5:
@@ -204,6 +207,91 @@ func _check_export() -> void:
 	audio.free()
 	_check(Time.get_ticks_usec() - begin < 500000 and DirAccess.get_files_at(folder) == PackedStringArray(["canción.wav"]),
 			"Cerrar a medias no espera ni deja basura (%.0f ms)" % ((Time.get_ticks_usec() - begin) / 1e3))
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## Una pieza escrita paso a paso, como hace la repetición: se oye en lugar del motor, se recorre y se guarda en vídeo.
+func _check_replay() -> void:
+	var audio: Node = ClassDB.instantiate("AudioBridge")
+	root.add_child(audio)
+	audio.start_audio()
+	audio.set_muted(true) # Ni la repetición ni el vídeo cuentan con el altavoz
+	audio.add_stroke(0, 1, 0.0)
+	audio.set_playing(true)
+	var short: Dictionary = audio.load_scene("chroma-scene 1\nname Corta\nmode CMajor\nbpm 120\nsection A\nchord 4 0 0 0 4 7\nsection B\nchord 4 5 5 5 9 0\nform A B")
+	var score: Node = audio.new_score()
+	score.set_scene(short.id)
+	var asks := 0
+	while score.get_clock_beat() < 15.99:
+		if asks == 0 or asks == 60:
+			score.add_stroke(asks / 60, asks / 60, 0.0)
+		for id in asks / 60 + 1 if asks < 120 else 0:
+			score.update_layer_modulation(id, 0.6, 0.2, 0.7, 0.0, 0.0)
+		score.advance(1.0 / 30.0)
+		asks += 1
+	score.finish(16.0)
+	_check(asks == 240 and absf(score.get_duration() - 12.0) < 1e-6 and absf(score.beat_at(2.0) - 4.0) < 1e-6 and absf(score.time_at(4.0) - 2.0) < 1e-6,
+			"Una partitura a paso fijo: 16 beats y 4 s de cola")
+	_check(score.section_at(1.0) == 0 and score.section_at(3.0) == 1 and score.section_at(5.0) == 0 and score.section_at(11.0) == 1, "  sabe en que seccion esta, tambien en la cola")
+
+	await create_timer(0.3).timeout
+	_check(audio.open_replay(score), "open_replay")
+	await create_timer(0.1).timeout
+	var frozen: float = audio.get_clock_beat()
+	audio.play_replay(true)
+	var begin := Time.get_ticks_usec()
+	while audio.get_replay_time() < 1.0 and Time.get_ticks_usec() - begin < 5000000:
+		await process_frame
+	var took := (Time.get_ticks_usec() - begin) / 1e6
+	_check(absf(took - 1.0) < 0.2, "La repeticion lleva el reloj (1 s en %.2f s)" % took)
+	_check(audio.get_clock_beat() == frozen, "  con el motor en vivo congelado")
+	while audio.get_replay_ready() < 11.99 and Time.get_ticks_usec() - begin < 30000000:
+		await process_frame
+	var early: PackedFloat32Array = audio.get_replay_levels(1.0)
+	var late: PackedFloat32Array = audio.get_replay_levels(4.0)
+	_check(audio.get_replay_ready() > 11.99 and early[0] > 0.0 and early[1] == 0.0 and late[1] > 0.0, "  y los niveles de cada momento (%.3f, %.3f)" % [early[0], late[1]])
+	audio.play_replay(false)
+	audio.seek_replay(7.5)
+	await create_timer(0.15).timeout
+	_check(absf(audio.get_replay_time() - 7.5) < 0.05, "seek_replay salta a donde se le pide (%.2f)" % audio.get_replay_time())
+	audio.close_replay()
+	await create_timer(0.3).timeout
+	_check(audio.get_clock_beat() > frozen, "close_replay devuelve el motor en marcha")
+
+	if audio.can_write_video():
+		await _check_video(audio, score)
+	else:
+		print("[INFO] Este Windows no trae Media Foundation: sin video")
+	score.free()
+	audio.free()
+
+
+func _check_video(audio: Node, score: Node) -> void:
+	var folder := OS.get_temp_dir().path_join("chroma_video_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("canción.mp4")
+	var image := Image.create_empty(320, 180, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.8, 0.4, 0.2))
+	var frame := image.get_data()
+	_check(not audio.start_video(score, path, 321, 180), "Un video de medida impar no se admite")
+	_check(audio.start_video(score, path, 320, 180) and not audio.start_video(score, path, 320, 180), "start_video, de uno en uno")
+	var sent := 0
+	while sent < 360 and audio.get_video_state() == 1:
+		if not audio.push_video_frame(frame):
+			await process_frame
+		else:
+			sent += 1
+	audio.finish_video()
+	var begin := Time.get_ticks_msec()
+	while audio.get_video_state() == 1 and Time.get_ticks_msec() - begin < 30000:
+		await process_frame
+	var size := FileAccess.get_file_as_bytes(path).size()
+	_check(audio.get_video_state() == 2 and size > 20000 and DirAccess.get_files_at(folder) == PackedStringArray(["canción.mp4"]), "  se guarda entero (%d kB)" % (size / 1000))
+	audio.start_video(score, folder.path_join("2.mp4"), 320, 180)
+	audio.push_video_frame(frame)
+	audio.cancel_video()
+	_check(audio.get_video_state() == 0 and DirAccess.get_files_at(folder) == PackedStringArray(["canción.mp4"]), "cancel_video no deja nada")
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)
 

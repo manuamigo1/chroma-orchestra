@@ -50,7 +50,131 @@ var levels := PackedFloat32Array() ## Lo que suena cada capa, según el test
 func _init() -> void:
 	levels.resize(12)
 	for title: String in ["Brasas", "Alba", "Bruma", "Marea", "Constelación"]:
-		scenes.append({"id": scenes.size(), "name": title, "minor": false, "chords": 4, "form": PackedInt32Array([0])})
+		scenes.append({"id": scenes.size(), "name": title, "minor": false, "chords": 4, "form": PackedInt32Array([0]), "bpm": 120.0, "beats": 64.0})
+
+
+# --- Repetición y vídeo. Una partitura es otro puente de estos, a 120 BPM.
+
+var duration := 0.0
+var replaying := false
+var replay_playing := false
+var replay_duration := 0.0
+var replay_time := 0.0 ## Corre sola mientras suena
+var seeks: Array[float] = []
+var video_able := true
+var video := {} ## Lo que se pidió al empezarlo
+var video_state := 0
+var video_frames := 0
+var video_cancels := 0
+
+
+func _process(delta: float) -> void:
+	if replaying and replay_playing:
+		replay_time = minf(replay_time + delta, replay_duration)
+
+
+func new_score() -> Node:
+	var score: Node = get_script().new()
+	score.scenes = scenes
+	score.playing = true
+	return score
+
+
+func advance(seconds: float) -> void:
+	beat += 2.0 * seconds
+	section = section_at(0.5 * beat)
+
+
+func finish(beats: float) -> void:
+	duration = 0.5 * beats + 4.0
+
+
+func get_duration() -> float:
+	return duration
+
+
+func beat_at(seconds: float) -> float:
+	return 2.0 * seconds
+
+
+func time_at(at_beat: float) -> float:
+	return 0.5 * at_beat
+
+
+func section_at(seconds: float) -> int:
+	return int(fposmod(2.0 * seconds, 64.0) >= 32.0) if duration == 0.0 or seconds < duration - 4.0 else 1
+
+
+func open_replay(score: Node) -> bool:
+	replaying = true
+	replay_duration = score.duration
+	replay_time = 0.0
+	replay_playing = false
+	return true
+
+
+func close_replay() -> void:
+	replaying = false
+
+
+func play_replay(on: bool) -> void:
+	replay_playing = on
+
+
+func seek_replay(seconds: float) -> void:
+	seeks.append(seconds)
+	replay_time = seconds
+
+
+func get_replay_time() -> float:
+	return replay_time
+
+
+func get_replay_ready() -> float:
+	return replay_duration
+
+
+func get_replay_levels(seconds: float) -> PackedFloat32Array:
+	var now := PackedFloat32Array()
+	now.resize(12)
+	now.fill(0.1 * fposmod(2.0 * seconds, 1.0))
+	return now
+
+
+func can_write_video() -> bool:
+	return video_able
+
+
+func start_video(score: Node, path: String, width: int, height: int) -> bool:
+	if video_state == 1 or width % 2 == 1 or height % 2 == 1:
+		return false
+	video = {path = path, size = Vector2i(width, height), duration = score.get_duration()}
+	video_state = 1
+	video_frames = 0
+	return true
+
+
+func has_video_room() -> bool:
+	return video_state == 1
+
+
+func push_video_frame(rgba: PackedByteArray) -> bool:
+	errors += int(video_state != 1 or rgba.size() != 4 * video.size.x * video.size.y)
+	video_frames += 1
+	return true
+
+
+func finish_video() -> void:
+	video_state = 2
+
+
+func cancel_video() -> void:
+	video_cancels += int(video_state == 1)
+	video_state = 0
+
+
+func get_video_state() -> int:
+	return video_state
 
 
 func start_audio() -> bool:
@@ -171,6 +295,10 @@ func get_export_progress() -> float:
 	return export_progress
 
 
+func get_variation_seed() -> int:
+	return 7
+
+
 func get_clock_beat() -> float:
 	return beat
 
@@ -192,7 +320,7 @@ func load_scene(text: String) -> Dictionary:
 		if "form " in text:
 			form = Array(text.get_slice("form ", 1).get_slice("\n", 0).split(" ")).map(func(s: String) -> int: return int(s == "B"))
 	var info := {"id": scenes.size(), "name": text.get_slice("name ", 1).get_slice("\n", 0), "minor": "mode AMinor" in text,
-			"chords": text.get_slice("section B", 0).count("chord "), "form": form}
+			"chords": text.get_slice("section B", 0).count("chord "), "form": form, "bpm": 120.0, "beats": 64.0}
 	scenes.append(info)
 	return info
 

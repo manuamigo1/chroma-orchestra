@@ -3,7 +3,7 @@
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
 // gesto, compas, borrar, contraste, mezcla7, actividad, pedal, color, acorde, motivo, mascara, huecos,
 // herramientas, slice11, agua, eco, brisa, matices, slice12, espejo, reflejo, slice12b, secciones, costuras, suite, slice13, sala, mono, ataque, arco,
-// niveles y exportar. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// niveles, exportar y partitura. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -38,6 +38,7 @@
 #include "chroma/engine.h"
 #include "chroma/mirror_voice.h"
 #include "chroma/offline_render.h"
+#include "chroma/score_recorder.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
 #include "chroma/room.h"
@@ -5465,6 +5466,65 @@ void test_offline_render(const std::string& folder) {
           "WAV: un NaN es silencio, lo que sobra se acota y sin carpeta falla");
 }
 
+// La repetición (Slice 14b) escribe la partitura a pasos de 1/30 s. Su cuenta del tiempo tiene que ser la del motor.
+void test_score_recorder() {
+    std::string error;
+    Scene suite = *arrange_scene(suite_spec({}), error), tide = *own_scene(3);
+    suite.tag = 11, tide.tag = 12;
+    constexpr double kStep = 1.0 / 30.0;
+    constexpr double kBeats = 88.0;
+    ScoreRecorder recorder(7);
+    check(!recorder.modulation(0) && !recorder.remove_layer(0) && !recorder.touch_layer(3) && !recorder.set_mask(2, 1u) && !recorder.set_gesture(0, {}),
+          "Partitura: una capa que no existe no admite nada");
+    recorder.set_scene(tide); // Se cambia de idea antes de empezar
+    recorder.set_scene(suite);
+    int step = 0;
+    for (; recorder.beat() < kBeats; ++step) {
+        if (step == 0) recorder.add_layer(1, role_layer(1), -0.3f);
+        if (step == 31) recorder.add_layer(2, role_layer(2), 0.4f);
+        if (step == 90) recorder.set_level(Instrument::Harp, 0.7f);
+        if (step == 100) recorder.set_scene(tide); // Lejos de su compás
+        if (step == 700) recorder.set_scene(suite);
+        if (step == 900) recorder.set_mask(2, 0u);
+        if (LayerModulation* const viola = recorder.modulation(1)) viola->expression = 0.5f + 0.3f * std::sin(0.02f * static_cast<float>(step / 10));
+        recorder.advance(kStep);
+    }
+    recorder.finish(kBeats);
+    const Score& score = recorder.score();
+    const auto count = [&](auto kind) {
+        return std::count_if(score.events.begin(), score.events.end(), [&](const ScoreEvent& e) { return std::holds_alternative<decltype(kind)>(e.action); });
+    };
+    const auto changes = count(ScoreEvent::Modulate{0, ModulationValues{}});
+    check(changes > step / 12 && changes <= step / 10 + 1 && count(ScoreEvent::RemoveLayer{}) == 1 && !recorder.modulation(2) && score.scenes.size() == 2,
+          "Partitura: solo anota lo que cambia", text("%d modulaciones en %d pasos", static_cast<int>(changes), step));
+    check(!recorder.add_layer(1, role_layer(1), 0.0f) && recorder.modulation(1), "Partitura: una capa ocupada no se pisa");
+
+    OfflineRenderer renderer(score);
+    std::vector<float> block(2 * 1600);
+    double drift = 0.0;
+    int wrong = 0;
+    std::uint64_t played = 0;
+    for (int i = 1;; ++i) {
+        const std::uint32_t got = renderer.render(block.data(), 1600);
+        played += got;
+        if (got < 1600) break;
+        const double seconds = i * kStep;
+        if (recorder.beat_at(seconds) >= kBeats) continue; // En la cola el reloj se para
+        const EngineFeedback& engine = renderer.feedback();
+        drift = std::max(drift, std::abs(engine.beat_position.load() - recorder.beat_at(seconds)));
+        const double place = std::fmod(recorder.beat_at(seconds) + 0.01, kBeatsPerBar);
+        if (place < 0.02) continue; // Justo en la frontera, una muestra decide
+        const Scene& scene = engine.scene_tag == 11 ? suite : tide;
+        wrong += engine.scene_tag != recorder.scene_tag_at(seconds) || scene.harmony.span_at(engine.scene_beat).section != recorder.section_at(seconds);
+    }
+    check(drift < 1.0e-4 && wrong == 0, "Partitura: beat, escena y seccion van con el motor, tambien con dos cambios de tempo", text("%.1e beats, %d distintos", drift, wrong));
+    check(std::abs(static_cast<double>(played) / kSampleRate - recorder.duration()) < 1.0e-3, "Partitura: sabe lo que dura, con la cola", text("%.3f s", recorder.duration()));
+    double back = 0.0;
+    for (double s = 0.0; s < recorder.duration(); s += 0.37) back = std::max(back, std::abs(recorder.seconds_at(recorder.beat_at(s)) - s));
+    check(back < 1.0e-9 && recorder.section_at(recorder.duration()) == recorder.section_at(recorder.seconds_at(kBeats) - 0.01),
+          "Partitura: de segundos a beats y vuelta; la cola se queda en la ultima seccion");
+}
+
 int main(int argc, char** argv) {
 #if defined(_MSC_VER) && defined(_DEBUG)
     _CrtSetAllocHook(crt_hook);
@@ -5513,7 +5573,7 @@ int main(int argc, char** argv) {
         !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b") &&
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
         !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
-        !runs("niveles") && !runs("exportar")) {
+        !runs("niveles") && !runs("exportar") && !runs("partitura")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -5646,6 +5706,7 @@ int main(int argc, char** argv) {
     if (runs("arco")) test_arc();
     if (runs("niveles")) test_instrument_levels();
     if (runs("exportar")) test_offline_render(folder);
+    if (runs("partitura")) test_score_recorder();
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

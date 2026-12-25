@@ -22,6 +22,7 @@ endif()
 
 add_subdirectory(dsp_core)
 add_subdirectory(audio_device)
+add_subdirectory(video_writer)
 if(CHROMA_BUILD_GDEXTENSION)
     add_subdirectory(gdextension)
 endif()

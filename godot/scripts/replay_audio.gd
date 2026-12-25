@@ -1,0 +1,72 @@
+extends Node
+## El puente de una obra que solo se mira: contesta por dónde va la música y no hace caso de lo que se le pide, porque la
+## pieza ya está tocada (replay.gd). Quien lo lleva pone el momento antes de cada paso.
+
+const LAYERS := 12
+
+var beat := 0.0
+var section := 0
+var levels := PackedFloat32Array() ## Lo que suena cada capa
+
+
+func _init() -> void:
+	levels.resize(LAYERS)
+
+
+## `score` es la partitura escrita, y `bridge`, el puente que la ha tocado.
+func move_to(seconds: float, score: Node, bridge: Node) -> void:
+	beat = score.beat_at(seconds)
+	section = score.section_at(seconds)
+	levels = bridge.get_replay_levels(seconds)
+
+
+func get_clock_beat() -> float:
+	return beat
+
+
+func get_section() -> int:
+	return section
+
+
+func get_layer_levels() -> PackedFloat32Array:
+	return levels
+
+
+func set_scene(_id: int) -> bool:
+	return true
+
+
+func add_stroke(_id: int, _pattern: int, _pan: float) -> bool:
+	return true
+
+
+func remove_stroke(_id: int) -> void:
+	pass
+
+
+func touch_layer(_id: int) -> void:
+	pass
+
+
+func set_layer_gesture(_id: int, _shift: int, _density: float, _held: bool, _cycle: float, _tone: int, _voicing: int, _mirror_voice: bool) -> void:
+	pass
+
+
+func set_layer_mask(_id: int, _mask: int) -> void:
+	pass
+
+
+func set_layer_pan(_id: int, _pan: float, _spread: float) -> void:
+	pass
+
+
+func update_layer_modulation(_id: int, _cutoff: float, _reverb: float, _expression: float, _tremolo: float, _wobble: float) -> void:
+	pass
+
+
+func set_layer_sends(_id: int, _water: float, _echo: float, _breeze: float) -> void:
+	pass
+
+
+func set_instrument_level(_role: int, _level: float) -> void:
+	pass

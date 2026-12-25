@@ -6,11 +6,15 @@
 
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
 #include "chroma/audio_device.h"
 #include "chroma/mix_export.h"
+#include "chroma/replay_sound.h"
+#include "chroma/video_export.h"
+#include "score_bridge.h"
 
 // Puente entre Godot y el motor. Todos los métodos son del hilo principal.
 class AudioBridge : public godot::Node {
@@ -51,6 +55,7 @@ public:
     // llega nada suyo a la sala ni a los matices.
     void set_instrument_level(int role, float level);
     double get_clock_beat() const;
+    std::int64_t get_variation_seed() const; // La de la respiracion: la misma da siempre la misma musica
     // Lo que está sonando cada capa, en [0, 1]; 0 si calla. El índice es el layer_id.
     godot::PackedFloat32Array get_layer_levels() const;
 
@@ -74,19 +79,39 @@ public:
     int get_export_state() const; // 0 ninguna, 1 en curso, 2 terminada, 3 fallida
     float get_export_progress() const; // [0, 1]
 
+    // Repetición: una partitura escrita paso a paso se toca en memoria y se oye en lugar del motor en vivo, que se
+    // queda congelado hasta close_replay(). Los tiempos van en segundos desde el principio de la pieza.
+    ScoreBridge* new_score() const; // Vacía, con estas escenas y la misma semilla. La libera quien la pide
+    bool open_replay(const ScoreBridge* score); // En pausa y al principio. Con otra abierta, la sustituye
+    void close_replay();
+    void play_replay(bool playing);
+    void seek_replay(double seconds);
+    double get_replay_time() const;
+    double get_replay_ready() const; // Hasta dónde está ya tocada
+    godot::PackedFloat32Array get_replay_levels(double seconds) const; // Como get_layer_levels(), en ese momento
+
+    // Vídeo .mp4 a 30 fotogramas por segundo, con el sonido de esa partitura; ni el altavoz en silencio ni la
+    // repetición cuentan. Los fotogramas se dan en orden, y cuando no caben hay que esperar: no se pierde ninguno.
+    bool can_write_video() const; // false si a este Windows le falta Media Foundation: lo demás funciona igual
+    bool start_video(const ScoreBridge* score, const godot::String& path, int width, int height); // Medidas pares
+    bool has_video_room() const;
+    bool push_video_frame(const godot::PackedByteArray& rgba); // sRGB, la fila de arriba primero
+    void finish_video(); // No hay más; el archivo aún tarda un poco en cerrarse
+    void cancel_video(); // No deja nada escrito. También ocurre solo al liberar el puente
+    int get_video_state() const; // Como get_export_state()
+    float get_video_progress() const; // [0, 1]
+
 protected:
     static void _bind_methods();
 
 private:
-    struct SceneEntry {
-        chroma::Scene scene;
-        godot::Dictionary info;
-    };
     const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
 
     std::unique_ptr<chroma::AudioDevice> audio_;
     chroma::MixExport export_; // Al destruirse para su hilo y borra lo que lleve a medias
-    std::vector<SceneEntry> scenes_; // El índice es el id
+    std::shared_ptr<chroma::ReplaySound> replay_;
+    chroma::VideoExport video_; // Igual que export_
+    std::shared_ptr<std::vector<SceneEntry>> scenes_ = std::make_shared<std::vector<SceneEntry>>(); // El índice es el id
     // Scene::tag de la última petición: el id y un contador, para distinguir dos peticiones
     // de la misma escena. 0 es Brasas, con la que arranca el motor.
     std::uint32_t requested_tag_ = 0;

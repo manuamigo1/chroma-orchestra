@@ -71,6 +71,10 @@ const LIVE_TIME := 0.04 # Constantes de tiempo, en segundos
 const PAN_TIME := 0.08
 const SETTLE_TIME := 0.35
 
+## Cuándo se rehace la cinta mientras se dibuja: con cada muestra del lápiz, una vez por paso o solo al terminarla. El
+## resultado es el mismo; repetir una grabación entera, mucho más barato.
+enum Pace { LIVE, STEPS, BLIND }
+
 var layer_id := -1 ## Capa del motor en la que suena; -1 = ninguna
 var role := 0 ## El instrumento, en el orden de role_layers.h
 var medium := 0 ## El material con el que se dibuja en papel
@@ -85,9 +89,11 @@ var pressures := PackedFloat32Array()
 var gone := PackedByteArray() ## Por punto, 1 si la goma se lo ha llevado. No se modifica: se sustituye
 var shades: Array[PackedFloat32Array] = [] ## Cuánto lleva cada punto de cada matiz (shades.gd). Tampoco se modifica
 var copies: Array[Transform2D] = [Transform2D.IDENTITY] ## Dónde se repite su dibujo (mirror.gd); él es el primero
+var pace := Pace.LIVE ## Se pone antes de begin()
 var sends := Vector3.ZERO ## Lo que manda por ello a cada bus del motor, en [0, 1]
 
 var _finished := false
+var _ribbon_due := false
 var _reshape_due := false
 var _shades_due := false
 var _flame := Color.WHITE
@@ -96,7 +102,7 @@ var _recolor: Tween
 var _fade: Tween
 var _brightness := 1.0
 var _look := 1.0 # Por el nivel de su instrumento
-var _seed := randf()
+var grain := randf() ## Su grano: el mismo da siempre el mismo dibujo. Se pone antes de begin()
 var _fresh := 1.0 # 1 mientras se dibuja
 var _wet := 1.0
 var _shown := Vector3(-1.0, 0.0, 0.0) # Actividad, chispa y ataque que ya conoce el shader
@@ -161,7 +167,7 @@ func begin(pos: Vector2, pressure: float) -> void:
 	_place([pos])
 	opening = pressure
 	expression = lerpf(LIVE_EXPRESSION.x, LIVE_EXPRESSION.y, pressure)
-	_tell(&"seed", _seed)
+	_tell(&"seed", grain)
 	_ink.set_instance_shader_parameter(&"fresh", 1.0)
 	show_activity(REST_ACTIVITY, 0.0, 0.0, REST_ACTIVITY)
 
@@ -193,10 +199,13 @@ func set_brush(brush: int, pigment_id: int, palette: PackedColorArray, ink: Pack
 	_ink.material = _materials[2 if medium == WATERCOLOR else 1]
 	_ink.set_instance_shader_parameter(&"medium", float(medium))
 	_halo.tell_ink(&"medium", float(medium))
-	_wear(palette, ink)
+	wear(palette, ink)
 
 
-func _wear(palette: PackedColorArray, ink: PackedColorArray) -> void:
+## Estos colores, de golpe.
+func wear(palette: PackedColorArray, ink: PackedColorArray) -> void:
+	if _recolor != null:
+		_recolor.kill()
 	_show_colors(palette[pigment], Palette.edge(palette, pigment), ink[pigment])
 
 
@@ -234,10 +243,27 @@ func recolor(palette: PackedColorArray, ink: PackedColorArray, delay: float) -> 
 	var from_pigment := _pigment
 	var to_flame := palette[pigment]
 	var to_edge := Palette.edge(palette, pigment)
-	_recolor = create_tween()
+	_recolor = _new_tween()
 	_recolor.tween_method(func(t: float) -> void:
 			_show_colors(from_flame.lerp(to_flame, t), from_edge.lerp(to_edge, t), from_pigment.lerp(ink[pigment], t)),
 			0.0, 1.0, RECOLOR_TIME).set_delay(delay).set_trans(Tween.TRANS_SINE)
+
+
+## Los cambios de color y los fundidos avanzan con animate(), no por su cuenta: así van a la par que la obra, en
+## directo o a paso fijo.
+func _new_tween() -> Tween:
+	var tween := create_tween()
+	tween.pause()
+	return tween
+
+
+func animate(delta: float) -> void:
+	if _ribbon_due and pace == Pace.STEPS:
+		_ribbon_due = false
+		_rebuild()
+	for tween: Tween in [_recolor, _fade]:
+		if tween != null and tween.is_valid():
+			tween.custom_step(delta)
 
 
 ## Lleva el sonido hacia su destino: el lápiz mientras se dibuja, el reposo después.
@@ -298,9 +324,7 @@ func erase() -> void:
 
 ## Vuelve tras erase(), con los colores de la escena que suena ahora.
 func restore(palette: PackedColorArray, ink: PackedColorArray) -> void:
-	if _recolor != null:
-		_recolor.kill()
-	_wear(palette, ink)
+	wear(palette, ink)
 	show()
 	_fade_to(1.0, RETURN_TIME)
 
@@ -308,7 +332,7 @@ func restore(palette: PackedColorArray, ink: PackedColorArray) -> void:
 func _fade_to(level: float, time: float) -> void:
 	if _fade != null:
 		_fade.kill()
-	_fade = create_tween()
+	_fade = _new_tween()
 	_fade.tween_method(func(value: float) -> void:
 			_show_brightness(value), _brightness, level, time)
 
@@ -342,12 +366,16 @@ func extend_to(pos: Vector2, pressure: float) -> void:
 		var t := float(i) / steps
 		_walk_to(from.lerp(_control, t).lerp(_control.lerp(to, t), t), pressure)
 	_control = next
-	_rebuild()
+	if pace == Pace.LIVE:
+		_rebuild()
+	else:
+		_ribbon_due = true
 
 
 func finish() -> void:
 	_walk_to(_control, _last_pressure)
 	_walk_to(_last_pos, _last_pressure)
+	_ribbon_due = false
 	_rebuild()
 	_finished = true
 	gone.resize(points.size())
@@ -489,9 +517,7 @@ func _shade(kind: int) -> PackedFloat32Array:
 func show_shades(values: Array[PackedFloat32Array]) -> void:
 	shades = values
 	_measure_sends()
-	if not _shades_due: # Una vez por fotograma, como _reshape()
-		_shades_due = true
-		_rebuild_shades.call_deferred()
+	_shades_due = true
 
 
 ## Lo pintado, en proporción a lo que queda del trazo: un matiz a medias se oye a medias.
@@ -555,9 +581,16 @@ func show_only(left: PackedByteArray) -> void:
 		kept.append(points[i])
 	_place(kept)
 	_measure_sends()
-	if not _reshape_due: # Una vez por fotograma, por muchas muestras que lleguen del lápiz
-		_reshape_due = true
-		_reshape.call_deferred()
+	_reshape_due = true
+
+
+## Rehace lo que han cambiado la goma y los matices. Una vez por fotograma, por muchas muestras que lleguen del lápiz. No va
+## con call_deferred: junto a un corte la cinta es más fina, y de eso depende lo que se lleve la goma en el siguiente.
+func tidy() -> void:
+	if _reshape_due:
+		_reshape()
+	if _shades_due:
+		_rebuild_shades()
 
 
 func is_gone() -> bool:
@@ -669,7 +702,7 @@ func _rebuild() -> void:
 		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
 		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
 		# El pulso de la mano: nunca dos tramos exactamente iguales.
-		var hand := 1.0 + 0.04 * sin(i * 0.21 + _seed * 9.0) + 0.03 * sin(i * 0.57 + _seed * 31.0)
+		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
 		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)
 		var width := minf(pressures[i] / FULL_PRESSURE, 1.0) * hand * end
 		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta

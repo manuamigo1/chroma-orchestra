@@ -1,0 +1,105 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/painting.gd" id="1"]
+[ext_resource type="Shader" path="res://shaders/stroke_deform.gdshader" id="3"]
+[ext_resource type="Script" path="res://scripts/canvas_background.gd" id="10"]
+[ext_resource type="Shader" path="res://shaders/strokes/dry.gdshader" id="14"]
+[ext_resource type="Shader" path="res://shaders/strokes/water.gdshader" id="15"]
+[ext_resource type="Shader" path="res://shaders/strokes/aura.gdshader" id="20"]
+[ext_resource type="Shader" path="res://shaders/strokes/wash.gdshader" id="21"]
+[ext_resource type="Shader" path="res://shaders/strokes/breeze_dry.gdshader" id="22"]
+[ext_resource type="Shader" path="res://shaders/strokes/breeze_water.gdshader" id="23"]
+[ext_resource type="Shader" path="res://shaders/strokes/echo_dry.gdshader" id="24"]
+[ext_resource type="Shader" path="res://shaders/strokes/echo_water.gdshader" id="25"]
+
+[sub_resource type="ShaderMaterial" id="StrokeMaterial"]
+shader = ExtResource("3")
+
+[sub_resource type="ShaderMaterial" id="DryMaterial"]
+shader = ExtResource("14")
+
+[sub_resource type="ShaderMaterial" id="WaterMaterial"]
+shader = ExtResource("15")
+
+[sub_resource type="ShaderMaterial" id="AuraMaterial"]
+shader = ExtResource("20")
+
+[sub_resource type="ShaderMaterial" id="WashMaterial"]
+shader = ExtResource("21")
+
+[sub_resource type="ShaderMaterial" id="BreezeDryMaterial"]
+shader = ExtResource("22")
+
+[sub_resource type="ShaderMaterial" id="BreezeWaterMaterial"]
+shader = ExtResource("23")
+
+[sub_resource type="ShaderMaterial" id="EchoDryMaterial"]
+shader = ExtResource("24")
+
+[sub_resource type="ShaderMaterial" id="EchoWaterMaterial"]
+shader = ExtResource("25")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 3
+background_canvas_max_layer = 0
+tonemap_mode = 2
+tonemap_white = 4.0
+glow_enabled = true
+glow_levels/1 = 0.6
+glow_levels/2 = 0.8
+glow_levels/3 = 1.0
+glow_levels/4 = 0.6
+glow_levels/5 = 0.3
+glow_levels/6 = 0.0
+glow_levels/7 = 0.0
+glow_normalized = false
+glow_intensity = 0.9
+glow_strength = 1.0
+glow_bloom = 0.0
+glow_blend_mode = 0
+glow_hdr_threshold = 0.5
+glow_hdr_scale = 1.5
+glow_hdr_luminance_cap = 6.0
+
+[sub_resource type="CanvasItemMaterial" id="HaloMaterial"]
+blend_mode = 1
+
+[sub_resource type="Gradient" id="HaloGradient"]
+offsets = PackedFloat32Array(0, 0.12, 0.55, 1)
+colors = PackedColorArray(1, 0.8, 0.55, 0.75, 1, 0.6, 0.4, 0.35, 0.8, 0.35, 0.6, 0.12, 0.6, 0.2, 0.6, 0)
+
+[sub_resource type="GradientTexture2D" id="HaloTexture"]
+gradient = SubResource("HaloGradient")
+width = 160
+height = 160
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[node name="Painting" type="Node2D"]
+visibility_layer = 3
+script = ExtResource("1")
+stroke_material = SubResource("StrokeMaterial")
+dry_material = SubResource("DryMaterial")
+water_material = SubResource("WaterMaterial")
+shade_materials = Array[ShaderMaterial]([SubResource("AuraMaterial"), SubResource("WashMaterial"), SubResource("BreezeDryMaterial"), SubResource("BreezeWaterMaterial"), SubResource("EchoDryMaterial"), SubResource("EchoWaterMaterial")])
+
+[node name="Background" type="CanvasLayer" parent="."]
+layer = -1
+script = ExtResource("10")
+environment = SubResource("Environment")
+
+[node name="Strokes" type="Node2D" parent="."]
+visibility_layer = 3
+
+[node name="Halo" type="Sprite2D" parent="."]
+visible = false
+visibility_layer = 2
+material = SubResource("HaloMaterial")
+texture = SubResource("HaloTexture")
+
+[node name="HaloInk" type="Sprite2D" parent="."]
+visible = false
+texture = SubResource("HaloTexture")
+
+[node name="NightSheet" type="Node2D" parent="."]

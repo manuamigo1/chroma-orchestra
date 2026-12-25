@@ -1,0 +1,830 @@
+extends Node2D
+## La obra: los trazos con sus capas de sonido, el paisaje, el fondo y todo lo que se les puede hacer. No sabe quién la
+## pinta: el lápiz (main_canvas.gd) o una grabación (tape.gd), que llaman a las mismas órdenes. Tampoco tiene barra, ni
+## cursor, ni lee la entrada.
+##
+## Su tiempo es el que le dan. En cada paso, quien la lleva llama a advance() y después a show_sound() con lo que ha
+## durado, sea el fotograma de la pantalla o un paso fijo: nada de aquí mira el reloj del sistema ni TIME. La música la
+## cuenta `audio`: el puente en el lienzo vivo, o cualquier cosa que responda igual.
+
+const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+const Mirror := preload("res://scripts/mirror.gd")
+const AudioLayer := preload("res://scripts/audio_layer.gd")
+const LayerPool := preload("res://scripts/layer_pool.gd")
+const RoleSound := preload("res://scripts/role_sound.gd")
+const ForceField := preload("res://scripts/force_field.gd")
+const FieldGroup := preload("res://scripts/field_group.gd")
+const ManualForceField := preload("res://scripts/manual_force_field.gd")
+const SceneLibrary := preload("res://scripts/scene_library.gd")
+const CanvasBackground := preload("res://scripts/canvas_background.gd")
+const Papers := preload("res://scripts/papers.gd")
+const Landscape := preload("res://scripts/landscape.gd")
+const LandShape := preload("res://scripts/land_shape.gd")
+const Tape := preload("res://scripts/tape.gd")
+
+const MAX_STROKES := 128
+const MAX_RIBBONS := 256 # Contando las copias de los simétricos: 32 trazos a 8x. Largos y a fondo, más no caben en un fotograma
+const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
+const MAX_ERASED := 128 # Trazos y formas borrados que se guardan para Deshacer
+const ERASE_STEP := 16.0 # px entre dos toques de la goma
+const TAP_DISTANCE := 8.0 # px: con la goma, menos es un toque suelto
+const SHADE_STEP := 8.0 # px entre dos toques de un pincel de matices
+const SHAPE_PAUSE := 48.0 # px que avanza la goma entre dos formas del paisaje: se solapan mucho
+const SWELL_BEATS := 2.0 # Lo que tarda la tinta en respirar una vez
+const PULSE_DECAY := 4.0 # Por beat
+const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantalla
+const CLOCK_TURN := 3600.0 # s: a partir de aquí el ruido de los shaders perdería precisión
+const REPLAY_CLOCK := 100.0 # s: por dónde empieza el reloj del fondo de una repetición. Siempre el mismo
+
+signal changed ## Hay otro número de trazos, de formas o de cosas que deshacer
+signal discarded(stroke: MusicalStroke) ## Se ha descartado o deshecho
+signal erased_whole(at: Vector2) ## La goma se ha llevado algo entero
+
+## Una pasada de la goma. Deshacer la revierte entera.
+class Erasure:
+	var strokes: Array[MusicalStroke] = [] # En el orden en que se borraron
+	var layers: Array[AudioLayer] = [] # La de cada uno; null si no sonaba
+	var places := PackedInt32Array() # Su sitio entre los trazos del lienzo
+	var turns := PackedInt32Array() # Su sitio en la capa; el 0 es el ancla
+	var shapes: Array[LandShape] = [] # Las del paisaje, también en orden
+	var shape_places := PackedInt32Array()
+	var cuts := {} # Trazo -> cómo estaba antes de la pasada (MusicalStroke.gone)
+
+	func has_music() -> bool:
+		return not strokes.is_empty() or not cuts.is_empty()
+
+
+## Una pasada de un matiz, puesto o quitado: cómo estaba antes cada trazo que toca (MusicalStroke.shades).
+class Shading:
+	var before := {}
+
+@export var stroke_material: ShaderMaterial ## De noche
+@export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela
+@export var water_material: ShaderMaterial
+@export var shade_materials: Array[ShaderMaterial] ## En el orden de StrokeShades.Paint
+
+# Sin tipo concreto, para que los tests puedan sustituir el puente.
+var audio: Node ## Lo pone quien la lleva, antes del primer paso
+var tape: Tape ## Donde queda grabado lo que se hace; null, en ningún sitio
+var home: SceneLibrary.Biome ## Los colores mientras no se haya vestido de ninguno
+var playing := true
+## Cómo se rehacen los trazos en curso. Todo menos LIVE es una repetición: el fondo empieza siempre igual y no se suelta
+## nada de lo borrado, para poder volver atrás (rewind). Con BLIND, además, no se ve. Se pone antes de entrar en el árbol.
+var pace := MusicalStroke.Pace.LIVE
+var levels := PackedFloat32Array([1.0, 1.0, 1.0, 1.0, 1.0]) ## Los de Equilibrio, por papel: se ven en los trazos
+
+var strokes: Array[MusicalStroke] = [] ## Terminados, del más antiguo al más reciente
+var drawing: MusicalStroke ## El que se está pintando
+# Lo que puede revertir Deshacer: trazos, formas, y pasadas de la goma y de los matices. Un trazo borrado
+# conserva su sitio, porque la pasada que lo recupera está siempre después.
+var history := []
+var pool := LayerPool.new()
+var sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
+var sent_masks := {} # Y de su máscara; las que faltan están enteras
+var materials: Array[ShaderMaterial] = [] ## Todo lo que pinta trazos
+
+var field := ManualForceField.new() ## El empuje
+var field_groups: Array[FieldGroup] = [FieldGroup.new()] # Uno por simetría en uso; el primero, sin copias
+var _fields: Array[ForceField] = [field]
+var _push := [false, Vector2.ZERO, 0.0, 0.0] # Apoyado, dónde, presión y velocidad
+
+var erasing := false ## El contacto en curso borra
+var erasure: Erasure # Lo que lleva borrado
+var _erasing_land := false # y es el paisaje
+var _eraser_pos := Vector2.ZERO
+var _eraser_radius := 0.0
+var _eraser_path := 0.0
+var _since_shape := INF # px desde la última forma borrada
+
+var shading: Shading ## El contacto en curso pone un matiz
+var _lifting := false # o lo quita
+var _shade := 0
+var _shade_pos := Vector2.ZERO
+
+var _sound_due := false # El trazo en curso sonará en cuanto el reloj eche a andar
+var _seconds := 0.0 # Lo que ha avanzado: el TIME de sus shaders
+
+@onready var background: CanvasBackground = $Background
+@onready var landscape: Landscape = background.landscape
+@onready var _halo: Sprite2D = $Halo
+@onready var _halo_ink: Sprite2D = $HaloInk
+
+
+func _ready() -> void:
+	if pace != MusicalStroke.Pace.LIVE:
+		background.start_clock(REPLAY_CLOCK)
+		background.asleep = pace == MusicalStroke.Pace.BLIND
+	# Cada obra, con los suyos: puede haber dos a la vez, en momentos distintos.
+	stroke_material = stroke_material.duplicate()
+	dry_material = dry_material.duplicate()
+	water_material = water_material.duplicate()
+	shade_materials.assign(shade_materials.map(func(paint: ShaderMaterial) -> ShaderMaterial: return paint.duplicate()))
+	$NightSheet.add_child(background.night_sheet)
+	materials.assign([stroke_material, dry_material, water_material] + shade_materials)
+	for paint in materials:
+		Papers.dress_noise(paint)
+
+
+# --- El tiempo ----------------------------------------------------------------------
+
+
+## Un paso de lo que suena y de lo que se mueve con ello, que ha durado `delta` segundos.
+func advance(delta: float) -> void:
+	if tape != null:
+		tape.advance(delta, audio.get_clock_beat(), playing)
+		if _push[0]:
+			tape.push(_push[1], _push[2], _push[3])
+		else:
+			tape.end_push()
+	tidy()
+	field.update(delta, _push[0], _push[1], _push[2], _push[3])
+	for stroke: MusicalStroke in $Strokes.get_children(): # También los que se están yendo
+		stroke.animate(delta)
+	for stroke in strokes:
+		stroke.update_sound(delta)
+	if drawing != null:
+		drawing.update_sound(delta)
+	if _sound_due and audio.get_clock_beat() > 0.0:
+		_sound_due = false
+		if drawing != null and drawing.layer_id < 0:
+			_sound_drawing()
+	var heard: PackedFloat32Array = audio.get_layer_levels()
+	for layer in pool.layers:
+		_update_layer(layer, delta)
+		layer.volume = levels[layer.role]
+		layer.show_level(delta, heard[layer.id], playing)
+	background.section = audio.get_section()
+
+
+## Los trazos se rehacen con lo que les han hecho desde la última vez.
+func tidy() -> void:
+	for stroke: MusicalStroke in $Strokes.get_children():
+		stroke.tidy()
+
+
+## Lo pone todo a la vista tal como suena ahora. Devuelve el pulso del compás, en [0, 1].
+func show_sound(delta: float) -> float:
+	var beat: float = audio.get_clock_beat()
+	var pulse := exp(-PULSE_DECAY * fposmod(beat, 1.0)) if playing else 0.0
+	_seconds = fmod(_seconds + delta, CLOCK_TURN)
+	stroke_material.set_shader_parameter("beat_pulse", pulse)
+	background.update(delta, pulse)
+	stroke_material.set_shader_parameter("matter", background.matter())
+	var turn := fposmod(beat / SWELL_BEATS, 1.0)
+	for paint in materials:
+		paint.set_shader_parameter("seconds", _seconds)
+		paint.set_shader_parameter("swell", 0.5 - 0.5 * cos(TAU * turn))
+		paint.set_shader_parameter("turn", turn)
+		paint.set_shader_parameter("beat", fposmod(beat, 1024.5)) # Un múltiplo del paso del Eco: no pierde precisión ni da saltos
+		paint.set_shader_parameter("softness", background.matter().x)
+	upload_fields()
+
+	_halo.position = field.position + field.drag
+	_halo.modulate.a = field.strength
+	_halo.visible = field.strength > 0.0
+	_halo_ink.position = _halo.position
+	_halo_ink.modulate = Color(0.30, 0.22, 0.42, 0.45 * field.strength)
+	_halo_ink.visible = _halo.visible
+	return pulse
+
+
+## Desde el próximo paso, el lápiz empuja ahí; con `down` a false, suelta.
+func push(down: bool, pos := Vector2.ZERO, pressure := 0.0, speed := 0.0) -> void:
+	_push = [down, pos, pressure, speed]
+
+
+## Se queda como está, sin verse y sin gastar nada, hasta que se le vuelva a dar paso.
+func sleep(on: bool) -> void:
+	visible = not on
+	background.visible = not on
+	background.asleep = on
+
+
+# --- Color y fondo --------------------------------------------------------------------
+
+
+## El bioma del que van vestidos el lienzo y los trazos.
+func dressed() -> SceneLibrary.Biome:
+	return background.biome if background.biome != null else home
+
+
+func show_biome(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -> void:
+	background.show_biome(biome, origin, at_once)
+	if tape != null:
+		tape.dress(biome, origin)
+
+
+## Los trazos, que siguen vivos, toman los colores del bioma en una ola que sale de `origin`.
+func recolor(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -> void:
+	if at_once:
+		for stroke in strokes + ([drawing] if drawing != null else []):
+			stroke.wear(biome.palette, biome.ink)
+		return
+	var width := get_viewport_rect().size.x
+	for stroke in strokes:
+		stroke.recolor(biome.palette, biome.ink, WAVE_TIME * stroke.center().distance_to(origin) / width)
+	if drawing != null:
+		drawing.recolor(biome.palette, biome.ink, 0.0)
+
+
+## Otro fondo para el mismo bioma: la música no se entera.
+func show_paper(id: int, tint: int, origin: Vector2, at_once := false) -> void:
+	background.show_paper(id, tint, origin, at_once)
+	if tape != null:
+		tape.change_paper(id, tint, origin)
+
+
+# --- Pintar -----------------------------------------------------------------------------
+
+
+func has_music() -> bool:
+	return not strokes.is_empty() or drawing != null
+
+
+func has_land() -> bool:
+	return not landscape.shapes.is_empty() or landscape.sketch != null
+
+
+func is_blank() -> bool:
+	return not has_music() and not has_land()
+
+
+## Empieza un trazo, todavía sin sonido. False si no caben más. `grain` es su azar: el mismo da el mismo dibujo. `center`
+## es el de su simetría: el de la pantalla.
+func begin_stroke(brush: int, pigment: int, fold: int, pos: Vector2, pressure: float, grain := randf(),
+		center := get_viewport_rect().get_center()) -> bool:
+	if strokes.size() >= MAX_STROKES or ribbons() + fold > MAX_RIBBONS:
+		return false
+	if tape != null:
+		tape.begin(Tape.Kind.STROKE, is_blank(), {brush = brush, pigment = pigment, fold = fold, grain = grain, center = center})
+		tape.sample(pos, pressure)
+	drawing = MusicalStroke.new()
+	drawing.grain = grain
+	drawing.pace = pace
+	drawing.setup(materials, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
+	$Strokes.add_child(drawing)
+	drawing.set_brush(brush, pigment, dressed().palette, dressed().ink)
+	drawing.set_mirror(fold, center)
+	drawing.set_fields(field_group(fold, center).span())
+	drawing.begin(pos, pressure)
+	return true
+
+
+## El trazo en curso empieza a sonar ya o, con `wait`, en cuanto el reloj eche a andar. Si no, sonará al terminarlo.
+func sound_drawing(wait := false) -> void:
+	_sound_due = wait
+	if not wait:
+		_sound_drawing()
+
+
+func _sound_drawing() -> void:
+	if tape != null:
+		tape.mark_sound()
+	_start_sound(drawing)
+	changed.emit()
+
+
+## Empieza una forma del paisaje. False si no caben más.
+func begin_shape(tool: LandShape.Tool, color: int, fold: int, pos: Vector2, pressure: float, grain := randf(),
+		center := get_viewport_rect().get_center()) -> bool:
+	var blank := is_blank()
+	if not landscape.begin(tool, color, pos, pressure, Mirror.copies(fold, center), grain):
+		return false
+	if tape != null:
+		tape.begin(Tape.Kind.SHAPE, blank, {tool = tool, color = color, fold = fold, grain = grain, center = center})
+		tape.sample(pos, pressure)
+	return true
+
+
+func is_drawing() -> bool:
+	return drawing != null or landscape.sketch != null
+
+
+## Alarga lo que se esté pintando: el trazo o la forma.
+func extend_to(pos: Vector2, pressure: float) -> void:
+	if tape != null:
+		tape.sample(pos, pressure)
+	if landscape.sketch != null:
+		landscape.extend_to(pos, pressure)
+	else:
+		drawing.extend_to(pos, pressure)
+
+
+func finish_drawing() -> void:
+	if landscape.sketch != null:
+		var shape := landscape.finish()
+		if shape != null:
+			history.append(shape)
+		_close_take(shape)
+		changed.emit()
+	if drawing == null:
+		return
+	var stroke := drawing
+	drawing = null
+	_sound_due = false
+	stroke.finish()
+	if not stroke.is_long_enough():
+		_close_take(null)
+		discard(stroke)
+		changed.emit()
+		return
+	strokes.append(stroke)
+	history.append(stroke)
+	if stroke.layer_id < 0:
+		if tape != null:
+			tape.mark_sound()
+		_start_sound(stroke)
+	_close_take(stroke)
+	var layer := pool.by_id(stroke.layer_id)
+	if layer != null:
+		layer.settle(stroke)
+		_send_gestures()
+	changed.emit()
+
+
+## Lo que se estuviera pintando no era un trazo.
+func cancel_drawing() -> void:
+	if is_drawing():
+		_close_take(null)
+	if drawing != null:
+		var stroke := drawing
+		drawing = null
+		_sound_due = false
+		discard(stroke)
+	landscape.cancel()
+
+
+## Lo grabado de este contacto vale si ha dejado algo que se pueda deshacer.
+func _close_take(result: Object) -> void:
+	if tape != null:
+		tape.close(result)
+
+
+# --- Trazos y capas ---------------------------------------------------------------------
+
+
+## Los campos que siente un trazo con esas copias.
+func field_group(fold: int, center: Vector2) -> FieldGroup:
+	if fold < 2:
+		return field_groups[0]
+	var last := field_groups[-1]
+	var same: FieldGroup = null
+	for group in field_groups:
+		if group.fold == fold:
+			same = group
+			if group.center == center:
+				return group
+	var first := last.first + last.fold
+	if first + fold > ForceField.MAX_FIELDS: # Solo tras cambiar varias veces el tamaño de la ventana sin limpiar
+		return same if same != null else field_groups[0]
+	field_groups.append(FieldGroup.new(fold, center, first))
+	field_groups[-1].follow(field)
+	return field_groups[-1]
+
+
+## Las cintas que hay a la vista: cada trazo cuenta con sus copias.
+func ribbons() -> int:
+	var count := 0
+	for stroke in strokes:
+		count += stroke.copies.size()
+	return count
+
+
+## Une el trazo a la capa cercana de su papel o le abre una nueva. Decide el punto donde
+## empezó, lo único que se sabe al apoyar el lápiz.
+func _start_sound(stroke: MusicalStroke) -> void:
+	var role := stroke.role
+	var reach := JOIN_DISTANCE * get_viewport_rect().size.x
+	var layer := pool.find(role, stroke.points[0], reach)
+	if layer != null:
+		stroke.start_from_rest()
+		layer.join(stroke)
+		audio.touch_layer(layer.id)
+	else:
+		layer = pool.open(role)
+		if not audio.add_stroke(layer.id, role, stroke.pan):
+			pool.layers.erase(layer)
+			return
+		layer.start_with(stroke)
+	_send_masks() # Un trazo nuevo está entero: lo callado de su capa vuelve
+	_update_layer(layer, 0.0)
+
+
+func discard(stroke: MusicalStroke) -> void:
+	history.erase(stroke)
+	_silence(stroke)
+	_send_gestures()
+	stroke.fade_out()
+	discarded.emit(stroke)
+
+
+## La capa solo se apaga con su última pincelada.
+func _silence(stroke: MusicalStroke) -> void:
+	var layer := pool.by_id(stroke.layer_id)
+	if layer != null:
+		layer.strokes.erase(stroke)
+		if layer.strokes.is_empty():
+			pool.layers.erase(layer)
+			sent_shapes.erase(layer.id)
+			sent_masks.erase(layer.id)
+			audio.remove_stroke(layer.id)
+
+
+## Manda al motor la forma de las capas que han cambiado y los tramos que les ha quitado la goma. Todo es del
+## ancla menos la densidad, que depende de cuántas pinceladas la acompañan.
+func _send_gestures() -> void:
+	for layer in pool.layers:
+		if layer.gesture == null:
+			continue
+		var shape := layer.shape()
+		if sent_shapes.get(layer.id) != shape:
+			sent_shapes[layer.id] = shape
+			audio.callv("set_layer_gesture", [layer.id] + shape)
+	_send_masks()
+
+
+func _send_masks() -> void:
+	for layer in pool.layers:
+		var mask := layer.mask()
+		if sent_masks.get(layer.id, AudioLayer.WHOLE) != mask:
+			sent_masks[layer.id] = mask
+			audio.set_layer_mask(layer.id, mask)
+
+
+func _update_layer(layer: AudioLayer, delta: float) -> void:
+	layer.update(delta, _fields)
+	var modulation := layer.modulation
+	var role := layer.role
+	# El motor acota a [0, 1].
+	audio.update_layer_modulation(layer.id,
+			RoleSound.cutoff_at(role, modulation.opening),
+			MusicalStroke.REST_REVERB + modulation.reverb * RoleSound.REVERB_GAIN[role],
+			modulation.expression,
+			modulation.tremolo * RoleSound.TREMOLO_GAIN[role],
+			modulation.wobble * RoleSound.WOBBLE_GAIN[role])
+	audio.set_layer_sends(layer.id, modulation.sends.x, modulation.sends.y, modulation.sends.z)
+	audio.set_layer_pan(layer.id, layer.pan, layer.spread)
+
+
+func upload_fields() -> void:
+	var shapes := PackedVector4Array()
+	var drags := PackedVector2Array()
+	shapes.resize(ForceField.MAX_FIELDS)
+	drags.resize(ForceField.MAX_FIELDS)
+	for group in field_groups:
+		group.follow(field)
+		for k in group.fold:
+			var at := group.positions[k]
+			shapes[group.first + k] = Vector4(at.x, at.y, field.radius, field.strength)
+			drags[group.first + k] = group.drags[k]
+	for paint in materials:
+		paint.set_shader_parameter("field_shape", shapes)
+		paint.set_shader_parameter("field_drag", drags)
+
+
+# --- Deshacer -----------------------------------------------------------------------------
+
+
+func undo() -> void:
+	_let_go() # Lo que siga borrando este contacto ya no tendría vuelta atrás
+	if is_drawing():
+		cancel_drawing()
+	elif not history.is_empty():
+		var last: Object = history.back()
+		if tape != null:
+			tape.undo(last)
+		if last is Erasure:
+			history.pop_back()
+			_restore(last)
+		elif last is Shading:
+			history.pop_back()
+			_unshade(last)
+		elif last is LandShape:
+			history.pop_back()
+			landscape.remove(last)
+			landscape.forget(last)
+		else:
+			strokes.erase(last)
+			discard(last)
+	changed.emit()
+
+
+## Vuelve a cuando el historial tenía `depth` cosas, sin rehacer nada: es deshacer hasta ahí.
+func rewind(depth: int) -> void:
+	push(false)
+	_let_go()
+	cancel_drawing()
+	while history.size() > depth:
+		undo()
+
+
+## La goma o el matiz del contacto en curso acaban aquí.
+func _let_go() -> void:
+	if erasing or shading != null:
+		_close_take(erasure if erasing else _shading_done())
+	erasing = false
+	shading = null
+
+
+## La papelera: deja limpio el paisaje (`land`) o la música. Es una pasada de goma que se lo lleva todo, así que Deshacer lo
+## devuelve de una vez. False si ya no había nada.
+func wipe(land: bool) -> bool:
+	_let_go()
+	finish_drawing()
+	erasure = null
+	if tape != null:
+		tape.begin(Tape.Kind.WIPE, false, {land = land})
+	if land:
+		for shape: LandShape in landscape.shapes.duplicate():
+			open_erasure()
+			erasure.shapes.append(shape)
+			erasure.shape_places.append(landscape.remove(shape))
+	else:
+		for stroke: MusicalStroke in strokes.duplicate():
+			erase_stroke(stroke)
+	_close_take(erasure)
+	if erasure == null:
+		return false
+	erasure = null
+	_erased_something()
+	return true
+
+
+## Como wipe(), pero lo suelta todo para siempre, con su historial y lo que se esté dibujando. No tiene botón: lo usan
+## los tests para empezar de cero.
+func clear(land: bool) -> void:
+	_let_go()
+	if land:
+		_clear_land()
+	else:
+		_clear_music()
+	if tape != null and is_blank():
+		tape.forget_drawing()
+
+
+func _clear_music() -> void:
+	if drawing != null:
+		strokes.append(drawing)
+		drawing = null
+	audio.clear_strokes()
+	for stroke in strokes:
+		stroke.fade_out()
+	for entry: Object in history:
+		if entry is Erasure:
+			for stroke: MusicalStroke in entry.strokes:
+				stroke.fade_out()
+			entry.strokes.clear()
+			entry.cuts.clear()
+	strokes.clear()
+	field_groups.resize(1)
+	pool.layers.clear()
+	sent_shapes.clear()
+	sent_masks.clear()
+	history = history.filter(func(entry: Object) -> bool:
+			return entry is LandShape or entry is Erasure and not entry.shapes.is_empty())
+
+
+func _clear_land() -> void:
+	landscape.cancel()
+	for shape: LandShape in landscape.shapes.duplicate():
+		landscape.remove(shape)
+		landscape.forget(shape)
+	for entry: Object in history:
+		if entry is Erasure:
+			for shape: LandShape in entry.shapes:
+				landscape.forget(shape)
+			entry.shapes.clear()
+	history = history.filter(func(entry: Object) -> bool:
+			return not entry is LandShape and not (entry is Erasure and not entry.has_music()))
+
+
+# --- Goma ------------------------------------------------------------------------------
+
+
+## Apoya la goma, que borra la capa en la que se está (`on_land`: el paisaje) o, si está vacía, la otra. Se decide aquí: una
+## pasada que acaba con los trazos no debe seguir con el paisaje.
+func begin_erase(pos: Vector2, radius: float, on_land: bool) -> void:
+	erasing = true
+	erasure = null
+	_erasing_land = has_land() if has_music() != has_land() else on_land
+	_eraser_pos = pos
+	_eraser_path = 0.0
+	_since_shape = INF
+	if tape != null:
+		tape.begin(Tape.Kind.ERASE, false, {land = on_land})
+	erase_to(pos, radius)
+
+
+## Recorre lo que hay entre dos muestras del lápiz: por deprisa que vaya, no se salta nada.
+func erase_to(pos: Vector2, radius: float) -> void:
+	if tape != null:
+		tape.sample(pos, radius)
+	_eraser_radius = radius
+	var steps := maxi(ceili(_eraser_pos.distance_to(pos) / ERASE_STEP), 1)
+	var erased := false
+	for i in range(1, steps + 1):
+		var at := _eraser_pos.lerp(pos, float(i) / steps)
+		_since_shape += _eraser_pos.distance_to(pos) / steps
+		if _erase_shape(at) if _erasing_land else _erase_music(at):
+			erased = true
+	_eraser_path += _eraser_pos.distance_to(pos)
+	_eraser_pos = pos
+	if erased:
+		_erased_something()
+
+
+## Un toque suelto que no ha encontrado nada en su capa borra lo que haya debajo en la otra.
+func end_erase() -> void:
+	if not erasing:
+		return
+	erasing = false
+	if erasure == null and _eraser_path < TAP_DISTANCE:
+		_since_shape = INF
+		if _erase_music(_eraser_pos) or _erase_shape(_eraser_pos):
+			_erased_something()
+	_close_take(erasure)
+
+
+## De los trazos se va el trozo que toca, con sus matices; un trazo entero, solo cuando no queda nada de él.
+func _erase_music(at: Vector2) -> bool:
+	var erased := false
+	var whole := false
+	for stroke: MusicalStroke in strokes.duplicate():
+		var before := stroke.gone
+		if stroke.cut(at, _eraser_radius, not background.is_night()):
+			open_erasure()
+			if not erasure.cuts.has(stroke):
+				erasure.cuts[stroke] = before
+			if stroke.is_gone():
+				erase_stroke(stroke)
+				whole = true
+			erased = true
+	if whole:
+		erased_whole.emit(at)
+	return erased
+
+
+func _erase_shape(at: Vector2) -> bool:
+	if _since_shape < SHAPE_PAUSE:
+		return false
+	var shape := landscape.shape_at(at, _eraser_radius)
+	if shape == null:
+		return false
+	_since_shape = 0.0
+	open_erasure()
+	erasure.shapes.append(shape)
+	erasure.shape_places.append(landscape.remove(shape))
+	erased_whole.emit(at)
+	return true
+
+
+func _erased_something() -> void:
+	_send_gestures()
+	_forget_oldest()
+	changed.emit()
+
+
+func open_erasure() -> void:
+	if erasure == null:
+		erasure = Erasure.new()
+		history.append(erasure)
+
+
+func erase_stroke(stroke: MusicalStroke) -> void:
+	open_erasure()
+	var layer := pool.by_id(stroke.layer_id)
+	erasure.strokes.append(stroke)
+	erasure.layers.append(layer)
+	erasure.places.append(strokes.find(stroke))
+	erasure.turns.append(layer.strokes.find(stroke) if layer != null else 0)
+	strokes.erase(stroke)
+	_silence(stroke)
+	stroke.erase()
+
+
+## Devuelve lo que borró una pasada a su sitio; los trazos, con la capa que tenían.
+func _restore(erasure: Erasure) -> void:
+	for i in range(erasure.shapes.size() - 1, -1, -1):
+		landscape.insert(erasure.shapes[i], erasure.shape_places[i])
+	for stroke: MusicalStroke in erasure.cuts:
+		stroke.show_only(erasure.cuts[stroke])
+	var reopened: Array[AudioLayer] = []
+	var woken: Array[AudioLayer] = [] # Un aviso por capa, no por trazo: en la cola del audio caben 64
+	for i in range(erasure.strokes.size() - 1, -1, -1):
+		var stroke := erasure.strokes[i]
+		var layer := erasure.layers[i]
+		strokes.insert(erasure.places[i], stroke)
+		stroke.restore(dressed().palette, dressed().ink)
+		stroke.layer_id = -1
+		if layer == null:
+			continue
+		if layer in pool.layers:
+			if layer not in woken:
+				audio.touch_layer(layer.id)
+				woken.append(layer)
+		elif not pool.reopen(layer):
+			continue
+		elif not audio.add_stroke(layer.id, layer.role, stroke.pan):
+			pool.layers.erase(layer)
+			continue
+		else:
+			reopened.append(layer)
+			woken.append(layer)
+		layer.strokes.insert(mini(erasure.turns[i], layer.strokes.size()), stroke)
+		stroke.layer_id = layer.id
+	for layer in reopened: # Ya con todos los suyos: vuelven a su sitio, sin deslizarse hasta él
+		layer.place()
+	for layer in woken:
+		_update_layer(layer, 0.0)
+	_send_gestures()
+
+
+## Los borrados hace mucho se liberan y dejan de poder recuperarse.
+func _forget_oldest() -> void:
+	if pace != MusicalStroke.Pace.LIVE:
+		return
+	var erasures := history.filter(func(entry: Object) -> bool: return entry is Erasure)
+	var kept := 0
+	for erasure: Erasure in erasures:
+		kept += erasure.strokes.size() + erasure.shapes.size()
+	while kept > MAX_ERASED and erasures.size() > 1:
+		var oldest: Erasure = erasures.pop_front()
+		history.erase(oldest)
+		for stroke in oldest.strokes:
+			history.erase(stroke)
+			stroke.fade_out()
+		for shape in oldest.shapes:
+			history.erase(shape)
+			landscape.forget(shape)
+		_forget_shading(oldest.strokes)
+		kept -= oldest.strokes.size() + oldest.shapes.size()
+
+
+# --- Matices ----------------------------------------------------------------------
+
+
+## Apoya el pincel de un matiz o, con `lifting`, la goma que solo se lleva ese: el trazo y los demás se quedan.
+func begin_shade(kind: int, lifting: bool, pos: Vector2, pressure: float, radius: float) -> void:
+	shading = Shading.new()
+	_shade = kind
+	_lifting = lifting
+	_shade_pos = pos
+	if tape != null:
+		tape.begin(Tape.Kind.SHADE, false, {shade = kind, lifting = lifting})
+	shade_to(pos, pressure, radius)
+
+
+## Lo pasa por los trazos que haya entre dos muestras del lápiz.
+func shade_to(pos: Vector2, pressure: float, radius: float) -> void:
+	if tape != null:
+		tape.sample(pos, pressure, radius)
+	var in_ink := not background.is_night()
+	var steps := maxi(ceili(_shade_pos.distance_to(pos) / SHADE_STEP), 1)
+	for i in range(1, steps + 1):
+		var at := _shade_pos.lerp(pos, float(i) / steps)
+		for stroke in strokes:
+			var before := stroke.shades
+			var touched := (stroke.lift_shade(_shade, at, radius, in_ink) if _lifting
+					else stroke.paint_shade(_shade, at, radius, pressure, in_ink))
+			if touched and not shading.before.has(stroke):
+				shading.before[stroke] = before
+	_shade_pos = pos
+	if not shading.before.is_empty() and not history.has(shading):
+		history.append(shading)
+		changed.emit()
+
+
+## False si no ha encontrado ningún trazo.
+func end_shade() -> bool:
+	var done := _shading_done()
+	_close_take(done)
+	shading = null
+	return done != null
+
+
+func _shading_done() -> Shading:
+	return shading if shading != null and not shading.before.is_empty() else null
+
+
+## El lápiz se había apoyado del revés: lo que ha pintado no cuenta.
+func revert_shading() -> void:
+	if shading == null:
+		return
+	_close_take(null)
+	history.erase(shading)
+	_unshade(shading)
+	shading = null
+
+
+func _unshade(shading: Shading) -> void:
+	for stroke: MusicalStroke in shading.before:
+		stroke.show_shades(shading.before[stroke])
+
+
+## Estos trazos ya no volverán: tampoco sus matices.
+func _forget_shading(strokes: Array[MusicalStroke]) -> void:
+	for entry: Object in history:
+		if entry is Shading:
+			for stroke in strokes:
+				entry.before.erase(stroke)
+	history = history.filter(func(entry: Object) -> bool: return not entry is Shading or not entry.before.is_empty())

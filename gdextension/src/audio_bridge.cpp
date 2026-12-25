@@ -1,5 +1,8 @@
 #include "audio_bridge.h"
 
+#include <algorithm>
+#include <utility>
+
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/error_macros.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
@@ -8,12 +11,18 @@
 #include "chroma/demo_layers.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
+#include "layer_orders.h"
 
 using namespace godot;
 
 namespace {
 constexpr std::uint32_t kIdBits = 16;
 constexpr std::uint32_t kIdMask = (1u << kIdBits) - 1;
+
+std::filesystem::path to_path(const String& path) {
+    const CharString utf8 = path.utf8();
+    return reinterpret_cast<const char8_t*>(utf8.get_data());
+}
 } // namespace
 
 AudioBridge::AudioBridge() : audio_(std::make_unique<chroma::AudioDevice>()) {
@@ -63,15 +72,7 @@ void AudioBridge::touch_layer(int layer_id) {
 void AudioBridge::set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice) {
     ERR_FAIL_INDEX_MSG(tone, 4, "El color no existe.");
     ERR_FAIL_INDEX_MSG(voicing, 4, "La forma del acorde no existe.");
-    chroma::LayerGesture gesture;
-    gesture.register_shift = register_shift;
-    gesture.density = gesture_density;
-    gesture.held = held;
-    gesture.cycle_beats = cycle_beats;
-    gesture.tone = static_cast<chroma::Tone>(tone);
-    gesture.voicing = static_cast<chroma::Voicing>(voicing);
-    gesture.mirror_voice = mirror_voice;
-    ERR_FAIL_COND_MSG(!audio_->set_layer_gesture(layer_id, gesture),
+    ERR_FAIL_COND_MSG(!audio_->set_layer_gesture(layer_id, make_gesture(register_shift, gesture_density, held, cycle_beats, tone, voicing, mirror_voice)),
                       "La capa no existe o la cola de audio esta llena.");
 }
 
@@ -87,8 +88,7 @@ void AudioBridge::clear_strokes() {
 void AudioBridge::set_layer_pan(int layer_id, float pan, float spread) {
     chroma::LayerModulation* modulation = audio_->modulation(layer_id);
     ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
-    modulation->pan.store(pan, std::memory_order_relaxed);
-    modulation->spread.store(spread, std::memory_order_relaxed);
+    write_pan(*modulation, pan, spread);
 }
 
 void AudioBridge::remove_stroke(int layer_id) {
@@ -100,25 +100,21 @@ void AudioBridge::update_layer_modulation(int layer_id, float cutoff, float reve
                                           float expression, float tremolo, float pitch_wobble) {
     chroma::LayerModulation* modulation = audio_->modulation(layer_id);
     ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
-    modulation->filter_cutoff.store(cutoff, std::memory_order_relaxed);
-    modulation->reverb_send.store(reverb_send, std::memory_order_relaxed);
-    modulation->expression.store(expression, std::memory_order_relaxed);
-    modulation->tremolo.store(tremolo, std::memory_order_relaxed);
-    modulation->pitch_wobble.store(pitch_wobble, std::memory_order_relaxed);
+    write_modulation(*modulation, cutoff, reverb_send, expression, tremolo, pitch_wobble);
 }
 
 void AudioBridge::set_layer_sends(int layer_id, float water, float echo, float breeze) {
     chroma::LayerModulation* modulation = audio_->modulation(layer_id);
     ERR_FAIL_NULL_MSG(modulation, "La capa no existe.");
-    modulation->send_water.store(water, std::memory_order_relaxed);
-    modulation->send_echo.store(echo, std::memory_order_relaxed);
-    modulation->send_breeze.store(breeze, std::memory_order_relaxed);
+    write_sends(*modulation, water, echo, breeze);
 }
 
 void AudioBridge::set_instrument_level(int role, float level) {
     ERR_FAIL_INDEX_MSG(role, chroma::kRoleCount, "El instrumento no existe.");
     audio_->set_instrument_level(chroma::role_layer(role).instrument, level);
 }
+
+std::int64_t AudioBridge::get_variation_seed() const { return audio_->variation_seed(); }
 
 double AudioBridge::get_clock_beat() const {
     return audio_->feedback().beat_position.load(std::memory_order_relaxed);
@@ -135,26 +131,28 @@ PackedFloat32Array AudioBridge::get_layer_levels() const {
 
 const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene) {
     Dictionary info;
-    info["id"] = static_cast<int>(scenes_.size());
+    info["id"] = static_cast<int>(scenes_->size());
     info["name"] = String::utf8(spec.name.c_str());
     info["minor"] = spec.mode == chroma::Mode::AMinor;
     info["chords"] = static_cast<int>(spec.steps.size());
+    info["bpm"] = scene.bpm;
+    info["beats"] = chroma::piece_beats(scene); // Lo que dura la pieza, como al exportarla
     PackedInt32Array form;
     for (std::size_t i = 0; i < scene.harmony.order_size(); ++i) form.push_back(scene.harmony.span(i).section);
     info["form"] = form;
-    scenes_.push_back({scene, info});
-    return scenes_.back().info;
+    scenes_->push_back({scene, info});
+    return scenes_->back().info;
 }
 
 TypedArray<Dictionary> AudioBridge::get_scenes() const {
     TypedArray<Dictionary> list;
-    for (const SceneEntry& entry : scenes_) list.push_back(entry.info);
+    for (const SceneEntry& entry : *scenes_) list.push_back(entry.info);
     return list;
 }
 
 Dictionary AudioBridge::load_scene(const String& text) {
     std::string error = "demasiadas escenas";
-    if (scenes_.size() <= kIdMask) {
+    if (scenes_->size() <= kIdMask) {
         const auto spec = chroma::parse_scene(text.utf8().get_data(), error);
         const auto scene = spec ? chroma::arrange_scene(*spec, error) : std::nullopt;
         if (scene) return keep_scene(*spec, *scene);
@@ -164,8 +162,8 @@ Dictionary AudioBridge::load_scene(const String& text) {
 }
 
 bool AudioBridge::set_scene(int id) {
-    ERR_FAIL_INDEX_V_MSG(id, static_cast<int>(scenes_.size()), false, "La escena no existe.");
-    chroma::Scene& scene = scenes_[static_cast<std::size_t>(id)].scene;
+    ERR_FAIL_INDEX_V_MSG(id, static_cast<int>(scenes_->size()), false, "La escena no existe.");
+    chroma::Scene& scene = (*scenes_)[static_cast<std::size_t>(id)].scene;
     scene.tag = (((requested_tag_ >> kIdBits) + 1) << kIdBits) | static_cast<std::uint32_t>(id);
     ERR_FAIL_COND_V_MSG(!audio_->set_scene(scene), false, "La cola de audio esta llena: orden descartada.");
     requested_tag_ = scene.tag;
@@ -184,14 +182,13 @@ int AudioBridge::get_pending_scene() const {
 int AudioBridge::get_section() const {
     const chroma::EngineFeedback& feedback = audio_->feedback();
     const std::uint32_t id = feedback.scene_tag.load(std::memory_order_acquire) & kIdMask; // Antes que el beat
-    return scenes_[id].scene.harmony.span_at(feedback.scene_beat.load(std::memory_order_relaxed)).section;
+    return (*scenes_)[id].scene.harmony.span_at(feedback.scene_beat.load(std::memory_order_relaxed)).section;
 }
 
 bool AudioBridge::start_export(const String& path) {
-    chroma::Score score = audio_->snapshot(scenes_[static_cast<std::size_t>(get_active_scene())].scene);
+    chroma::Score score = audio_->snapshot((*scenes_)[static_cast<std::size_t>(get_active_scene())].scene);
     if (score.layers.empty()) return false;
-    const CharString utf8 = path.utf8();
-    return export_.start(std::move(score), std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.get_data())));
+    return export_.start(std::move(score), to_path(path));
 }
 
 void AudioBridge::cancel_export() { export_.cancel(); }
@@ -199,6 +196,64 @@ void AudioBridge::cancel_export() { export_.cancel(); }
 int AudioBridge::get_export_state() const { return static_cast<int>(export_.state()); }
 
 float AudioBridge::get_export_progress() const { return export_.progress(); }
+
+ScoreBridge* AudioBridge::new_score() const {
+    ScoreBridge* const score = memnew(ScoreBridge);
+    score->setup(scenes_, audio_->variation_seed());
+    return score;
+}
+
+bool AudioBridge::open_replay(const ScoreBridge* score) {
+    ERR_FAIL_NULL_V(score, false);
+    const auto before = std::exchange(replay_, std::make_shared<chroma::ReplaySound>(score->score(), audio_->sample_rate(), score->get_duration()));
+    audio_->open_replay(replay_);
+    if (before) before->cancel();
+    return true;
+}
+
+void AudioBridge::close_replay() {
+    if (!replay_) return;
+    audio_->close_replay();
+    replay_->cancel();
+    replay_.reset();
+}
+
+void AudioBridge::play_replay(bool playing) { audio_->play_replay(playing); }
+
+void AudioBridge::seek_replay(double seconds) { audio_->seek_replay(seconds); }
+
+double AudioBridge::get_replay_time() const { return audio_->replay_seconds(); }
+
+double AudioBridge::get_replay_ready() const { return replay_ ? static_cast<double>(replay_->ready()) / replay_->sample_rate() : 0.0; }
+
+PackedFloat32Array AudioBridge::get_replay_levels(double seconds) const {
+    PackedFloat32Array out;
+    out.resize(static_cast<std::int64_t>(chroma::kLayerCount));
+    const auto step = static_cast<std::uint64_t>(std::max(seconds, 0.0) * chroma::ReplaySound::kStepsPerSecond + 1.0e-6);
+    const chroma::ReplaySound::Levels levels = replay_ ? replay_->levels(step) : chroma::ReplaySound::Levels{};
+    std::copy(levels.begin(), levels.end(), out.ptrw());
+    return out;
+}
+
+bool AudioBridge::can_write_video() const { return chroma::can_write_video(); }
+
+bool AudioBridge::start_video(const ScoreBridge* score, const String& path, int width, int height) {
+    ERR_FAIL_NULL_V(score, false);
+    if (width < 0 || height < 0) return false;
+    return video_.start(score->score(), to_path(path), {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), chroma::ReplaySound::kStepsPerSecond});
+}
+
+bool AudioBridge::has_video_room() const { return video_.has_room(); }
+
+bool AudioBridge::push_video_frame(const PackedByteArray& rgba) { return video_.push_frame(rgba.ptr(), static_cast<std::size_t>(rgba.size())); }
+
+void AudioBridge::finish_video() { video_.finish(); }
+
+void AudioBridge::cancel_video() { video_.cancel(); }
+
+int AudioBridge::get_video_state() const { return static_cast<int>(video_.state()); }
+
+float AudioBridge::get_video_progress() const { return video_.progress(); }
 
 void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("start_audio"), &AudioBridge::start_audio);
@@ -225,6 +280,23 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("cancel_export"), &AudioBridge::cancel_export);
     ClassDB::bind_method(D_METHOD("get_export_state"), &AudioBridge::get_export_state);
     ClassDB::bind_method(D_METHOD("get_export_progress"), &AudioBridge::get_export_progress);
+    ClassDB::bind_method(D_METHOD("new_score"), &AudioBridge::new_score);
+    ClassDB::bind_method(D_METHOD("open_replay", "score"), &AudioBridge::open_replay);
+    ClassDB::bind_method(D_METHOD("close_replay"), &AudioBridge::close_replay);
+    ClassDB::bind_method(D_METHOD("play_replay", "playing"), &AudioBridge::play_replay);
+    ClassDB::bind_method(D_METHOD("seek_replay", "seconds"), &AudioBridge::seek_replay);
+    ClassDB::bind_method(D_METHOD("get_replay_time"), &AudioBridge::get_replay_time);
+    ClassDB::bind_method(D_METHOD("get_replay_ready"), &AudioBridge::get_replay_ready);
+    ClassDB::bind_method(D_METHOD("get_replay_levels", "seconds"), &AudioBridge::get_replay_levels);
+    ClassDB::bind_method(D_METHOD("can_write_video"), &AudioBridge::can_write_video);
+    ClassDB::bind_method(D_METHOD("start_video", "score", "path", "width", "height"), &AudioBridge::start_video);
+    ClassDB::bind_method(D_METHOD("has_video_room"), &AudioBridge::has_video_room);
+    ClassDB::bind_method(D_METHOD("push_video_frame", "rgba"), &AudioBridge::push_video_frame);
+    ClassDB::bind_method(D_METHOD("finish_video"), &AudioBridge::finish_video);
+    ClassDB::bind_method(D_METHOD("cancel_video"), &AudioBridge::cancel_video);
+    ClassDB::bind_method(D_METHOD("get_video_state"), &AudioBridge::get_video_state);
+    ClassDB::bind_method(D_METHOD("get_video_progress"), &AudioBridge::get_video_progress);
+    ClassDB::bind_method(D_METHOD("get_variation_seed"), &AudioBridge::get_variation_seed);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);

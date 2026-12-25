@@ -68,6 +68,7 @@ public:
     // Escribe hasta `frames` y devuelve cuántos; menos de los pedidos, o 0, al terminar.
     std::uint32_t render(float* interleaved_stereo, std::uint32_t frames);
     float progress() const noexcept; // [0, 1]
+    const EngineFeedback& feedback() const noexcept { return engine_->feedback(); } // Tras el último bloque
 
 private:
     void apply(const ScoreEvent& event);

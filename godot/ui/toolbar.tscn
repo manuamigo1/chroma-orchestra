@@ -47,6 +47,13 @@ layout_mode = 2
 script = ExtResource("2")
 icon_kind = 0
 
+[node name="ReplayButton" type="Button" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(42, 42)
+layout_mode = 2
+script = ExtResource("2")
+icon_kind = 30
+
 [node name="SoundButton" type="Button" parent="Row"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(42, 42)

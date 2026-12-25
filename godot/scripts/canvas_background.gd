@@ -40,6 +40,11 @@ var tint := 0 ## Color de la hoja en «Papel»: un índice de Papers.TINTS
 var wave := 1.0 ## Avance de la entrada, en [0, 1]
 var section := 0 ## La que suena: en la B, el mismo sitio se ve a otra hora. Los trazos no cambian
 var hour := 0.0 ## La luz, de 0 (la A) a 1 (la B)
+var asleep := false: ## No se ve: que no gaste
+	set(value):
+		asleep = value
+		if is_node_ready():
+			_show_wave()
 var landscape := Landscape.new()
 var night_stage := SubViewport.new() ## El mundo de noche, con su Bloom
 var night_sheet := ColorRect.new() ## Lo enseña por encima del papel; va en el lienzo, tras los trazos
@@ -53,7 +58,9 @@ var _slots: Array[Slot] = [Slot.new(), Slot.new()]
 var _front := 0
 var _day := ColorRect.new()
 var _night := ColorRect.new()
-var _size := Vector2.ONE # px
+var _lit := WorldEnvironment.new()
+var _size := Vector2.ONE # px del lienzo
+var _detail := 1.0 # Píxeles de verdad por cada uno: más de 1 en el vídeo
 
 
 func _ready() -> void:
@@ -77,9 +84,9 @@ func _ready() -> void:
 	night_stage.canvas_cull_mask = LIGHT_LAYER
 	night_stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(night_stage)
-	var lit := WorldEnvironment.new()
-	lit.environment = environment
-	night_stage.add_child(lit)
+	night_stage.size_2d_override_stretch = true
+	_lit.environment = environment
+	night_stage.add_child(_lit)
 	var behind := CanvasLayer.new()
 	behind.layer = -1
 	night_stage.add_child(behind)
@@ -95,6 +102,11 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_fit)
 	_fit()
 	_show_wave()
+
+
+## Por dónde va lo que se mueve solo: nubes, reflejos y brasas.
+func start_clock(seconds: float) -> void:
+	_clock = seconds
 
 
 func is_night() -> bool:
@@ -209,14 +221,14 @@ func _show_wave() -> void:
 	var any_night := maxf(night_before, night_after) > 0.0
 	_day.visible = paper >= 0 and minf(night_before, night_after) < 1.0
 	night_sheet.visible = any_night
-	night_stage.render_target_update_mode = SubViewport.UPDATE_ALWAYS if any_night else SubViewport.UPDATE_DISABLED
+	night_stage.render_target_update_mode = SubViewport.UPDATE_ALWAYS if any_night and not asleep else SubViewport.UPDATE_DISABLED
 
 
 ## Un fondo de día se pinta aquí, una vez. El de noche se seguirá calculando en update().
 func _paint(slot: Slot) -> void:
 	var shown := Papers.at(slot.paper)
 	slot.stage.use_hdr_2d = shown.night # Con 8 bits, unos tonos tan oscuros saldrían a bandas
-	slot.stage.size = Vector2i((_size * (NIGHT_DETAIL if shown.night else 1.0)).ceil())
+	slot.stage.size = Vector2i((_size * _detail * (NIGHT_DETAIL if shown.night else 1.0)).ceil())
 	slot.view.size = slot.stage.size
 	var paint := _new_material(load(shown.shader_path))
 	if shown.night:
@@ -241,11 +253,31 @@ func _fit() -> void:
 	for sheet: ColorRect in [_day, _night, night_sheet]:
 		sheet.size = _size
 		sheet.material.set_shader_parameter("size", _size)
-	night_stage.size = Vector2i(_size.ceil())
-	landscape.resize(_size)
+	var stage := get_viewport() as SubViewport
+	_detail = stage.size.x / _size.x if stage != null else 1.0
+	night_stage.size = Vector2i(_size.ceil()) if _detail == 1.0 else stage.size
+	night_stage.size_2d_override = Vector2i.ZERO if _detail == 1.0 else Vector2i(_size.round())
+	_lit.environment = environment if _detail == 1.0 else _spread_glow(_detail)
+	landscape.resize(_size, _detail)
 	for slot in _slots:
 		if slot.paper >= 0:
 			_paint(slot)
+
+
+## El mismo Bloom con más píxeles: cada nivel abarca el doble que el anterior, así que se corre lo que haga falta.
+func _spread_glow(detail: float) -> Environment:
+	var spread: Environment = environment.duplicate()
+	var shift := log(detail) / log(2.0)
+	for level in 7:
+		var from := level - shift
+		var low := floori(from)
+		var share := from - low
+		var weight := 0.0
+		for part: Array in [[low, 1.0 - share], [low + 1, share]]:
+			if part[0] >= 0 and part[0] < 7:
+				weight += part[1] * environment.get_glow_level(part[0])
+		spread.set_glow_level(level, weight)
+	return spread
 
 
 static func _new_material(shader: Shader) -> ShaderMaterial:

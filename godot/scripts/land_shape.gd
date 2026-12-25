@@ -25,7 +25,7 @@ const FLANK := 0.34 # Lo que se abre la falda de una colina, por px de altura
 
 var tool := Tool.BLOT
 var color := 0 ## Su sitio en la caja del paisaje (Papers.Paper.land)
-var seed_value := randf() * 50.0
+var seed_value := 0.0
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 var copies: Array[Transform2D] ## Dónde se repite; ella es la primera

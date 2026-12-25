@@ -4,8 +4,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <random>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "chroma/spsc_queue.h"
@@ -60,6 +62,12 @@ std::uint32_t choose_sample_rate(const ma_device_info& info) {
     return native == 0 || native > kMaxSampleRate ? kPreferredSampleRate : native;
 }
 
+// Un punto de lectura de la repetición, con su rampa.
+struct ReplayHead {
+    std::uint64_t at = 0;
+    float gain = 0.0f;
+};
+
 } // namespace
 
 struct AudioDevice::Impl {
@@ -90,6 +98,18 @@ struct AudioDevice::Impl {
     std::atomic<bool> muted{false};
     float mute_gain = 1.0f; // Solo del hilo de audio
     float mute_step = static_cast<float>(1.0 / (kMuteSeconds * kPreferredSampleRate));
+
+    // Repetición. `replay` la mantiene viva; el hilo de audio publica en `replay_held` la que está leyendo.
+    std::shared_ptr<const ReplaySound> replay, retired;
+    std::atomic<const ReplaySound*> replay_wanted{nullptr};
+    std::atomic<const ReplaySound*> replay_held{nullptr};
+    std::atomic<bool> replay_playing{false};
+    std::atomic<std::uint64_t> replay_target{0}; // Turno del salto (16 bits) y muestra (48): un solo valor, siempre coherente
+    std::atomic<std::uint64_t> replay_jumped{0}; // El último salto atendido
+    std::atomic<std::uint64_t> replay_at{0};
+    ReplayHead head, leaving; // Solo del hilo de audio: el que suena y el que se apaga tras un salto
+    float live_gain = 1.0f;
+    float replay_step = static_cast<float>(1.0 / (kReplayFadeSeconds * kPreferredSampleRate));
 
     // Sin preparar, el motor no tiene líneas de retardo y no se puede procesar.
     Impl() {
@@ -139,6 +159,11 @@ struct AudioDevice::Impl {
         return false;
     }
 
+    void process_replay(float* out, std::uint32_t frames, const ReplaySound& sound, bool stays) noexcept;
+    void retire(std::shared_ptr<const ReplaySound> sound, bool running);
+    // El motor o la repetición, y el paso de uno a otra.
+    void process(float* out, std::uint32_t frames) noexcept;
+
     void close() {
         if (!open) return;
         if (ma_device_is_started(&device)) {
@@ -152,6 +177,8 @@ struct AudioDevice::Impl {
         ma_device_uninit(&device); // Espera a que termine el hilo de audio
         ma_context_uninit(&context);
         open = false;
+        replay_held = nullptr; // Ya no hay hilo de audio
+        live_gain = 1.0f;
         apply_commands();
         engine.set_playing(false);
     }
@@ -207,6 +234,7 @@ bool AudioDevice::start(AudioBackend backend) {
     s.fade_step = static_cast<float>(1.0 / (kFadeOutSeconds * s.device.sampleRate));
     s.mute_gain = s.muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
     s.mute_step = static_cast<float>(1.0 / (kMuteSeconds * s.device.sampleRate));
+    s.replay_step = static_cast<float>(1.0 / (kReplayFadeSeconds * s.device.sampleRate));
     s.open = true;
 
     result = ma_device_start(&s.device);
@@ -229,6 +257,8 @@ bool AudioDevice::set_variation(bool enabled, std::uint32_t seed) {
     impl_->seed = seed;
     return true;
 }
+
+std::uint32_t AudioDevice::variation_seed() const { return impl_->seed; }
 
 void AudioDevice::stop() { impl_->close(); }
 
@@ -388,10 +418,127 @@ Score AudioDevice::snapshot(const Scene& scene) const {
 
 const EngineFeedback& AudioDevice::feedback() const { return impl_->engine.feedback(); }
 
+std::uint32_t AudioDevice::sample_rate() const { return impl_->open ? impl_->device.sampleRate : kPreferredSampleRate; }
+
+// --- Repetición ---------------------------------------------------------------------------
+
+namespace {
+constexpr int kFrameBits = 48;
+constexpr std::uint64_t kFrameMask = (std::uint64_t{1} << kFrameBits) - 1;
+} // namespace
+
+// Espera a que el hilo de audio deje de leer la que había, unos bloques. Se guarda hasta el siguiente cambio: si justo
+// ahora la estuviera cogiendo, la soltará en su próximo bloque.
+void AudioDevice::Impl::retire(std::shared_ptr<const ReplaySound> sound, bool running) {
+    if (!sound) return;
+    const auto deadline = std::chrono::steady_clock::now() + kFadeOutTimeout;
+    while (running && replay_held.load(std::memory_order_acquire) == sound.get() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    retired = std::move(sound);
+}
+
+void AudioDevice::open_replay(std::shared_ptr<const ReplaySound> sound) {
+    Impl& s = *impl_;
+    auto before = std::exchange(s.replay, std::move(sound));
+    s.replay_playing = false;
+    seek_replay(0.0);
+    s.replay_wanted.store(s.replay.get(), std::memory_order_release);
+    s.retire(std::move(before), is_running());
+}
+
+void AudioDevice::close_replay() {
+    Impl& s = *impl_;
+    s.replay_wanted.store(nullptr, std::memory_order_release);
+    s.retire(std::move(s.replay), is_running());
+    s.replay.reset();
+}
+
+bool AudioDevice::in_replay() const { return impl_->replay_wanted.load(std::memory_order_relaxed) != nullptr; }
+
+void AudioDevice::play_replay(bool playing) { impl_->replay_playing.store(playing, std::memory_order_relaxed); }
+
+void AudioDevice::seek_replay(double seconds) {
+    Impl& s = *impl_;
+    if (!s.replay) return;
+    const auto frame = std::min(static_cast<std::uint64_t>(std::max(seconds, 0.0) * s.replay->sample_rate()), s.replay->frames());
+    const std::uint64_t turn = (s.replay_target.load(std::memory_order_relaxed) >> kFrameBits) + 1;
+    s.replay_target.store(turn << kFrameBits | (frame & kFrameMask), std::memory_order_release);
+}
+
+double AudioDevice::replay_seconds() const {
+    const Impl& s = *impl_;
+    if (!s.replay) return 0.0;
+    const std::uint64_t target = s.replay_target.load(std::memory_order_relaxed);
+    const bool arrived = s.replay_jumped.load(std::memory_order_acquire) == target;
+    return static_cast<double>(arrived ? s.replay_at.load(std::memory_order_relaxed) : target & kFrameMask) / s.replay->sample_rate();
+}
+
+void AudioDevice::Impl::process(float* out, std::uint32_t frames) noexcept {
+    const ReplaySound* const wanted = replay_wanted.load(std::memory_order_acquire);
+    const ReplaySound* const held = replay_held.load(std::memory_order_relaxed);
+    if (!wanted && !held && live_gain == 1.0f) { // Lo de siempre
+        engine.process(out, frames);
+        return;
+    }
+    if (held) {
+        process_replay(out, frames, *held, held == wanted);
+        return;
+    }
+    // El motor se apaga y se para en esa misma muestra, o vuelve a entrar desde ella.
+    const float step = wanted ? -replay_step : replay_step;
+    std::uint32_t sounding = frames;
+    if (wanted) sounding = std::min(frames, static_cast<std::uint32_t>(std::ceil(live_gain / replay_step)));
+    engine.process(out, sounding);
+    for (std::uint32_t n = 0; n < sounding; ++n) {
+        live_gain = std::clamp(live_gain + step, 0.0f, 1.0f);
+        out[2 * n] *= live_gain;
+        out[2 * n + 1] *= live_gain;
+    }
+    std::fill(out + 2 * static_cast<std::size_t>(sounding), out + 2 * static_cast<std::size_t>(frames), 0.0f);
+    if (wanted && live_gain == 0.0f) {
+        head = leaving = {};
+        replay_held.store(wanted, std::memory_order_release);
+    }
+}
+
+void AudioDevice::Impl::process_replay(float* out, std::uint32_t frames, const ReplaySound& sound, bool stays) noexcept {
+    const std::uint64_t target = replay_target.load(std::memory_order_acquire);
+    const bool playing = stays && replay_playing.load(std::memory_order_relaxed);
+    const std::uint64_t ready = sound.ready();
+    // Si se acerca a lo que aún no está escrito, se apaga a tiempo y espera ahí.
+    const auto ramp = static_cast<std::uint64_t>(std::ceil(1.0f / replay_step)) + 1;
+    const std::uint64_t edge = ready >= sound.frames() ? ready : (ready > ramp ? ready - ramp : 0);
+    bool jump = target != replay_jumped.load(std::memory_order_relaxed);
+    const auto play = [&](ReplayHead& from, bool on, float& left, float& right) {
+        from.gain = std::clamp(from.gain + (on ? replay_step : -replay_step), 0.0f, 1.0f);
+        if (from.gain == 0.0f || from.at >= ready) return;
+        float l = 0.0f, r = 0.0f;
+        sound.read(from.at++, l, r);
+        left += l * from.gain;
+        right += r * from.gain;
+    };
+    for (std::uint32_t n = 0; n < frames; ++n) {
+        if (jump && leaving.gain == 0.0f) { // Con otro salto a medio apagar, espera: son 8 ms
+            leaving = head;
+            head = {target & kFrameMask, 0.0f};
+            jump = false;
+            replay_jumped.store(target, std::memory_order_release);
+        }
+        float left = 0.0f, right = 0.0f;
+        play(head, playing && head.at < edge, left, right);
+        if (leaving.gain > 0.0f) play(leaving, false, left, right);
+        out[2 * n] = left;
+        out[2 * n + 1] = right;
+    }
+    replay_at.store(head.at, std::memory_order_relaxed);
+    if (!stays && head.gain == 0.0f && leaving.gain == 0.0f) replay_held.store(nullptr, std::memory_order_release);
+}
+
 void AudioDevice::render(float* interleaved_stereo, std::uint32_t frames) noexcept {
     Impl& s = *impl_;
     s.apply_commands();
-    s.engine.process(interleaved_stereo, frames);
+    s.process(interleaved_stereo, frames);
 
     const bool muted = s.muted.load(std::memory_order_relaxed);
     if (muted || s.mute_gain < 1.0f) {

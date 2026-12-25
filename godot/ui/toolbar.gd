@@ -1,4 +1,4 @@
-extends PanelContainer
+extends "res://ui/hinted_bar.gd"
 ## Barra inferior: un papel recortado, claro de día y oscuro de noche. Solo muestra el estado y avisa de lo que
 ## se pulsa. Lo que hace cada botón lo cuenta hint.gd con los textos de aquí. La música tiene cuatro herramientas
 ## y una gota con el pigmento cargado, que abre la caja de acuarelas (paint_box.gd). Al pintar el paisaje dejan su
@@ -18,6 +18,7 @@ signal erase_pressed
 signal undo_pressed
 signal clear_pressed
 signal play_pressed
+signal replay_pressed
 signal sound_pressed
 signal balance_pressed
 signal scenes_pressed
@@ -70,17 +71,12 @@ const RECOLOR_TIME := 0.5
 @onready var _undo_button: IconButton = %UndoButton
 @onready var _clear_button: IconButton = %ClearButton
 @onready var _play_button: IconButton = %PlayButton
+@onready var _replay_button: IconButton = %ReplayButton
 @onready var _sound_button: IconButton = %SoundButton
 @onready var _balance_button: IconButton = %BalanceButton
 @onready var _scenes_button: IconButton = %ScenesButton
 @onready var _beat_dot: BeatDot = %BeatDot
 @onready var _count_label: Label = %CountLabel
-
-signal announced
-
-var announcement: Array ## [título, texto] de lo que acaba de pasar
-var announced_at: Control
-var hovered: Control ## El botón que tiene el lápiz encima, si no se acaba de pulsar
 
 var _night := 0.0
 var _light := Palette.box(Palette.OWN[0]) # Los pigmentos del bioma, de noche y en papel
@@ -95,7 +91,6 @@ var _brush := 0
 var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El de cada herramienta
 var _alert: Tween
 var _recolor: Tween
-var _hints := {} # Control -> [nombre, qué se hace]
 var _awaiting := false
 var _creature: SceneCard # La del bioma que suena: es el botón de la tira
 
@@ -125,6 +120,7 @@ func _ready() -> void:
 	_undo_button.pressed.connect(undo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
+	_replay_button.pressed.connect(replay_pressed.emit)
 	_sound_button.pressed.connect(sound_pressed.emit)
 	_balance_button.pressed.connect(balance_pressed.emit)
 	_scenes_button.pressed.connect(scenes_pressed.emit)
@@ -133,6 +129,7 @@ func _ready() -> void:
 			touch_start_toggled.emit(on))
 	_explain(_paper_button, "Fondo", "cambia de papel o de cielo; la música sigue igual")
 	_explain(_balance_button, "Equilibrio", "da más o menos voz a cada instrumento, o guarda tu música")
+	_explain(_replay_button, "Volver a ver", "tu pieza se pinta sola, con su música; ahí se guarda en vídeo")
 	_explain(_undo_button, "Deshacer", "vuelve un paso atrás, también después de Limpiar")
 	_explain(_scenes_button, "Biomas", "toca la criatura activa para otra melodía")
 	_explain_touch(true)
@@ -157,25 +154,8 @@ func _fill(row: HBoxContainer, count: int, dress: Callable) -> void:
 		dress.call(button, id)
 
 
-## Nombre y explicación de un botón. La primera vez, también empieza a seguir al lápiz.
-func _explain(control: Control, title: String, text: String) -> void:
-	if not _hints.has(control):
-		control.mouse_entered.connect(func() -> void: hovered = control)
-		control.mouse_exited.connect(func() -> void:
-				if hovered == control:
-					hovered = null)
-		if control is Button: # Pulsado, ya no hace falta explicarlo
-			control.pressed.connect(func() -> void: hovered = null)
-	_hints[control] = [title, text]
-
-
 func _explain_touch(on: bool) -> void:
 	_explain(%TouchButton, "Al tocar", "el trazo suena nada más apoyar el lápiz" if on else "apagado: el trazo suena al levantar el lápiz")
-
-
-## [nombre, qué se hace] de un botón.
-func hint_of(control: Control) -> Array:
-	return _hints[control]
 
 
 func _show_name() -> void:
@@ -231,9 +211,10 @@ func show_saving(progress: float) -> void:
 
 
 func announce_saved(file: String) -> void:
-	announcement = ["Música guardada", file] if not file.is_empty() else ["No se ha podido guardar", "prueba en otra carpeta"]
-	announced_at = _balance_button
-	announced.emit()
+	if file.is_empty():
+		_announce("No se ha podido guardar", "prueba en otra carpeta", _balance_button)
+	else:
+		_announce("Música guardada", file, _balance_button)
 
 
 func pigment_button_center() -> Vector2:
@@ -442,6 +423,10 @@ func show_can_undo(can_undo: bool, can_clear: bool) -> void:
 	_clear_button.disabled = not can_clear
 
 
+func show_can_replay(can_replay: bool) -> void:
+	_replay_button.disabled = not can_replay
+
+
 func show_pulse(pulse: float) -> void:
 	_beat_dot.pulse = pulse
 
@@ -457,9 +442,7 @@ func flash_count() -> void:
 
 ## Un matiz ha pasado por donde no había nada que tocar.
 func announce_missed(shade: int, lifting: bool) -> void:
-	announcement = [Shades.TITLES[shade], "aquí no hay nada que quitar" if lifting else "se pinta encima de un trazo"]
-	announced_at = %Shades.get_child(shade)
-	announced.emit()
+	_announce(Shades.TITLES[shade], "aquí no hay nada que quitar" if lifting else "se pinta encima de un trazo", %Shades.get_child(shade))
 
 
 ## La simetría de lo próximo que se pinte: el botón la lleva dibujada y pasa a la siguiente.
@@ -475,16 +458,12 @@ func show_mirror(fold: int) -> void:
 
 
 func announce_mirror(fold: int) -> void:
-	announcement = ["Simetría %dx" % fold if fold > 1 else "Sin simetría", MIRROR_HINTS[Mirror.FOLDS.find(fold)]]
-	announced_at = _mirror_button
-	announced.emit()
+	_announce("Simetría %dx" % fold if fold > 1 else "Sin simetría", MIRROR_HINTS[Mirror.FOLDS.find(fold)], _mirror_button)
 
 
 ## Lo que se acaba de limpiar, para decirlo junto al botón.
 func announce_cleared(land: bool, other_left: bool) -> void:
-	var done := "Paisaje borrado" if land else "Trazos borrados"
-	announcement = [done, ("Deshacer lo devuelve; otro toque se lleva también los trazos" if land
+	var left := ("Deshacer lo devuelve; otro toque se lleva también los trazos" if land
 			else "Deshacer los devuelve; otro toque se lleva también el paisaje")
-			if other_left else "el lienzo queda en blanco; Deshacer lo devuelve"]
-	announced_at = _clear_button
-	announced.emit()
+	_announce("Paisaje borrado" if land else "Trazos borrados",
+			left if other_left else "el lienzo queda en blanco; Deshacer lo devuelve", _clear_button)

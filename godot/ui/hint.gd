@@ -1,9 +1,9 @@
 extends PanelContainer
-## Aviso breve sobre un botón de la barra: su nombre y qué se hace con él. Sale tras una pausa
+## Aviso breve sobre un botón de la barra o de la tira: su nombre y qué se hace con él. Sale tras una pausa
 ## con el lápiz encima, y nunca mientras se pinta ni con el dedo, que no puede flotar. También cuenta, sin
 ## esperar, lo que acaba de hacer un botón.
 
-const Toolbar := preload("res://ui/toolbar.gd")
+const HintedBar := preload("res://ui/hinted_bar.gd")
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 
 const PAUSE := 0.5 # s
@@ -24,6 +24,7 @@ var _warm := 0.0
 var _of: Control # El botón del que habla
 var _level := 0.0
 var _news_left := 0.0
+var _teller: HintedBar # Quien lo ha contado
 
 @onready var _name: Label = %Name
 @onready var _text: Label = %Text
@@ -33,9 +34,10 @@ func _ready() -> void:
 	visible = false
 
 
-func tell(toolbar: Toolbar) -> void:
+func tell(bar: HintedBar) -> void:
 	_news_left = NEWS_TIME
-	_of = toolbar.announced_at
+	_teller = bar
+	_of = bar.announced_at
 	_level = 0.0
 
 
@@ -48,8 +50,8 @@ func show_night(night: float) -> void:
 
 
 ## `allowed` es falso mientras el lápiz está apoyado o si no hay lápiz ni ratón.
-func update(delta: float, toolbar: Toolbar, allowed: bool) -> void:
-	var button := toolbar.hovered if allowed and toolbar.is_visible_in_tree() else null
+func update(delta: float, bar: HintedBar, allowed: bool) -> void:
+	var button := bar.hovered if allowed and bar.is_visible_in_tree() else null
 	if button != _pointed:
 		_pointed = button
 		_waited = 0.0
@@ -59,7 +61,7 @@ func update(delta: float, toolbar: Toolbar, allowed: bool) -> void:
 		_news_left = 0.0
 	_warm = WARM_TIME if _level > 0.5 else _warm - delta
 	var due := button != null and _waited >= (NEXT_PAUSE if _warm > 0.0 else PAUSE)
-	var news := _news_left > 0.0
+	var news := _news_left > 0.0 and _teller == bar
 	if due and _of != button:
 		_of = button
 		_level = 0.0
@@ -71,7 +73,7 @@ func update(delta: float, toolbar: Toolbar, allowed: bool) -> void:
 	if not visible:
 		return
 	if shown: # El texto puede cambiar con el lápiz encima: Pausa y Música son el mismo botón
-		var hint := toolbar.announcement if news else toolbar.hint_of(_of)
+		var hint := bar.announcement if news else bar.hint_of(_of)
 		_name.text = hint[0]
 		_text.text = hint[1]
 	modulate.a = _level
@@ -79,4 +81,4 @@ func update(delta: float, toolbar: Toolbar, allowed: bool) -> void:
 	var screen := get_viewport_rect().size
 	var box := _of.get_global_rect()
 	position = Vector2(clampf(box.get_center().x - 0.5 * size.x, SCREEN_MARGIN, screen.x - size.x - SCREEN_MARGIN),
-			minf(toolbar.get_global_rect().position.y, ceiling if news else INF) - GAP - size.y + RISE * (1.0 - _level)).round()
+			minf(bar.get_global_rect().position.y, ceiling if news else INF) - GAP - size.y + RISE * (1.0 - _level)).round()

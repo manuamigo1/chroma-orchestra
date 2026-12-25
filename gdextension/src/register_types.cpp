@@ -4,12 +4,14 @@
 #include <godot_cpp/godot.hpp>
 
 #include "audio_bridge.h"
+#include "score_bridge.h"
 #include "stroke_halo.h"
 
 namespace {
 
 void initialize(godot::ModuleInitializationLevel level) {
     if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) return;
+    GDREGISTER_CLASS(ScoreBridge); // Antes: el puente la devuelve
     GDREGISTER_CLASS(AudioBridge);
     GDREGISTER_CLASS(StrokeHalo);
 }

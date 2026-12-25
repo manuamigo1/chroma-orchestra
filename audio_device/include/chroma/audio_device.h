@@ -6,6 +6,7 @@
 
 #include "chroma/engine.h"
 #include "chroma/offline_render.h"
+#include "chroma/replay_sound.h"
 
 namespace chroma {
 
@@ -38,6 +39,7 @@ public:
     // Respiración de las capas (breath.h), activa y con una semilla distinta en cada
     // AudioDevice. Solo con el dispositivo cerrado; fija la semilla o la desactiva.
     bool set_variation(bool enabled, std::uint32_t seed);
+    std::uint32_t variation_seed() const;
 
     // Abre el dispositivo y pone el reloj en el beat 0. Los trazos se conservan.
     bool start(AudioBackend backend = AudioBackend::System);
@@ -82,8 +84,21 @@ public:
     // de lo que este objeto ya le ha enviado.
     Score snapshot(const Scene& scene) const;
 
+    // Repetición: en lugar del motor se oye `sound`, desde el principio y en pausa hasta play_replay(). El motor se
+    // queda congelado en la muestra en la que estaba, y ahí sigue al cerrarla. Todos los saltos llevan un fundido
+    // cruzado de kReplayFadeSeconds. set_muted() también la calla. Sin dispositivo abierto no avanza.
+    static constexpr double kReplayFadeSeconds = 0.008;
+    void open_replay(std::shared_ptr<const ReplaySound> sound); // Con otra abierta, la sustituye sin que se oiga el motor
+    void close_replay(); // Espera a que el hilo de audio la suelte: un par de bloques
+    bool in_replay() const;
+    void play_replay(bool playing);
+    void seek_replay(double seconds);
+    double replay_seconds() const; // Por dónde va o, si acaba de saltar, adónde
+
     // Cuerpo del callback de audio. Público para probarlo sin dispositivo.
     void render(float* interleaved_stereo, std::uint32_t frames) noexcept;
+
+    std::uint32_t sample_rate() const; // La del motor, también con el dispositivo cerrado
 
 private:
     struct Impl;

@@ -5,6 +5,7 @@ render_mode unshaded, blend_add;
 
 const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde
 
+uniform float seconds = 0.0; // El reloj de la obra (painting.gd), no TIME: a paso fijo sale lo mismo
 uniform float beat_pulse = 0.0; // 1 en cada beat y decae hasta el siguiente
 uniform float hdr_gain = 2.2;
 uniform float wander = 1.0; // Con 0, solo el nervio y justo en el eje: así miden los tests la deformación
@@ -47,11 +48,11 @@ void vertex() {
 
 	float u = UV.x;
 	float s = seed * 13.0;
-	sway = wander * 0.34 * (noise(vec2(u * 0.011 + s, TIME * 0.16)) - 0.5);
-	ragged = vec2(noise(vec2(u * 0.045 + s, TIME * 0.12 - 4.0)), noise(vec2(u * 0.045 + s, TIME * 0.12 + 4.0))) - 0.5;
-	vein = vec3(wander * 0.30 * (noise(vec2(u * 0.013 + s, 3.0 + TIME * 0.09)) - 0.5),
-			0.45 + 0.60 * noise(vec2(u * 0.021 - TIME * 0.22, s)),
-			wander * noise(vec2(u * 0.017 + TIME * 0.14, s + 5.0)));
+	sway = wander * 0.34 * (noise(vec2(u * 0.011 + s, seconds * 0.16)) - 0.5);
+	ragged = vec2(noise(vec2(u * 0.045 + s, seconds * 0.12 - 4.0)), noise(vec2(u * 0.045 + s, seconds * 0.12 + 4.0))) - 0.5;
+	vein = vec3(wander * 0.30 * (noise(vec2(u * 0.013 + s, 3.0 + seconds * 0.09)) - 0.5),
+			0.45 + 0.60 * noise(vec2(u * 0.021 - seconds * 0.22, s)),
+			wander * noise(vec2(u * 0.017 + seconds * 0.14, s + 5.0)));
 }
 
 void fragment() {
@@ -59,7 +60,7 @@ void fragment() {
 	float u = UV.x;
 	float v = UV.y / max(half_width, 0.01); // El cuerpo llega a 1; la cinta, a REACH
 	float s = seed * 13.0;
-	float time = TIME;
+	float time = seconds;
 
 	// El cuerpo se mece despacio y el borde no es una línea: respira y se deshilacha.
 	float w = v + sway * smoothstep(1.4, 0.6, abs(v));

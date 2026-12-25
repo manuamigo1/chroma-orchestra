@@ -14,6 +14,7 @@ var shapes: Array[LandShape] = [] ## De la más antigua, debajo, a la más recie
 var sketch: LandShape ## La que se está dibujando
 
 var _size := Vector2.ONE
+var _detail := 1.0 # Píxeles por cada uno del lienzo
 var _papers: Array[int] = [0, 0]
 var _front := 0
 var _stages: Array[SubViewport] = [] # El paisaje pintado, con cada fondo
@@ -65,13 +66,15 @@ func is_live() -> bool:
 	return _live_shown
 
 
-func resize(size: Vector2) -> void:
+func resize(size: Vector2, detail := 1.0) -> void:
 	_size = size
-	for stage in _stages:
-		stage.size = size.ceil()
-	_live.size = size.ceil()
-	_live_mask.size = (size * MASK_DETAIL).ceil()
-	_live_node.scale = Vector2.ONE * MASK_DETAIL
+	_detail = detail
+	for stage: SubViewport in _stages + [_live]:
+		stage.size = (size * detail).ceil()
+		stage.size_2d_override = Vector2i.ZERO if detail == 1.0 else Vector2i(size.round())
+		stage.size_2d_override_stretch = true
+	_live_mask.size = (size * detail * MASK_DETAIL).ceil()
+	_live_node.scale = Vector2.ONE * detail * MASK_DETAIL
 	for shape in shapes:
 		shape.fit(size)
 		_make_mask(shape)
@@ -98,11 +101,12 @@ func update() -> void:
 # --- Dibujar -------------------------------------------------------------------------
 
 
-## False si no caben más. `copies`, dónde se repite (mirror.gd).
-func begin(tool: LandShape.Tool, color: int, pos: Vector2, pressure: float, copies: Array[Transform2D]) -> bool:
+## False si no caben más. `copies`, dónde se repite (mirror.gd); `grain`, el azar de su aguada.
+func begin(tool: LandShape.Tool, color: int, pos: Vector2, pressure: float, copies: Array[Transform2D], grain := randf()) -> bool:
 	if shapes.size() >= MAX_SHAPES:
 		return false
 	sketch = LandShape.new(tool, color, _size, copies)
+	sketch.seed_value = 50.0 * grain
 	sketch.extend_to(pos, pressure)
 	_show_sketch()
 	return true
@@ -184,7 +188,7 @@ func _make_mask(shape: LandShape) -> void:
 	var detail := GRASS_DETAIL if shape.tool == LandShape.Tool.GRASS else MASK_DETAIL
 	var stage := SubViewport.new()
 	_prepare(stage, false)
-	stage.size = (area.size * detail).ceil()
+	stage.size = (area.size * detail * _detail).ceil()
 	var node := Node2D.new()
 	node.scale = Vector2(stage.size) / area.size
 	node.position = -area.position * node.scale
