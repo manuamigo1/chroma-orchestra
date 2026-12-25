@@ -8,6 +8,11 @@ mayores y mitad menores. Las que ya estén en la carpeta de escenas se conservan
 el total y se reescriben. Repetirlo da siempre lo mismo. Cada elegida pasa por el motor
 (dsp_test, si está compilado en Release): si no puede tocarla o satura, se cambia por otra.
 
+Después empareja cada una con otra progresión de todo el pack, que será su sección B: del mismo
+género, modo y duración, distinta, sin repetir acorde en las costuras y, si se puede, empezando
+en otro grado. Suenan 16 compases: A A B B si la progresión tiene 4 y A B si tiene 8. El motor
+comprueba también cada pareja y, si ninguna sirve, la progresión se queda como bucle.
+
 Solo lee la tonalidad de origen (carpetas «01 - C Major - A Minor») y solo abre los archivos
 que se le pasan. Escribe un .chroma-scene por progresión en
 <Documentos>/Chroma Orchestra/scenes, nunca dentro de un repositorio Git: lo derivado de un
@@ -41,6 +46,11 @@ GENRE_BPM = {
     "Folk": 92, "Jazz": 100, "Pop & Future Pop": 108, "Techno & Melodic Techno": 114,
 }
 DEFAULT_BPM = 84
+FORMS = {16: "A A B B", 32: "A B"}  # Por beats de cada sección; con otra duración no hay B
+MIN_CONTRAST = 0.3  # Lo que se aparta la B de la A, según distance()
+# Lo que cuesta enlazar dos acordes según lo que sube la fundamental: la quinta que cae es el
+# enlace más natural, y el tritono, el más brusco. Sin moverse no hay enlace.
+ROOT_MOTION = (1.0, 0.4, 0.25, 0.4, 0.4, 0.0, 0.9, 0.2, 0.35, 0.35, 0.3, 0.4)
 PROGRESSIONS_FOLDER = "Chord Progressions"  # Al lado están los acordes sueltos
 ENGINE = Path(__file__).resolve().parent.parent / "build/msvc2022/dsp_core/Release/dsp_test.exe"
 
@@ -292,15 +302,67 @@ def choose_from_library(library, genre, per_genre, out, rejected=()):
     return list(chosen)
 
 
-def engine_plays(engine, path):
+def read_chords(text):
+    """[(beats, fundamental, bajo, {notas})] de una escena sin secciones."""
+    chords = [line.split()[1:] for line in text.splitlines() if line.startswith("chord ")]
+    return [(float(beats), int(root), int(bass), frozenset(map(int, tones))) for beats, root, bass, *tones in chords]
+
+
+def same_chord(first, second):
+    """El oído no nota un cambio: la misma fundamental, o las mismas notas con otro nombre."""
+    return first[1] == second[1] or first[3] == second[3]
+
+
+def link_cost(first, second):
+    """De 0 a 1: lo brusco que es pasar de un acorde a otro, por fundamentales y por voces."""
+    def steps(a, b):
+        return min((a - b) % 12, (b - a) % 12)
+
+    moved = sum(min(steps(tone, other) for other in first[3]) for tone in second[3]) / len(second[3])
+    return 0.6 * ROOT_MOTION[(second[1] - first[1]) % 12] + 0.4 * min(1.0, moved / 2.0)
+
+
+def pair_cost(a, b):
+    """(empieza en el mismo grado, enlace) de la B para esa A, menos es mejor; None si no sirve."""
+    first, second = read_chords(a), read_chords(b)
+    if sum(chord[0] for chord in first) != sum(chord[0] for chord in second):
+        return None
+    if same_chord(first[-1], second[0]) or same_chord(second[-1], first[0]):
+        return None
+    if distance(beat_by_beat(a), beat_by_beat(b)) < MIN_CONTRAST:
+        return None
+    return first[0][1] == second[0][1], link_cost(first[-1], second[0]) + link_cost(second[-1], first[0])
+
+
+def scene_text(path, partner=None, bpm=None):
+    """La escena de `path`, con `partner` de sección B si la tiene."""
+    text = convert(path, bpm)[0]
+    if partner is None:
+        return text
+    form = FORMS[sum(chord[0] for chord in read_chords(text))]
+    head, chords = text.split("\nchord ", 1)
+    section_b = convert(partner, bpm)[0].split("\nchord ", 1)[1]
+    return (f"{head}\nform {form}\nsection A\nchord {chords}"
+            f"# {partner.stem.split('(')[0].strip()}\nsection B\nchord {section_b}")
+
+
+def engine_plays(engine, path, partner=None, bpm=None):
     """Si el motor puede tocar la escena, sin saturar y dentro de sus voces."""
     with tempfile.TemporaryDirectory() as folder:
         scene, wav = Path(folder, "x.chroma-scene"), Path(folder, "x.wav")
-        scene.write_text(convert(path)[0], encoding="utf-8", newline="\n")
+        scene.write_text(scene_text(path, partner, bpm), encoding="utf-8", newline="\n")
         return subprocess.run([str(engine), str(wav), "escena", str(scene)], capture_output=True).returncode == 0
 
 
-def choose_playable(library, genres, per_genre, out, engine):
+def check_all(engine, scenes, bpm=None):
+    """Si el motor puede tocar cada una de `scenes`, [(A, B o None)]. Sin motor, todas valen."""
+    if engine is None:
+        return [True] * len(scenes)
+    with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
+        return list(pool.map(lambda scene: engine_plays(engine, *scene, bpm), scenes))
+
+
+def choose_playable(library, genres, per_genre, out, engine, bpm=None):
     """({género: archivos}, los que el motor rechaza). Sin `engine` no se comprueba nada."""
     approved, rejected = set(), set()
     while True:
@@ -308,9 +370,59 @@ def choose_playable(library, genres, per_genre, out, engine):
         unknown = [path for files in chosen.values() for path in files if path not in approved]
         if engine is None or not unknown:
             return chosen, sorted(rejected)
-        with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
-            for path, plays in zip(unknown, pool.map(lambda path: engine_plays(engine, path), unknown)):
-                (approved if plays else rejected).add(path)
+        for path, plays in zip(unknown, check_all(engine, [(path, None) for path in unknown], bpm)):
+            (approved if plays else rejected).add(path)
+
+
+def read_genre(library, genre):
+    """{archivo: escena} de todas las progresiones del género que se leen sin ajustar nada."""
+    loops = {}
+    for path in sorted((library / genre / SOURCE_KEY_FOLDER / PROGRESSIONS_FOLDER).rglob("*.mid")):
+        try:
+            text, _, warnings = convert(path)
+        except (ImportProblem, OSError):
+            continue
+        if not warnings:
+            loops[path] = text
+    return loops
+
+
+def rank_partners(path, loops):
+    """[(mismo grado, enlace, archivo)] de las que valen como sección B de `path`, de mejor a peor."""
+    text = convert(path)[0]
+    if sum(chord[0] for chord in read_chords(text)) not in FORMS:
+        return []
+    costs = ((pair_cost(text, loop), other) for other, loop in loops.items()
+             if other != path and is_minor(other) == is_minor(path))
+    return sorted((*cost, other) for cost, other in costs if cost is not None)
+
+
+def pair_sections(library, chosen, engine, bpm=None):
+    """{A: B} para las progresiones de `chosen`, {género: archivos}. Las que no están no tienen B.
+
+    Dentro de un género procura no repetir ninguna. No depende del orden de los archivos, así
+    que repetir la importación da las mismas parejas."""
+    ranked, genres = {}, {}
+    for genre, files in chosen.items():
+        loops = read_genre(library, genre)
+        for path in sorted(files):
+            ranked[path], genres[path] = rank_partners(path, loops), genre
+    pairs, taken = {}, {genre: set(files) for genre, files in chosen.items()}
+    while True:
+        trials = {}
+        for path in sorted(ranked):
+            if path in pairs or not ranked[path]:
+                continue
+            used = taken[genres[path]] | {trials[other] for other in trials if genres[other] == genres[path]}
+            trials[path] = min(ranked[path], key=lambda option: (option[0], option[2] in used, *option[1:]))[2]
+        if not trials:
+            return pairs
+        for (path, partner), plays in zip(trials.items(), check_all(engine, list(trials.items()), bpm)):
+            if plays:
+                pairs[path] = partner
+                taken[genres[path]].add(partner)
+            else:
+                ranked[path] = [option for option in ranked[path] if option[2] != partner]
 
 
 def main(arguments=None):
@@ -339,15 +451,16 @@ def main(arguments=None):
         return 2
 
     failures, files = 0, options.files
-    library = {}
+    library, pairs = {}, {}
     if options.library:
         engine = ENGINE if ENGINE.is_file() else None
         if engine is None:
             print("aviso: sin dsp_test compilado no se comprueba que el motor pueda tocarlas")
-        library, rejected = choose_playable(options.library, options.genre or list(GENRE_BPM), options.per_genre, out, engine)
+        library, rejected = choose_playable(options.library, options.genre or list(GENRE_BPM), options.per_genre, out, engine, options.bpm)
         for path in rejected:
             left = ", y sigue en la carpeta" if (out / file_name(path)).exists() else ""
             print(f"[ NO ] {file_name(path)}  el motor no la acepta{left}")
+        pairs = pair_sections(options.library, library, engine, options.bpm)
     for genre, chosen in library.items():
         if len(chosen) < options.per_genre:
             failures += 1
@@ -356,7 +469,12 @@ def main(arguments=None):
     converted = 0
     for path in files:
         try:
-            text, summary, warnings = convert(path, options.bpm)
+            _, summary, warnings = convert(path, options.bpm)
+            text = scene_text(path, pairs.get(path), options.bpm)
+            if path in pairs:
+                summary += f"\n       B, {file_name(pairs[path])}  {convert(pairs[path])[1]}"
+            elif options.library:
+                warnings.append("ninguna pareja sirve de sección B: se queda como bucle")
             if not options.check:
                 out.mkdir(parents=True, exist_ok=True)
                 (out / file_name(path)).write_text(text, encoding="utf-8", newline="\n")
@@ -368,6 +486,8 @@ def main(arguments=None):
         print(f"[ OK ] {file_name(path)}  {summary}")
         for warning in warnings:
             print(f"       aviso: {warning}")
+    if options.library:
+        print(f"{len(pairs)} con sección B")
     print(f"{converted} de {len(files)} convertidas" + ("" if options.check else f" en {out}"))
     return 1 if failures else 0
 

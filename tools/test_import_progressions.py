@@ -139,7 +139,7 @@ class ImportTest(unittest.TestCase):
         pack, out = self.library("Jazz", 12), self.root / "fuera"
         before = importer.choose_from_library(pack, "Jazz", 8, out)
         bad = {before[0], before[-1]}
-        with mock.patch.object(importer, "engine_plays", lambda _, path: path not in bad):
+        with mock.patch.object(importer, "engine_plays", lambda _, path, *__: path not in bad):
             chosen, rejected = importer.choose_playable(pack, ["Jazz"], 8, out, Path("motor"))
         self.assertEqual(set(rejected), bad)
         self.assertEqual(len(chosen["Jazz"]), 8)
@@ -153,6 +153,95 @@ class ImportTest(unittest.TestCase):
         # Un racimo de semitonos: el arreglador no tiene cómo abrirlo.
         hard = write_midi(self.source / "b.mid", [(0, 4, [48, 49, 50])])
         self.assertFalse(importer.engine_plays(importer.ENGINE, hard))
+        # Una pareja se comprueba entera: aquí falla solo la B.
+        other = write_midi(self.source / "c.mid", [(0, 4, [50, 65, 69]), (4, 4, [43, 59, 62])])
+        with mock.patch.dict(importer.FORMS, {8: "A A B B", 4: "A A B B"}):
+            self.assertTrue(importer.engine_plays(importer.ENGINE, good, other))
+            self.assertFalse(importer.engine_plays(importer.ENGINE, good, hard))
+
+    def loop(self, name, *roots, beats=4, third=4, genre="Jazz"):
+        """Un bucle de tríadas en el pack inventado; las fundamentales son clases de altura."""
+        folder = self.root / "pack" / genre / importer.SOURCE_KEY_FOLDER / importer.PROGRESSIONS_FOLDER
+        return write_midi(folder / f"{name}.mid", [(beats * i, beats, [36 + root, 60 + root, 60 + root + third, 67 + root])
+                                                   for i, root in enumerate(roots)])
+
+    def pair(self, *files, engine=None, genre="Jazz"):
+        return importer.pair_sections(self.root / "pack", {genre: list(files)}, engine)
+
+    def test_pair_is_written_with_its_form(self):
+        four, other = self.loop("Major Prog 01 (x)", 0, 9, 5, 7), self.loop("Major Prog 02 (x)", 2, 4, 11, 10)
+        eight, long = self.loop("Major Prog 03 (x)", 0, 9, 5, 7, beats=8), self.loop("Major Prog 04 (x)", 2, 4, 11, 10, beats=8)
+        text = importer.scene_text(four, other, 90)
+        head, rest = text.split("\nsection A\n")
+        a, b = rest.split("\nsection B\n")
+        self.assertTrue(head.endswith("\nbpm 90\nform A A B B"))
+        self.assertEqual([line.split()[2] for line in a.splitlines() if line.startswith("chord")], ["0", "9", "5", "7"])
+        self.assertEqual([line.split()[2] for line in b.splitlines()], ["2", "4", "11", "10"])
+        self.assertIn("\nform A B\n", importer.scene_text(eight, long))
+        self.assertEqual(importer.scene_text(four, None, 90), importer.convert(four, 90)[0])  # Sin B, como siempre
+        for beats, form in importer.FORMS.items():
+            self.assertEqual(beats * len(form.split()), 64)  # 16 compases
+
+    def test_partner_shares_genre_mode_and_length(self):
+        a = self.loop("Major Prog 01 (x)", 0, 9, 5, 7)
+        self.loop("Major Prog 02 (x)", 2, 4, 11, 10, beats=8)
+        self.loop("Minor Prog 03 (x)", 2, 4, 11, 10, third=3)
+        self.loop("Major Prog 04 (x)", 2, 4, 11, 10, genre="Folk")
+        self.assertEqual(self.pair(a), {})
+        b = self.loop("Major Prog 05 (x)", 2, 4, 11, 10)
+        self.assertEqual(self.pair(a), {a: b})
+        three = self.loop("Major Prog 06 (x)", 0, 9, 5)
+        self.loop("Major Prog 07 (x)", 2, 4, 11)
+        self.assertEqual(self.pair(three), {})  # 3 compases: no tiene forma
+
+    def test_partner_differs_and_never_repeats_a_chord_at_the_seams(self):
+        a = self.loop("Major Prog 01 (x)", 0, 9, 5, 7)
+        for i, roots in enumerate([(9, 5, 7, 0), (5, 9, 5, 9), (7, 2, 4, 11), (2, 4, 11, 0), (9, 5, 7, 2)]):  # Giro, giro, costuras, casi igual
+            self.loop(f"Major Prog 1{i} (x)", *roots)
+        texts = importer.read_genre(self.root / "pack", "Jazz")
+        named = {path.name[11:13]: importer.pair_cost(texts[a], text) for path, text in texts.items()}
+        for name in ("01", "10", "12", "13", "14"):
+            self.assertIsNone(named[name], name)
+        self.assertIsNotNone(named["11"])
+        # Las mismas notas con otro nombre también son una repetición: La menor séptima y Do sexta.
+        same = (4.0, 9, 9, frozenset({9, 0, 4, 7})), (4.0, 0, 0, frozenset({0, 4, 7, 9}))
+        self.assertTrue(importer.same_chord(*same))
+
+    def test_partner_starts_elsewhere_and_links_well(self):
+        a = self.loop("Major Prog 01 (x)", 0, 9, 5, 7)
+        smooth_but_same = self.loop("Major Prog 02 (x)", 0, 4, 2, 11)
+        rough = self.loop("Major Prog 03 (x)", 1, 4, 8, 6)
+        self.assertEqual(self.pair(a), {a: rough})  # Antes otro grado que un enlace mejor
+        smooth = self.loop("Major Prog 04 (x)", 4, 9, 2, 5)
+        self.assertEqual(self.pair(a), {a: smooth})
+        rough.unlink(), smooth.unlink()
+        self.assertEqual(self.pair(a), {a: smooth_but_same})
+
+        def chord(root):
+            return 4.0, root, root, frozenset({root, (root + 4) % 12, (root + 7) % 12})
+        costs = {move: importer.link_cost(chord(0), chord(move)) for move in range(12)}
+        self.assertLess(costs[5], costs[2])
+        self.assertLess(costs[2], costs[6])
+
+    def test_pairs_do_not_repeat_nor_depend_on_the_order(self):
+        files = [self.loop("Major Prog 01 (x)", 0, 9, 5, 7), self.loop("Major Prog 02 (x)", 0, 5, 9, 7)]
+        partners = [self.loop("Major Prog 03 (x)", 4, 9, 2, 5), self.loop("Major Prog 04 (x)", 2, 4, 11, 10)]
+        pairs = self.pair(*files)
+        self.assertEqual(set(pairs), set(files))
+        self.assertEqual(set(pairs.values()), set(partners))
+        self.assertEqual(self.pair(*reversed(files)), pairs)
+
+    def test_rejected_pair_is_replaced_or_left_as_a_loop(self):
+        a = self.loop("Major Prog 01 (x)", 0, 9, 5, 7)
+        self.loop("Major Prog 02 (x)", 4, 9, 2, 5), self.loop("Major Prog 03 (x)", 2, 4, 11, 10)
+        first = self.pair(a)[a]
+        with mock.patch.object(importer, "engine_plays", lambda _, path, partner, *__: partner != first):
+            second = self.pair(a, engine=Path("motor"))[a]
+        self.assertNotEqual(second, first)
+        tried = []
+        with mock.patch.object(importer, "engine_plays", lambda _, path, partner, *__: tried.append(partner)):
+            self.assertEqual(self.pair(a, engine=Path("motor")), {})
+        self.assertEqual(tried, [first, second])  # Todas, de mejor a peor, y una sola vez
 
     @mock.patch.object(importer, "engine_plays", lambda *_: True)
     def test_library_import(self):
@@ -166,6 +255,7 @@ class ImportTest(unittest.TestCase):
         scenes = {path.name: path.read_text(encoding="utf-8") for path in out.iterdir()}
         self.assertEqual(len(scenes), 8)
         self.assertEqual(sum("mode AMinor" in text for text in scenes.values()), 4)
+        self.assertTrue(all("\nform A A B B\n" in text and "\nsection B\n" in text for text in scenes.values()))
         self.assertIn("jazz-major-prog-11.chroma-scene", scenes)  # Sigue, ya con su tempo
         self.assertTrue(all("\nbpm 100\n" in text for text in scenes.values()))
         self.assertEqual(self.run_main(*chosen), 0)
