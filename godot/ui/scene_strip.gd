@@ -99,6 +99,12 @@ func center_of(id: int) -> Vector2:
 	return card.get_global_rect().get_center() if card != null else get_global_rect().get_center()
 
 
+## La criatura que suena da un saltito. Plegada no: nadie mueve las tarjetas y los saltos se acumularían.
+func cheer() -> void:
+	if visible and _card_of(_active) != null:
+		_card_of(_active).celebrate()
+
+
 ## `active` y `pending` son escenas; `pending` es -1 si no hay ninguna en cola. Las dos pueden
 ## ser del mismo bioma.
 func update(delta: float, beat: float, playing: bool, active: int, pending: int) -> void:

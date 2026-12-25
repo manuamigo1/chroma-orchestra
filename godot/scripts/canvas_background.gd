@@ -20,6 +20,7 @@ const NIGHT_DETAIL := 0.6 # Resolución de los fondos de noche respecto a la pan
 const STEP := 1.0 / 36.0 # s entre dos cálculos: se mueven tan despacio que no se nota
 const WAVE_TIME := 1.8 # s que tarda el nuevo en ocupar la pantalla
 const HURRY := 3.0 # Con otro esperando, el que entra se da prisa
+const HOUR_TIME := 1.4 # s que tarda la luz en cambiar de hora: unos 2 beats
 const HILLS := ["res://art/papers/hills_sky.webp", "res://art/papers/hills_land.webp"]
 const CLOUDS := "res://art/papers/hills_clouds.webp"
 
@@ -37,6 +38,8 @@ var biome: SceneLibrary.Biome ## El último que se ha pedido vestir
 var paper := -1 ## El fondo que se ve, o el que está entrando
 var tint := 0 ## Color de la hoja en «Papel»: un índice de Papers.TINTS
 var wave := 1.0 ## Avance de la entrada, en [0, 1]
+var section := 0 ## La que suena: en la B, el mismo sitio se ve a otra hora. Los trazos no cambian
+var hour := 0.0 ## La luz, de 0 (la A) a 1 (la B)
 var landscape := Landscape.new()
 var night_stage := SubViewport.new() ## El mundo de noche, con su Bloom
 var night_sheet := ColorRect.new() ## Lo enseña por encima del papel; va en el lienzo, tras los trazos
@@ -159,8 +162,10 @@ func update(delta: float, pulse: float) -> void:
 		if wave == 1.0 and not _next.is_empty():
 			var next := _next
 			_show(next[0], next[1], next[2], next[3], false)
+	hour = move_toward(hour, float(section), delta / HOUR_TIME)
 	for sheet in [_day, _night]:
 		sheet.material.set_shader_parameter("clock", _clock)
+		sheet.material.set_shader_parameter("hour", smoothstep(0.0, 1.0, hour))
 		sheet.material.set_shader_parameter("live", 1.0 if landscape.is_live() else 0.0)
 	_since_step += delta
 	if _since_step < STEP:

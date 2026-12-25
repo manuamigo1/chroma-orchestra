@@ -6,7 +6,7 @@ extends RefCounted
 ##                          largo y amplio, la frase entera
 ##   Sinuosidad          -> densidad: liso, un esqueleto; rizado o quebrado, lleno de detalle
 ##   Tercio del lienzo   -> cuánto suena una aguada: arriba, un hilo; en el centro, todo; abajo, la raíz
-##   Largo, bajo y liso  -> una nota pedal: suena sin moverse varias vueltas, para construir encima
+##   Largo, bajo y liso  -> una nota pedal: suena sin moverse mientras no cambie la sección, para construir encima
 
 const MAX_REGISTER := 7 # Peldaños de la escala: una octava
 # Distancia al centro del lienzo, de 0 a 1 en el borde: hasta aquí no cambia nada y, a partir

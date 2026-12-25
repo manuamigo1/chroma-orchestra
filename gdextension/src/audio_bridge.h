@@ -31,7 +31,7 @@ public:
     // Lo que dicen la forma y el color del trazo (gesture.h). Cada instrumento acepta lo suyo:
     //   register_shift  peldaños de la escala, en [-7, 7]
     //   gesture_density en [0, 1]
-    //   held            una sola nota pedal que no se mueve en cuatro vueltas de la progresión
+    //   held            una sola nota pedal, quieta cuatro vueltas o mientras no cambie la sección
     //   cycle_beats     lo que dura su motivo: 1, 2, 4 u 8; 0 = la frase completa
     //   tone            0 el del instrumento, 1 tierras, 2 cuerpo, 3 luces
     //   voicing         0 lo escrito, 1 la nota más aguda, 2 el acorde completo, 3 la fundamental
@@ -51,7 +51,8 @@ public:
     godot::PackedFloat32Array get_layer_levels() const;
 
     // Escenas: `id` de 0 a 4 son las propias (own_scenes.h); load_scene añade las demás.
-    // Cada una es {id, name, minor, chords}.
+    // Cada una es {id, name, minor, chords, form}: `form` son sus secciones en el orden en que suenan,
+    // 0 = A y 1 = B; [0] si es un bucle. `chords`, los acordes de la A.
     godot::TypedArray<godot::Dictionary> get_scenes() const;
     // Contenido de un .chroma-scene. Vacío si no se puede tocar; el motivo sale con --verbose.
     godot::Dictionary load_scene(const godot::String& text);
@@ -59,6 +60,7 @@ public:
     bool set_scene(int id);
     int get_active_scene() const;  // La que suena
     int get_pending_scene() const; // La que espera al compás, o -1
+    int get_section() const; // La sección que suena de la escena activa: 0 = A, 1 = B
 
 protected:
     static void _bind_methods();

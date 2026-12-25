@@ -31,7 +31,10 @@ struct LayerModulation {
 struct EngineFeedback {
     std::atomic<double> beat_position{0.0};
     std::atomic<int> active_voices{0};
-    std::atomic<std::uint32_t> scene_tag{0}; // Scene::tag de la escena que suena
+    // Scene::tag de la escena que suena. Se publica después de `scene_beat`: quien lea la etiqueta (acquire) y
+    // luego el beat nunca verá la escena nueva con el beat de la anterior.
+    std::atomic<std::uint32_t> scene_tag{0};
+    std::atomic<double> scene_beat{0.0}; // Beats desde que entró: con él, HarmonyEngine::span_at() da su sección
     // Pico reciente de cada capa, en [0, 1], antes de la reverb: 0 si calla. Solo se mide.
     std::array<std::atomic<float>, kLayerCount> layer_level{};
 };

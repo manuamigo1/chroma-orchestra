@@ -233,6 +233,7 @@ void Engine::prepare(double sample_rate, double bpm) {
     control_phase_ = 0;
     was_playing_ = false;
     feedback_.beat_position.store(0.0, std::memory_order_relaxed);
+    feedback_.scene_beat.store(0.0, std::memory_order_relaxed);
     feedback_.active_voices.store(0, std::memory_order_relaxed);
 }
 
@@ -448,6 +449,8 @@ void Engine::locate(Layer& layer) const noexcept {
     }
 }
 
+double Engine::scene_beat() const noexcept { return std::max(0.0, clock_.beats() - origin_); }
+
 // Primera frontera de compás que aún no ha pasado.
 double Engine::bar_from_now() const noexcept {
     double bar = kBeatsPerBar * std::floor(clock_.beats() / kBeatsPerBar);
@@ -472,7 +475,6 @@ void Engine::enter_scene(double bar) noexcept {
     scene_ = next_scene_;
     has_scene_ = true;
     has_next_scene_ = false;
-    feedback_.scene_tag.store(scene_.tag, std::memory_order_relaxed);
     harmony_ = scene_.harmony;
     origin_ = bar;
     if (was_playing_) {
@@ -480,6 +482,8 @@ void Engine::enter_scene(double bar) noexcept {
     } else {
         clock_.set_bpm(sample_rate_, scene_.bpm);
     }
+    feedback_.scene_beat.store(scene_beat(), std::memory_order_relaxed);
+    feedback_.scene_tag.store(scene_.tag, std::memory_order_release);
     echo_.set_beat(clock_.samples_per_beat());
     for (auto& voice : voices_) voice.synth->release();
     for (auto& layer : layers_) {
@@ -959,6 +963,7 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
     });
     feedback_.active_voices.store(static_cast<int>(active), std::memory_order_relaxed);
     feedback_.beat_position.store(clock_.beats(), std::memory_order_relaxed);
+    feedback_.scene_beat.store(scene_beat(), std::memory_order_relaxed);
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         feedback_.layer_level[i].store(std::min(layers_[i].level, 1.0f), std::memory_order_relaxed);
     }

@@ -106,7 +106,7 @@ func _check_scenes(audio: Node) -> void:
 			"Un archivo que no es una escena se descarta")
 	var text := "chroma-scene 1\nname Inventada\nmode CMajor\nbpm 90\nchord 4 0 0 0 4 7\nchord 4 5 5 5 9 0"
 	var info: Dictionary = audio.load_scene(text)
-	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2}, "load_scene añade una escena")
+	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2, "form": PackedInt32Array([0])}, "load_scene añade una escena")
 
 	# Lejos de la frontera, para ver la cola.
 	while absf(fposmod(audio.get_clock_beat(), 4.0) - 1.0) > 0.5:
@@ -127,6 +127,32 @@ func _check_scenes(audio: Node) -> void:
 	audio.set_scene(2)
 	await create_timer(0.1).timeout
 	_check(audio.get_active_scene() == 2 and audio.get_pending_scene() == -1, "En pausa entra en el acto")
+	await _check_sections(audio)
+
+
+## Una pieza corta, A A B B de un compás cada una: la sección que da el puente es la que toca por su beat.
+func _check_sections(audio: Node) -> void:
+	var text := "chroma-scene 1\nname Suite\nmode CMajor\nbpm 180\nsection A\nchord 4 0 0 0 4 7\nsection B\nchord 4 5 5 5 9 0"
+	var suite: Dictionary = audio.load_scene(text)
+	_check(suite.form == PackedInt32Array([0, 0, 1, 1]) and suite.chords == 1, "Con B y sin orden escrito, A A B B")
+	var short: Dictionary = audio.load_scene(text + "\nform A B")
+	_check(short.form == PackedInt32Array([0, 1]), "  y si no, el orden escrito")
+	_check(audio.get_scenes()[0].form == PackedInt32Array([0]) and audio.get_section() == 0, "Un bucle es siempre A")
+	audio.set_scene(suite.id)
+	var from := 4.0 * floorf(audio.get_clock_beat() / 4.0) # En pausa entra desde el principio del compás
+	audio.set_playing(true)
+	var seen := [0, 0]
+	var wrong := 0
+	var deadline := Time.get_ticks_msec() + 9000
+	while audio.get_clock_beat() - from < 18.0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+		var place := fposmod(audio.get_clock_beat() - from, 16.0)
+		var section: int = audio.get_section()
+		seen[section] += 1
+		if absf(place - 8.0) > 0.2 and place > 0.2 and place < 15.8: # Entre dos lecturas puede pasar un bloque
+			wrong += int(section != int(place > 8.0))
+	_check(wrong == 0 and mini(seen[0], seen[1]) > 10, "get_section sigue a la pieza (%d y %d lecturas, %d mal)" % [seen[0], seen[1], wrong])
+	audio.set_playing(false)
 
 
 func _check(ok: bool, label: String) -> void:

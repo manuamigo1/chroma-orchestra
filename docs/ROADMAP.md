@@ -73,17 +73,19 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **Decidido:** empujar, borrar o pintar un matiz en una copia lo hace en todas.
 - **A revisar en el hito móvil:** empujar 32 trazos largos a `8x` cuesta hasta 3,6 ms de CPU por fotograma en el PC.
 
-### Slice 13 — Suites A–A–B–A
+### Slice 13 — Piezas A A B B
 
-Piezas de 16 a 24 compases.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
 
 - **Por qué:** superar el techo de los bucles cortos de 4 compases, sin fatiga auditiva.
-- **Motor:** soporte multisegmento (`A–A–B–A`) en `dsp_core`.
-- **Importador:** el script offline de Python empareja progresiones compatibles, del mismo género y tonalidad, para generar las suites.
+- **Decidido:** el orden por defecto es `A A B B`, no `A A B A` como se planteó. El motor admite cualquier orden de hasta 8 secciones.
+- **Decidido:** las piezas duran 16 compases: `A A B B` si la progresión tiene 4 y `A B` si tiene 8.
+- **Decidido:** la goma, los motivos y la nota pedal cuentan por sección, no por la pieza entera. En la B, la nota pedal es otra.
+- **Decidido:** la sección se nota en la luz del fondo y en un saltito de la criatura, sin letras ni barra de progreso. El recorrido de la pieza queda para la línea de tiempo del Slice 14.
 
 ### Slice 14 — Mezcla, línea de tiempo y exportación
 
-`dsp_core` y Godot. Que una pieza se pueda equilibrar, volver a ver y sacar de la app. Conviene que el Slice 13 esté hecho: decide cuánto dura una pieza.
+`dsp_core` y Godot. Que una pieza se pueda equilibrar, volver a ver y sacar de la app. Cuánto dura una pieza lo decide el Slice 13.
 
 - **Niveles por instrumento:** sin faders ni decibelios a la vista. Propuesta: tocar un color de la barra y arrastrar hace crecer o menguar su muestra, y con ella su volumen; arrastrar al mínimo lo calla. El nivel es un parámetro continuo más (`std::atomic`, suavizado por muestra), nunca un evento de la cola.
   - Si hace falta más detalle, un nivel por capa sobre el propio trazo, con el mismo gesto.

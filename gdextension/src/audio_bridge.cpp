@@ -2,6 +2,7 @@
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/error_macros.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "chroma/demo_layers.h"
@@ -133,6 +134,9 @@ const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const c
     info["name"] = String::utf8(spec.name.c_str());
     info["minor"] = spec.mode == chroma::Mode::AMinor;
     info["chords"] = static_cast<int>(spec.steps.size());
+    PackedInt32Array form;
+    for (std::size_t i = 0; i < scene.harmony.order_size(); ++i) form.push_back(scene.harmony.span(i).section);
+    info["form"] = form;
     scenes_.push_back({scene, info});
     return scenes_.back().info;
 }
@@ -172,6 +176,12 @@ int AudioBridge::get_pending_scene() const {
     return entered ? -1 : static_cast<int>(requested_tag_ & kIdMask);
 }
 
+int AudioBridge::get_section() const {
+    const chroma::EngineFeedback& feedback = audio_->feedback();
+    const std::uint32_t id = feedback.scene_tag.load(std::memory_order_acquire) & kIdMask; // Antes que el beat
+    return scenes_[id].scene.harmony.span_at(feedback.scene_beat.load(std::memory_order_relaxed)).section;
+}
+
 void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("start_audio"), &AudioBridge::start_audio);
     ClassDB::bind_method(D_METHOD("stop_audio"), &AudioBridge::stop_audio);
@@ -199,4 +209,5 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_scene", "id"), &AudioBridge::set_scene);
     ClassDB::bind_method(D_METHOD("get_active_scene"), &AudioBridge::get_active_scene);
     ClassDB::bind_method(D_METHOD("get_pending_scene"), &AudioBridge::get_pending_scene);
+    ClassDB::bind_method(D_METHOD("get_section"), &AudioBridge::get_section);
 }

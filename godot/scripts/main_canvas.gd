@@ -116,6 +116,7 @@ var _sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.
 var _sent_masks := {} # Y de su máscara; las que faltan están enteras
 var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
+var _section := 0 # Y su sección: 0 = A, 1 = B
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
 @onready var _audio: Node = $AudioBridge
@@ -1000,6 +1001,7 @@ func _on_biome_chosen(biome: SceneLibrary.Biome) -> void:
 func _update_scene(delta: float) -> void:
 	var active: int = _audio.get_active_scene()
 	var pending: int = _audio.get_pending_scene()
+	var section: int = _audio.get_section()
 	if active != _scene:
 		var before: SceneLibrary.Biome = _biomes[_scene]
 		_scene = active
@@ -1007,6 +1009,11 @@ func _update_scene(delta: float) -> void:
 		SceneLibrary.remember(_biomes[active], active, memory_path)
 		if _biomes[active] != before:
 			_dress(_biomes[active], _strip.center_of(active) if _strip.is_open else _toolbar.scenes_button_center())
+	elif section != _section: # La pieza gira: lo dicen la luz del fondo y un saltito
+		_toolbar.cheer()
+		_strip.cheer()
+	_section = section
+	_background.section = section
 	var beat: float = _audio.get_clock_beat()
 	var phase := fposmod(beat, 1.0) if _playing else -1.0
 	_strip.update(delta, beat, _playing, active, pending)

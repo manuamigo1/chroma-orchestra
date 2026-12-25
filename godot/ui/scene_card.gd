@@ -61,7 +61,7 @@ func take_over(clock: float) -> void:
 	_active = 1.0
 
 
-## La escena acaba de entrar.
+## La escena, u otra sección suya, acaba de entrar.
 func celebrate() -> void:
 	_flash = 1.0
 	_speed += ENTER_KICK

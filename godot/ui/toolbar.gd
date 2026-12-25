@@ -350,6 +350,12 @@ func show_creature(biome: SceneLibrary.Biome) -> void:
 	_creature.celebrate()
 
 
+## Un saltito: ha entrado otra sección de la pieza.
+func cheer() -> void:
+	if _creature != null and not _awaiting:
+		_creature.celebrate()
+
+
 ## `beat_phase` como en scene_card.gd.
 func animate(delta: float, beat_phase: float) -> void:
 	if _creature == null:

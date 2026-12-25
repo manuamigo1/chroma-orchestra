@@ -34,7 +34,8 @@ struct LayerGesture {
     float time_scale = 1.0f; // 0.5 = figuras el doble de largas; 2 = el doble de rápidas
     float density = 0.5f;    // [0, 1]: 0 = esqueleto, 1 = lleno de detalle
     // Nota pedal: una sola, grave, que no se mueve con los acordes en varias vueltas de la
-    // progresión. Mientras dure, lo demás no cuenta.
+    // progresión o, si la escena tiene dos secciones, mientras no cambie la que suena. Mientras
+    // dure, lo demás no cuenta.
     bool held = false;
     // Beats que dura el motivo de la capa: 1, 2, 4 u 8. Se repite adaptado a cada acorde. 0 = la
     // frase completa, sin motivo.

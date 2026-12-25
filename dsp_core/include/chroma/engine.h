@@ -171,6 +171,7 @@ private:
     void locate(Layer& layer) const noexcept;
     void schedule(Layer& layer) const noexcept;
     double bar_from_now() const noexcept;
+    double scene_beat() const noexcept; // Beats desde que entró la escena
     void enter_scene(double bar) noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
     void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate, float ramp = 0.0f) noexcept;

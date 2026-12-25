@@ -58,6 +58,7 @@ func _initialize() -> void:
 	await _open_app(_make_scenes_folder(), false)
 	_remove_scenes_folder()
 
+	_check_start()
 	if _only in ["", "trazos"]:
 		await _check_touch()
 		await _check_drawing()
@@ -94,6 +95,7 @@ func _initialize() -> void:
 		await _check_scene_change()
 		await _check_jump()
 		await _check_scene_strip()
+		await _check_sections()
 	if _only in ["", "biomas"]:
 		await _check_biomes()
 		_check_shuffle()
@@ -132,6 +134,12 @@ func _initialize() -> void:
 	DirAccess.remove_absolute(_memory())
 	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
 	quit(0 if _failures == 0 else 1)
+
+
+## Antes que nada: lo que solo es cierto recién abierta la app, se pase el grupo que se pase.
+func _check_start() -> void:
+	_check(_canvas._pigments == Brushes.HOME_PIGMENT, "Cada herramienta arranca con el pigmento que mejor le va")
+	_check(_canvas._background.biome == _brasas() and _canvas._background.wave == 1.0, "El lienzo arranca con el fondo de su bioma")
 
 
 func _check_touch() -> void:
@@ -1383,7 +1391,6 @@ func _check_brushes() -> void:
 	await _seconds(0.3)
 	var paints: PaintBox = _canvas.get_node("%PaintBox")
 	_check(_ui("Swatches").get_child_count() == 4 and not paints.visible, "Cuatro herramientas y una gota; la caja, cerrada")
-	_check(_canvas._pigments == Brushes.HOME_PIGMENT, "  cada una con el pigmento que mejor le va")
 	var played := []
 	for brush in 4:
 		await _click(_ui("Swatches").get_child(brush))
@@ -2635,9 +2642,53 @@ func _check_scene_strip() -> void:
 # --- Fondos y actividad ------------------------------------------------------------
 
 
+## La pieza pasa a otra sección: cambia la luz del sitio y la criatura salta. Nada más.
+func _check_sections() -> void:
+	var background: CanvasBackground = _canvas._background
+	var bar: Toolbar = _canvas.get_node("%Toolbar")
+	var bridge := FakeAudioBridge.new()
+	var text := "chroma-scene 1\nname x\nmode CMajor\nbpm 90\nchord 4 0 0 0 4 7\nsection B\nchord 4 5 5 5 9 0\nchord 4 0 0 0 4 7"
+	_check(bridge.load_scene(text).form == PackedInt32Array([0, 0, 1, 1]) and bridge.load_scene(text + "\nform A B").form == PackedInt32Array([0, 1]),
+			"El puente falso entiende las secciones")
+	bridge.free()
+	_canvas.clear()
+	_audio.beat = 1.0
+	_line(Vector2(200, 200), Vector2(800, 220), 0.6)
+	await _seconds(2.5) # Que se calme el último salto
+	var stroke: MusicalStroke = _canvas._strokes[0]
+	var before := [_canvas._scene, _audio.scene_requests, _audio.added, _audio.removed, _audio.touched, stroke._flame, stroke._pigment,
+			background.biome, background.paper]
+	_check(background.hour == 0.0 and bar._creature._flash < 0.05, "En la A, la luz de siempre")
+	_audio.section = 1
+	await _frames(2)
+	_check(bar._creature._flash > 0.7, "Al entrar la B, la criatura da un saltito")
+	_check(not _strip().visible and _strip()._cards.all(func(c: SceneCard) -> bool: return absf(c._speed) < 1.0), "  y no guarda otro para cuando se abra la tira")
+	await _seconds(0.5)
+	_check(background.hour > 0.2 and background.hour < 0.8, "  y la luz cambia poco a poco (%.2f)" % background.hour)
+	await _seconds(1.8)
+	_check(background.hour == 1.0 and bar._creature._flash < 0.2, "  hasta otra hora del mismo sitio, con un solo salto")
+	var after := [_canvas._scene, _audio.scene_requests, _audio.added, _audio.removed, _audio.touched, stroke._flame, stroke._pigment,
+			background.biome, background.paper]
+	_check(after == before, "  sin tocar la musica, los trazos ni el fondo elegido")
+	_audio.section = 0
+	await _seconds(2.0)
+	_check(background.hour == 0.0, "Con la A vuelve la luz de siempre")
+	_audio.section = 1
+	await _seconds(2.0)
+	await _click(_ui("ScenesButton"))
+	await _seconds(0.8)
+	await _click(_card("Techno") if not _card("Techno").biome.scenes.has(_canvas._scene) else _card("Folk"))
+	_audio.beat = 4.0
+	await _seconds(2.5)
+	_check(_canvas._section == 0 and background.hour == 0.0, "Otra escena empieza por la A, con su luz")
+	if _strip().is_open:
+		await _click(_ui("ScenesButton"))
+	_canvas.clear()
+	await _seconds(0.8)
+
+
 func _check_backgrounds() -> void:
 	var background: CanvasBackground = _canvas._background
-	_check(background.biome == _brasas() and background.wave == 1.0, "El lienzo arranca con el fondo de su bioma")
 	var biomes: Array[SceneLibrary.Biome] = []
 	for genre: String in SceneLibrary.GENRES:
 		biomes.append(SceneLibrary._biome_of(genre))
@@ -2671,12 +2722,16 @@ func _check_backgrounds() -> void:
 			if not background.is_night():
 				await _check_day_contrast(biomes[i])
 				await _shot("30_fondo_%d" % i)
+				await _check_other_hour(biomes[i])
+				await _shot("30_fondo_%d_b" % i)
+				_set_hour(0)
 				continue
 			var middle := Vector2(1.0, 0.0)
 			var high := 0.0
 			var top := 0.0
-			for moment in 8:
-				background._clock = 20.0 + 97.0 * moment
+			for moment in 16: # Los ocho últimos, con la luz de la B
+				_set_hour(moment / 8)
+				background._clock = 20.0 + 97.0 * (moment % 8)
 				await _seconds(0.08)
 				var image := root.get_texture().get_image()
 				if root.use_hdr_2d:
@@ -2693,6 +2748,8 @@ func _check_backgrounds() -> void:
 			_check(middle.x > 0.008 and middle.y < 0.13 and high < 0.25 and top < 0.65,
 					"%s: oscuro y sin competir (mediana %.3f a %.3f, 99 %% por debajo de %.3f, maximo %.3f)"
 					% [biomes[i].title, middle.x, middle.y, high, top])
+			await _shot("30_fondo_%d_b" % i)
+			await _check_other_hour(biomes[i])
 			await _shot("30_fondo_%d" % i)
 		# Los cinco colores sobre cada fondo.
 		for i in biomes.size():
@@ -2717,6 +2774,32 @@ func _check_backgrounds() -> void:
 		_hold(0)
 		_canvas.get_node("UI").visible = true
 	background.show_biome(_brasas(), Vector2.ZERO, true)
+
+
+## La luz de una sección, sin esperar a que llegue.
+func _set_hour(section: int) -> void:
+	_audio.section = section
+	_canvas._background.hour = section
+
+
+## La B se nota, pero es el mismo sitio: mismo momento, con las dos luces. Deja puesta la que no estaba.
+func _check_other_hour(biome: SceneLibrary.Biome) -> void:
+	var means: Array[Vector3] = []
+	var from: int = _audio.section
+	for section: int in [from, 1 - from]:
+		_set_hour(section)
+		await _seconds(0.1)
+		var image := _screen()
+		var sum := Vector3.ZERO
+		for y in range(0, SIZE.y, 9):
+			for x in range(0, SIZE.x, 9):
+				var c := image.get_pixel(x, y)
+				sum += Vector3(c.r, c.g, c.b)
+		means.append(sum / (ceili(SIZE.x / 9.0) * ceili(SIZE.y / 9.0)))
+	var brightest := maxf(means[0][means[0].max_axis_index()], 0.001)
+	var change := (means[1] - means[0]).abs()
+	var ratio := change[change.max_axis_index()] / brightest
+	_check(ratio > 0.04 and ratio < 0.30, "%s: la otra hora se nota sin ser otro sitio (%.0f %%)" % [biome.title, 100.0 * ratio])
 
 
 ## De día manda lo contrario: claro y sin detalles que compitan. Se mide con lo más débil que se puede pintar,
@@ -3317,7 +3400,10 @@ func _check_hints() -> void:
 	var hint: Control = _canvas.get_node("%Hint")
 	var bar: Toolbar = _canvas.get_node("%Toolbar")
 	_hover_at(Vector2(300, 200))
-	await _seconds(0.3)
+	# Con otro aviso a la vista, o recién apagado, el siguiente sale antes: se espera a que no quede ninguno.
+	var deadline := Time.get_ticks_msec() + 6000
+	while (hint.visible or hint._warm > 0.0) and Time.get_ticks_msec() < deadline:
+		await process_frame
 	var harp: Control = _ui("Swatches").get_child(2) # El lápiz
 	_hover(harp)
 	await _seconds(0.25)

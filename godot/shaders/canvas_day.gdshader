@@ -18,6 +18,8 @@ uniform vec3 veil_before = vec3(1.0);
 uniform vec3 veil_after = vec3(1.0);
 uniform float shown = 1.0; // Qué parte de la mezcla le toca: 0, solo el anterior; 1, la ola; 2, solo el nuevo
 uniform float clock = 0.0; // s
+uniform float hour = 0.0; // 0, la luz de siempre; 1, la de la sección B: el mismo sitio a otra hora
+const vec3 AFTERNOON = vec3(1.0, 0.93, 0.80);
 
 vec3 over(vec3 c, vec4 paint) {
 	return paint.rgb + c * (1.0 - paint.a);
@@ -60,6 +62,7 @@ void fragment() {
 	if (f < 1.0) {
 		c = mix(over(world(before, air_before, veil_before, UV, px, sway), texture(land_before, lean)), c, f);
 	}
+	c *= mix(vec3(1.0), AFTERNOON, hour * mix(0.65, 1.0, UV.x)); // Entra por un lado
 	c *= 1.0 + 0.055 * (0.5 * tooth(px) + 0.5 * tooth(px * 1.9) - 0.55);
 	COLOR = vec4(to_linear(clamp(c, 0.0, 1.0)), 1.0);
 }

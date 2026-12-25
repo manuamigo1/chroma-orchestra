@@ -4640,6 +4640,52 @@ void test_section_audio() {
     check(!engine->set_scene(invalid) && !engine->set_scene(uneven) && engine->set_scene(small), "Cambio de escena: rechaza una B vacia o que no mide lo que su seccion");
 }
 
+// La interfaz sabe qué sección suena por los beats que lleva la escena, contados desde que entró.
+void test_section_feedback() {
+    std::string error;
+    SceneSpec brief = suite_spec({0, 0, 1, 1});
+    brief.steps.resize(2); // A de 8 beats y B de 4
+    brief.steps_b.resize(1);
+    Scene small = *arrange_scene(brief, error);
+    small.tag = 7;
+    auto engine = make_empty_engine(); // Brasas, a 120: 24000 muestras por beat
+    const EngineFeedback& feedback = engine->feedback();
+    std::vector<float> out(2 * 512);
+    const auto pass = [&](double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * kSampleRate / 480.0); ++i) engine->process(out.data(), 480);
+    };
+    engine->set_playing(true);
+    pass(1.0);
+    engine->set_scene(small);
+    pass(0.5);
+    check(feedback.scene_tag == 0 && std::abs(feedback.scene_beat - 3.0) < 1e-6, "Beat de la escena: en cola, sigue el de la que suena", text("%.3f", feedback.scene_beat.load()));
+
+    // Dos vueltas de la pieza, que entra en el beat 4: siempre desde ahí, y con la sección que toca.
+    int wrong = 0, seen[2] = {0, 0};
+    double drift = 0.0;
+    pass(0.5);
+    while (feedback.beat_position < 4.0 + 48.0 - 0.1) {
+        engine->process(out.data(), 480);
+        const double beat = feedback.beat_position - 4.0;
+        drift = std::max(drift, std::abs(feedback.scene_beat - beat));
+        const double place = std::fmod(beat, 24.0);
+        const int section = small.harmony.span_at(feedback.scene_beat).section;
+        if (std::abs(place - 16.0) > 0.01 && place > 0.01 && place < 23.99) wrong += section != (place > 16.0 ? 1 : 0);
+        ++seen[section];
+    }
+    check(feedback.scene_tag == 7 && drift < 1e-6 && wrong == 0 && seen[0] > 1000 && seen[1] > 500, "  desde que entra, cuenta desde su compas y da la seccion que suena",
+          text("deriva %.1e, %d mal, %d bloques en A y %d en B", drift, wrong, seen[0], seen[1]));
+
+    engine->set_playing(false);
+    pass(0.1);
+    const double held = feedback.scene_beat;
+    pass(0.5);
+    check(feedback.scene_beat == held && small.harmony.span_at(held).section == 1, "  en pausa se queda donde estaba");
+    small.tag = 8;
+    engine->set_scene(small); // Parado entra en el acto, desde el principio del compás
+    check(feedback.scene_tag == 8 && feedback.scene_beat < 4.0 && small.harmony.span_at(feedback.scene_beat).section == 0, "  y una escena nueva empieza por la A, sin esperar al siguiente bloque");
+}
+
 // Para escuchar: la misma música en A A B A y en A A B B, dos vueltas de cada una.
 void render_suite(const std::string& wav_path) {
     constexpr double kPiece = 40.0; // Segundos: 16 compases a 96
@@ -4922,7 +4968,10 @@ int main(int argc, char** argv) {
         test_section_file();
     }
     if (runs("costuras")) test_section_breath();
-    if (runs("suite")) test_section_audio();
+    if (runs("suite")) {
+        test_section_audio();
+        test_section_feedback();
+    }
     if (runs("slice13")) {
         render_suite(folder + "test_slice13_suite.wav");
         render_suite_pedal(folder + "test_slice13_pedal.wav");

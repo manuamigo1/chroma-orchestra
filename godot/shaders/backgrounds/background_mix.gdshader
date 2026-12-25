@@ -13,6 +13,8 @@ uniform sampler2D land_live : filter_linear, repeat_disable; // La forma que se 
 uniform float live = 0.0;
 uniform float shown = 1.0; // Como en canvas_day
 uniform float clock = 0.0;
+uniform float hour = 0.0; // 0, la luz de siempre; 1, la de la sección B: el mismo sitio a otra hora
+const vec3 MOONLIGHT = vec3(0.84, 0.98, 1.16);
 
 vec3 over(vec3 c, vec4 paint) {
 	return paint.a > 0.0 ? to_linear(clamp(paint.rgb + to_srgb(c) * (1.0 - paint.a), 0.0, 1.0)) : c;
@@ -38,5 +40,6 @@ void fragment() {
 	float fibre = noise(px * mat2(vec2(0.10, 0.31), vec2(-0.42, 0.13)))
 			+ noise(px * mat2(vec2(0.26, -0.07), vec2(0.10, 0.32)));
 	light *= 1.0 + 0.09 * (fibre - 1.0) + 0.15 * (hash(floor(px)) - 0.5);
-	COLOR = vec4(color * pow(light, 2.2), 1.0); // Las proporciones son de sRGB; esto es lineal
+	vec3 moon = mix(vec3(1.0), MOONLIGHT, hour * mix(0.65, 1.0, UV.x)); // Entra por un lado
+	COLOR = vec4(color * pow(light * moon, vec3(2.2)), 1.0); // Las proporciones son de sRGB; esto es lineal
 }

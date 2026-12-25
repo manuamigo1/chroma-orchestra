@@ -38,6 +38,7 @@ var beat := 0.0: ## Al cruzar un compás entra la escena en cola, como en el mot
 var scenes: Array[Dictionary] = []
 var active_scene := 0
 var pending_scene := -1
+var section := 0 ## La que suena, según el test; una escena nueva empieza por la A
 var scene_requests := 0
 var levels := PackedFloat32Array() ## Lo que suena cada capa, según el test
 
@@ -45,7 +46,7 @@ var levels := PackedFloat32Array() ## Lo que suena cada capa, según el test
 func _init() -> void:
 	levels.resize(12)
 	for title: String in ["Brasas", "Alba", "Bruma", "Marea", "Constelación"]:
-		scenes.append({"id": scenes.size(), "name": title, "minor": false, "chords": 4})
+		scenes.append({"id": scenes.size(), "name": title, "minor": false, "chords": 4, "form": PackedInt32Array([0])})
 
 
 func start_audio() -> bool:
@@ -159,8 +160,13 @@ func get_scenes() -> Array[Dictionary]:
 func load_scene(text: String) -> Dictionary:
 	if not text.begins_with("chroma-scene 1") or "chord " not in text:
 		return {}
-	var info := {"id": scenes.size(), "name": text.get_slice("name ", 1).get_slice("\n", 0),
-			"minor": "mode AMinor" in text, "chords": text.count("chord ")}
+	var form := PackedInt32Array([0])
+	if "section B" in text: # Sin orden escrito, A A B B
+		form = [0, 0, 1, 1]
+		if "form " in text:
+			form = Array(text.get_slice("form ", 1).get_slice("\n", 0).split(" ")).map(func(s: String) -> int: return int(s == "B"))
+	var info := {"id": scenes.size(), "name": text.get_slice("name ", 1).get_slice("\n", 0), "minor": "mode AMinor" in text,
+			"chords": text.get_slice("section B", 0).count("chord "), "form": form}
 	scenes.append(info)
 	return info
 
@@ -184,7 +190,12 @@ func get_pending_scene() -> int:
 	return pending_scene
 
 
+func get_section() -> int:
+	return section
+
+
 func _enter_scene() -> void:
 	if pending_scene >= 0:
 		active_scene = pending_scene
+		section = 0
 		pending_scene = -1
