@@ -259,5 +259,6 @@ Una escena puede tener dos secciones, A y B, cada una con su progresión. Casi t
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
+- **Slice 13b, sala y presencia (`dsp_core`):** reverb nueva, orquesta más ancha, transitorios mecánicos por nota y arco dinámico en A A B B. Cambia sonidos aprobados: escuchar antes y después.
 - **Slice 14, mezcla, línea de tiempo y exportación (`dsp_core` y Godot):** nivel por instrumento, la pieza animándose en el tiempo, y exportar audio y vídeo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

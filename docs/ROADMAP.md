@@ -83,6 +83,23 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **Decidido:** la goma, los motivos y la nota pedal cuentan por sección, no por la pieza entera. En la B, la nota pedal es otra.
 - **Decidido:** la sección se nota en la luz del fondo y en un saltito de la criatura, sin letras ni barra de progreso. El recorrido de la pieza queda para la línea de tiempo del Slice 14.
 
+### Slice 13b — Sala y presencia
+
+Solo `dsp_core`. Que la orquesta suene en un sitio y con más cuerpo. Aprobado el 25 de diciembre de 2026.
+
+- **Sala nueva:** una reverb con primeras reflexiones y modulación, en lugar de la actual, de tipo Freeverb (4 peines y 2 pasa-todo). Sigue siendo la única: el Agua entra por ella.
+- **Orquesta más ancha:** cuidando que en mono, como en muchas tablets, no se pierda nada. La diferencia entre lado y centro es hoy de -10 a -14 dB; no se busca el -1 a -4 dB de los bucles de pop.
+- **Transitorios mecánicos por nota:** arco, dedos y soplo. **Decidido:** sin textura continua de ruido de fondo por bioma.
+- **Arco dinámico en `A A B B`:** que la intensidad crezca y se recoja a lo largo de la pieza.
+- **Cómo se valida:** los tres primeros cambian sonidos ya aprobados, incluida la viola y sus huellas en `dsp_test`. Hace falta un render de antes y otro de después, y escucharlos, antes de dar por buenas las huellas nuevas.
+- **Coste:** 12 capas con todos los matices gastan hoy un 6,8 % de un núcleo del PC. Falta medirlo en una tablet real.
+
+**Para más adelante:**
+- Aprovechar el margen de salida en tablet: hoy quedan unos 6 dB por debajo del limitador. Sin duplicar modos en la interfaz.
+- Coro y percusión suave, sintetizados.
+
+**Descartado:** usar audio de la carpeta Beatmaking. La referencia de timbres sigue siendo VSCO 2 CE (CC0).
+
 ### Slice 14 — Mezcla, línea de tiempo y exportación
 
 `dsp_core` y Godot. Que una pieza se pueda equilibrar, volver a ver y sacar de la app. Cuánto dura una pieza lo decide el Slice 13.
