@@ -8,6 +8,8 @@ add_library(dsp_core STATIC
     src/own_scenes.cpp
     src/scene_arranger.cpp
     src/scene_file.cpp
+    src/offline_render.cpp
+    src/wav_file.cpp
 )
 target_include_directories(dsp_core PUBLIC include)
 target_compile_features(dsp_core PUBLIC cxx_std_20)
@@ -34,7 +36,8 @@ if(BUILD_TESTING)
                   color acorde motivo mascara huecos herramientas slice11
                   agua eco brisa matices slice12 espejo reflejo slice12b
                   secciones costuras suite slice13
-                  sala mono ataque arco)
+                  sala mono ataque arco
+                  niveles exportar)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

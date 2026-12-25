@@ -115,6 +115,11 @@ void AudioBridge::set_layer_sends(int layer_id, float water, float echo, float b
     modulation->send_breeze.store(breeze, std::memory_order_relaxed);
 }
 
+void AudioBridge::set_instrument_level(int role, float level) {
+    ERR_FAIL_INDEX_MSG(role, chroma::kRoleCount, "El instrumento no existe.");
+    audio_->set_instrument_level(chroma::role_layer(role).instrument, level);
+}
+
 double AudioBridge::get_clock_beat() const {
     return audio_->feedback().beat_position.load(std::memory_order_relaxed);
 }
@@ -182,6 +187,19 @@ int AudioBridge::get_section() const {
     return scenes_[id].scene.harmony.span_at(feedback.scene_beat.load(std::memory_order_relaxed)).section;
 }
 
+bool AudioBridge::start_export(const String& path) {
+    chroma::Score score = audio_->snapshot(scenes_[static_cast<std::size_t>(get_active_scene())].scene);
+    if (score.layers.empty()) return false;
+    const CharString utf8 = path.utf8();
+    return export_.start(std::move(score), std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.get_data())));
+}
+
+void AudioBridge::cancel_export() { export_.cancel(); }
+
+int AudioBridge::get_export_state() const { return static_cast<int>(export_.state()); }
+
+float AudioBridge::get_export_progress() const { return export_.progress(); }
+
 void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("start_audio"), &AudioBridge::start_audio);
     ClassDB::bind_method(D_METHOD("stop_audio"), &AudioBridge::stop_audio);
@@ -202,6 +220,11 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_layer_mask", "layer_id", "mask"), &AudioBridge::set_layer_mask);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &AudioBridge::set_layer_pan, DEFVAL(0.0f));
+    ClassDB::bind_method(D_METHOD("set_instrument_level", "role", "level"), &AudioBridge::set_instrument_level);
+    ClassDB::bind_method(D_METHOD("start_export", "path"), &AudioBridge::start_export);
+    ClassDB::bind_method(D_METHOD("cancel_export"), &AudioBridge::cancel_export);
+    ClassDB::bind_method(D_METHOD("get_export_state"), &AudioBridge::get_export_state);
+    ClassDB::bind_method(D_METHOD("get_export_progress"), &AudioBridge::get_export_progress);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);

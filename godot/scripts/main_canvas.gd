@@ -25,6 +25,7 @@ const Landscape := preload("res://scripts/landscape.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
 const PaperPicker := preload("res://ui/paper_picker.gd")
 const PaintBox := preload("res://ui/paint_box.gd")
+const BalanceSheet := preload("res://ui/balance_sheet.gd")
 const Brushes := preload("res://scripts/brushes.gd")
 const Hint := preload("res://ui/hint.gd")
 const Mode := Toolbar.Mode
@@ -39,6 +40,8 @@ const SHADE_EASE := 0.4 # Por muestra: la presión no da saltos dentro de una pa
 const SHAPE_PAUSE := 48.0 # px que avanza la goma entre dos formas del paisaje: se solapan mucho
 const SWELL_BEATS := 2.0 # Lo que tarda la tinta en respirar una vez
 const PULSE_DECAY := 4.0 # Por beat
+const EXPORT_RUNNING := 1 # AudioBridge.get_export_state()
+const EXPORT_DONE := 2
 const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantalla
 
 ## Una pasada de la goma. Deshacer la revierte entera.
@@ -114,6 +117,11 @@ var _brushes: Array[ShaderMaterial] = [] # Todo lo que pinta trazos
 var _pool := LayerPool.new()
 var _sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
 var _sent_masks := {} # Y de su máscara; las que faltan están enteras
+var _exporting := "" # El archivo que se está guardando
+var _choosing := false # Con el diálogo de guardar abierto
+## Pregunta dónde guardar: (nombre sugerido, qué hacer con la ruta; vacía si no se elige). Los tests la sustituyen.
+var choose_file: Callable = _open_save_dialog
+var _save_folder := OS.get_system_dir(OS.SYSTEM_DIR_MUSIC) # La última que se eligió
 var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
 var _section := 0 # Y su sección: 0 = A, 1 = B
@@ -131,6 +139,7 @@ var _section := 0 # Y su sección: 0 = A, 1 = B
 @onready var _strip: SceneStrip = %SceneStrip
 @onready var _picker: PaperPicker = %PaperPicker
 @onready var _paints: PaintBox = %PaintBox
+@onready var _balance: BalanceSheet = %BalanceSheet
 @onready var _welcome: Welcome = %Welcome
 @onready var _hint: Hint = %Hint
 
@@ -143,9 +152,7 @@ func _ready() -> void:
 	_stylus.sampled.connect(_on_stylus_sampled)
 	_toolbar.brush_selected.connect(_on_brush_selected)
 	_toolbar.pigment_pressed.connect(func() -> void:
-			_strip.fold()
-			_picker.fold()
-			_paints.toggle())
+			_open_only(_paints))
 	_paints.toggled.connect(_toolbar.show_paints_open)
 	_paints.pigment_chosen.connect(_on_pigment_chosen)
 	_toolbar.mode_pressed.connect(func() -> void:
@@ -162,13 +169,13 @@ func _ready() -> void:
 	_toolbar.play_pressed.connect(toggle_playing)
 	_toolbar.touch_start_toggled.connect(func(on: bool) -> void: _sound_on_touch = on)
 	_toolbar.scenes_pressed.connect(func() -> void:
-			_picker.fold()
-			_paints.fold()
-			_strip.toggle())
+			_open_only(_strip))
 	_toolbar.paper_pressed.connect(func() -> void:
-			_strip.fold()
-			_paints.fold()
-			_picker.toggle())
+			_open_only(_picker))
+	_toolbar.balance_pressed.connect(func() -> void: _open_only(_balance))
+	_balance.toggled.connect(_toolbar.show_balance_open)
+	_balance.level_changed.connect(_audio.set_instrument_level)
+	_balance.save_pressed.connect(_ask_where_to_save)
 	_toolbar.mirror_pressed.connect(_next_mirror)
 	_toolbar.land_pressed.connect(func() -> void: _set_land(not _on_land))
 	_toolbar.tool_selected.connect(func(tool: int) -> void:
@@ -220,6 +227,7 @@ func _process(delta: float) -> void:
 	var levels: PackedFloat32Array = _audio.get_layer_levels()
 	for layer in _pool.layers:
 		_update_layer(layer, delta)
+		layer.volume = _balance.levels[layer.role]
 		layer.show_level(delta, levels[layer.id], _playing)
 	_update_scene(delta)
 	var erasing := _active_mode() == Mode.ERASE
@@ -228,6 +236,7 @@ func _process(delta: float) -> void:
 			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos, _erasing or _shading != null)
 	_guides.update(delta, _fold > 1 and _active_mode() == Mode.PAINT and not _on_shades and not _welcome.is_waiting(),
 			_background.darkness())
+	_update_balance(delta)
 	_hint.update(delta, _toolbar, _stylus.can_hover and not pen.is_down)
 	_picker.update(delta)
 	_paints.update(delta, _toolbar.pigment_button_center().x)
@@ -242,6 +251,84 @@ func _active_mode() -> Mode:
 	if _stylus.current.eraser:
 		return Mode.ERASE
 	return Mode.DEFORM if _space_held or _right_held else _mode
+
+
+## Solo un panel abierto a la vez; con null, ninguno.
+func _open_only(panel: Control) -> void:
+	for other: Control in [_strip, _picker, _paints, _balance]:
+		if other != panel:
+			other.fold()
+	if panel != null:
+		panel.toggle()
+
+
+# --- Equilibrio y exportación ----------------------------------------------------
+
+
+func _update_balance(delta: float) -> void:
+	var playing := PackedFloat32Array([-1.0, -1.0, -1.0, -1.0, -1.0])
+	for layer in _pool.layers:
+		playing[layer.role] = maxf(playing[layer.role], layer.activity() if _playing else 0.0)
+	var busy := not _exporting.is_empty()
+	var progress: float = _audio.get_export_progress() if busy else -1.0
+	_balance.show_playing(playing)
+	_balance.show_saving(_can_save(), progress)
+	_balance.update(delta, _toolbar.balance_button_center().x)
+	_toolbar.show_saving(progress)
+	_hint.ceiling = _balance.top()
+	# Lo cuenta cuando se puede leer: con el lápiz apoyado no salen avisos.
+	if busy and _audio.get_export_state() != EXPORT_RUNNING and not _stylus.current.is_down and _toolbar.is_visible_in_tree():
+		_toolbar.announce_saved(_exporting if _audio.get_export_state() == EXPORT_DONE else "")
+		_exporting = ""
+
+
+## Hace falta algo que se oiga: al menos una capa que no esté callada del todo.
+func _can_save() -> bool:
+	return _exporting.is_empty() and not _choosing and _pool.layers.any(func(layer: AudioLayer) -> bool: return _balance.levels[layer.role] > 0.0)
+
+
+func _ask_where_to_save() -> void:
+	if not _can_save():
+		return
+	_choosing = true
+	choose_file.call("chroma_%s_%s.wav" % [_file_word(_dressed().title), Time.get_date_string_from_system()], _save_to)
+
+
+## La foto del lienzo se hace aquí, al aceptar.
+func _save_to(path: String) -> void:
+	_choosing = false
+	if path.is_empty() or not _can_save(): # Se ha cancelado
+		return
+	if path.get_extension().to_lower() != "wav":
+		path += ".wav"
+	_save_folder = path.get_base_dir()
+	if _audio.start_export(path):
+		_exporting = path.get_file()
+	else:
+		_toolbar.announce_saved("")
+
+
+func _open_save_dialog(suggested: String, done: Callable) -> void:
+	var asked := ERR_UNAVAILABLE
+	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		asked = DisplayServer.file_dialog_show("Guardar tu música", _save_folder, suggested, false, DisplayServer.FILE_DIALOG_MODE_SAVE_FILE,
+				PackedStringArray(["*.wav;Música WAV;audio/wav"]), func(ok: bool, paths: PackedStringArray, _filter: int) -> void:
+					done.call(paths[0] if ok and not paths.is_empty() else ""))
+	if asked != OK: # Sin diálogo del sistema, a la carpeta de música
+		done.call(_save_folder.path_join(suggested))
+
+
+## Un título como parte de un nombre de archivo: «Clásica» es «clasica».
+static func _file_word(title: String) -> String:
+	var word := ""
+	for letter in title.to_lower():
+		var plain := "áéíóúüñ".find(letter)
+		letter = "aeiouun"[plain] if plain >= 0 else letter
+		word += letter if letter in "abcdefghijklmnopqrstuvwxyz0123456789-" else "_"
+	while word.contains("__"):
+		word = word.replace("__", "_")
+	word = word.trim_prefix("_").trim_suffix("_")
+	return word if not word.is_empty() else "musica"
 
 
 # --- Entrada -----------------------------------------------------------------
@@ -383,9 +470,7 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	var began := sample.is_down and not _was_down
 	_was_down = sample.is_down
 	if began:
-		_strip.fold()
-		_picker.fold()
-		_paints.fold()
+		_open_only(null)
 	if sample.eraser and _shown_mode != Mode.ERASE:
 		# Se ha sabido con el lápiz ya apoyado: lo que empezó no era un trazo.
 		began = sample.is_down
@@ -977,7 +1062,7 @@ func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
 ## Vuelve al panorama. El dibujo se queda y la música sigue.
 func _on_cover_chosen() -> void:
 	_finish_drawing()
-	_strip.fold()
+	_open_only(null)
 	_toolbar.visible = false
 	_welcome.open()
 
@@ -1043,6 +1128,7 @@ func _show_biome(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -
 	_background.show_biome(biome, origin, at_once)
 	_toolbar.show_palette(biome.palette, biome.ink)
 	_paints.show_palette(biome.palette, biome.ink)
+	_balance.show_palette(biome.palette, biome.ink)
 	_picker.show_paper(biome.paper, _background.tint, biome)
 
 
@@ -1103,10 +1189,11 @@ func _show_skin() -> void:
 	var land := Papers.at(maxi(_background.paper, 0)).land
 	_toolbar.show_night(night, land)
 	_paints.show_land(_on_land, land)
-	if _strip.night != night or _picker.night != night or _paints.night != night:
+	if _strip.night != night or _picker.night != night or _paints.night != night or _balance.night != night:
 		_strip.night = night
 		_picker.night = night
 		_paints.night = night
+		_balance.night = night
 		_hint.show_night(night)
 
 

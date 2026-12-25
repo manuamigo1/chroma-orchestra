@@ -21,6 +21,7 @@
 [ext_resource type="Shader" path="res://shaders/strokes/echo_dry.gdshader" id="24"]
 [ext_resource type="Shader" path="res://shaders/strokes/echo_water.gdshader" id="25"]
 [ext_resource type="Script" path="res://scripts/mirror_guides.gd" id="26"]
+[ext_resource type="PackedScene" path="res://ui/balance_sheet.tscn" id="30"]
 
 [sub_resource type="ShaderMaterial" id="StrokeMaterial"]
 shader = ExtResource("3")
@@ -139,6 +140,9 @@ unique_name_in_owner = true
 unique_name_in_owner = true
 
 [node name="PaintBox" parent="UI" instance=ExtResource("16")]
+unique_name_in_owner = true
+
+[node name="BalanceSheet" parent="UI" instance=ExtResource("30")]
 unique_name_in_owner = true
 
 [node name="Toolbar" parent="UI" instance=ExtResource("4")]

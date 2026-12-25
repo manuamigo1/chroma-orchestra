@@ -2,7 +2,8 @@
 // Grupos: basico, render, transiciones, voces, capas, instrumentos, volumen, conjunto,
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
 // gesto, compas, borrar, contraste, mezcla7, actividad, pedal, color, acorde, motivo, mascara, huecos,
-// herramientas, slice11, agua, eco, brisa, matices, slice12, espejo, reflejo y slice12b. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// herramientas, slice11, agua, eco, brisa, matices, slice12, espejo, reflejo, slice12b, secciones, costuras, suite, slice13, sala, mono, ataque, arco,
+// niveles y exportar. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -36,11 +37,13 @@
 #include "chroma/demo_layers.h"
 #include "chroma/engine.h"
 #include "chroma/mirror_voice.h"
+#include "chroma/offline_render.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
 #include "chroma/room.h"
 #include "chroma/send_fx.h"
 #include "chroma/stroke_patterns.h"
+#include "chroma/wav_file.h"
 #include "instrument_profiles.h"
 #include "viola_body_ir.h"
 
@@ -5206,6 +5209,262 @@ void test_layer_levels() {
           "Actividad: identica con bloques de 64, 512 e irregulares");
 }
 
+// --- Niveles por instrumento y exportación (Slice 14a) -------------------------------------
+
+// Una orquesta con todo lo que puede llevar un lienzo: gestos, goma, matices, espejo y niveles.
+Score canvas_score(const Scene& scene, double beats) {
+    Score score;
+    score.seed = kBreathSeed;
+    score.beats = beats;
+    score.scenes.push_back(scene);
+    score.events.push_back({0.0, ScoreEvent::SetScene{0}});
+    score.events.push_back({0.0, ScoreEvent::SetLevel{Instrument::Viola, 0.6f}});
+    score.events.push_back({0.0, ScoreEvent::SetLevel{Instrument::Celesta, kMaxLevel}});
+    for (int role = 0; role < kRoleCount; ++role) {
+        LayerConfig config = role_layer(role);
+        if (role == 1) config.gesture.voicing = Voicing::Full;
+        if (role == 2) config.phase_mask = 0xFFFF00FFu;
+        if (role == 3) config.gesture.mirror_voice = true;
+        LayerModulation modulation;
+        modulation.expression = 0.6f;
+        modulation.pan = 0.3f * static_cast<float>(role) - 0.6f;
+        modulation.spread = role == 3 ? 0.6f : 0.0f;
+        modulation.send_water = role == 1 ? 1.0f : 0.0f;
+        modulation.send_echo = role == 4 ? 1.0f : 0.0f;
+        modulation.send_breeze = role == 2 ? 0.7f : 0.0f;
+        score.layers.push_back(config);
+        const auto layer = static_cast<std::size_t>(role);
+        score.events.push_back({0.0, ScoreEvent::AddLayer{layer, layer, ModulationValues(modulation)}});
+    }
+    return score;
+}
+
+std::vector<float> play_score(const Score& score, const std::vector<std::uint32_t>& blocks) {
+    OfflineRenderer renderer(score);
+    std::vector<float> out, block;
+    for (std::size_t i = 0;; ++i) {
+        const std::uint32_t frames = blocks[i % blocks.size()];
+        block.resize(2 * static_cast<std::size_t>(frames));
+        const std::uint32_t got = renderer.render(block.data(), frames);
+        out.insert(out.end(), block.begin(), block.begin() + 2 * static_cast<std::ptrdiff_t>(got));
+        if (got < frames) return out;
+    }
+}
+
+double loudest_db(const std::vector<float>& stereo, double from_s, double to_s) {
+    float p = 1.0e-10f;
+    const auto at = [&](double s) { return std::min(stereo.size(), 2 * static_cast<std::size_t>(s * kSampleRate)); };
+    for (std::size_t i = at(from_s); i < at(to_s); ++i) p = std::max(p, std::abs(stereo[i]));
+    return 20.0 * std::log10(p);
+}
+
+void test_instrument_levels() {
+    const Scene embers = *own_scene(0);
+    const auto one = [&](int role, float sends) {
+        auto engine = make_breathing_engine(embers);
+        LayerModulation& m = engine->modulation(2);
+        m.expression = 0.35f; // Lejos del limitador: lo que queda es lineal
+        m.send_water = m.send_echo = m.send_breeze = sends;
+        engine->set_layer(2, role_layer(role));
+        return engine;
+    };
+    LevelSmoother smoother;
+    smoother.prepare(kSampleRate, 0.040);
+    smoother.snap(0.3f);
+    smoother.set_target(1.0f);
+    for (int i = 0; i < 48000; ++i) smoother.next();
+    const bool back = smoother.next() == 1.0f;
+    smoother.set_target(0.0f);
+    for (int i = 0; i < 48000; ++i) smoother.next();
+    check(back && smoother.is_silent(), "Niveles: llegan a 1 y a 0 exactos, no se quedan a las puertas");
+
+    for (int role = 0; role < kRoleCount; ++role) {
+        const Instrument instrument = role_layer(role).instrument;
+        const char* const name = kInstrumentNames[static_cast<std::size_t>(instrument)];
+        const auto natural = render(*one(role, 0.0f), 6 * 48000, {512});
+        auto same = one(role, 0.0f);
+        for (int i = 0; i < kInstrumentCount; ++i) same->instrument_level(static_cast<Instrument>(i)) = i == static_cast<int>(instrument) ? 1.0f : 0.0f;
+        check(render(*same, 6 * 48000, {512}) == natural, "Niveles: a 1, identico bit a bit; los demas no lo tocan", name);
+
+        auto half = one(role, 0.0f);
+        half->instrument_level(instrument) = 0.5f;
+        same = one(role, 0.0f); // Entra ya con su nivel, sin rampa desde 1
+        half->set_layer(2, role_layer(role));
+        const auto halved = render(*half, 6 * 48000, {512});
+        const double drop = loudest_db(halved, 1.0, 6.0) - loudest_db(natural, 1.0, 6.0);
+        check(std::abs(drop + 6.02) < 0.7, "Niveles: a la mitad, 6 dB menos", text("%s: %.2f dB", name, drop));
+
+        // Callado desde el principio no llega nada a ningún bus.
+        auto silent = std::make_unique<Engine>();
+        silent->set_variation(true, kBreathSeed);
+        silent->instrument_level(instrument) = 0.0f;
+        silent->prepare();
+        silent->set_scene(embers);
+        silent->modulation(2).send_water = silent->modulation(2).send_echo = silent->modulation(2).send_breeze = 1.0f;
+        silent->modulation(2).reverb_send = 1.0f;
+        silent->set_layer(2, role_layer(role));
+        silent->set_playing(true);
+        check(peak(render(*silent, 6 * 48000, {512})) == 0.0f, "Niveles: a 0, silencio exacto tambien en la sala y los matices", name);
+
+        // Callado en marcha, a los 4 s: lo que ya estaba en los buses se apaga y no entra nada más.
+        auto hushed = one(role, 1.0f);
+        bool shown = true;
+        const auto out = render(*hushed, 16 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            if (frame == 375 * kGrid) e.instrument_level(instrument) = 0.0f;
+            if (frame > 600 * kGrid) shown = shown && e.feedback().layer_level[2].load() < 1.0e-3f;
+        });
+        check(shown && loudest_db(out, 14.0, 16.0) < -85.0, "Niveles: callado en marcha, sin cola fantasma",
+              text("%s: %.0f dBFS antes, %.0f diez segundos despues", name, loudest_db(out, 2.0, 4.0), loudest_db(out, 14.0, 16.0)));
+    }
+
+    const auto wild = [](Engine& engine, std::uint32_t frame) {
+        for (int i = 0; i < kInstrumentCount; ++i) {
+            if (frame % (47 * kGrid) == static_cast<std::uint32_t>(i) * 9 * kGrid) {
+                engine.instrument_level(static_cast<Instrument>(i)) = (frame / (47 * kGrid)) % 2 == 0 ? 0.0f : kMaxLevel;
+            }
+        }
+    };
+    const auto orchestra = [&] {
+        auto engine = make_breathing_engine(embers);
+        for (int role = 0; role < kRoleCount; ++role) {
+            engine->modulation(static_cast<std::size_t>(role)).expression = 0.5f;
+            engine->set_layer(static_cast<std::size_t>(role), role_layer(role));
+        }
+        return engine;
+    };
+    const auto jumpy = render(*orchestra(), 12 * 48000, {512}, wild);
+    check(all_finite(jumpy) && peak(jumpy) < 0.98f, "Niveles: a saltos entre 0 y el tope, sin saturar", text("pico %.3f", peak(jumpy)));
+    check_no_clicks(jumpy, "  y sin clicks");
+    check(render(*orchestra(), 12 * 48000, {64, 17, 480}, wild) == jumpy, "  y no depende del tamano de bloque");
+
+    auto top = one(3, 0.0f), over = one(3, 0.0f), odd = one(3, 0.0f);
+    top->instrument_level(Instrument::Clarinet) = kMaxLevel;
+    over->instrument_level(Instrument::Clarinet) = 40.0f;
+    odd->instrument_level(Instrument::Clarinet) = std::numeric_limits<float>::quiet_NaN();
+    check(render(*over, 96000, {512}) == render(*top, 96000, {512}) && render(*odd, 96000, {512}) == render(*one(3, 0.0f), 96000, {512}),
+          "Niveles: por encima del tope se acota y un NaN es el neutro");
+
+    // Seis acuarelas calladas piden 18 voces: lo que se oye no puede notarlo.
+    const auto crowded = [&](bool with_violas) {
+        auto engine = make_breathing_engine(embers);
+        engine->instrument_level(Instrument::Viola) = 0.0f;
+        constexpr int kHeard[] = {0, 2, 3, 2, 4, 2};
+        for (std::size_t i = 0; i < 12; ++i) {
+            if (i >= 6 && !with_violas) break;
+            LayerConfig config = role_layer(i < 6 ? kHeard[i] : 1);
+            if (i >= 6) config.gesture.voicing = Voicing::Full;
+            engine->modulation(i).expression = 0.4f;
+            engine->set_layer(i, config);
+        }
+        return render(*engine, 16 * 48000, {512});
+    };
+    const auto with = crowded(true), without = crowded(false);
+    double a = 0.0, b = 0.0;
+    for (const float v : with) a += static_cast<double>(v) * v;
+    for (const float v : without) b += static_cast<double>(v) * v;
+    check(std::abs(10.0 * std::log10(a / b)) < 0.3, "Niveles: lo callado cede sus voces a lo que se oye", text("%.2f dB de diferencia", 10.0 * std::log10(a / b)));
+}
+
+void test_offline_render(const std::string& folder) {
+    std::string error;
+    const Scene suite = *arrange_scene(suite_spec({}), error), embers = *own_scene(0);
+    check(piece_beats(suite) == 64.0 && std::fmod(piece_beats(embers), embers.harmony.length_beats()) == 0.0 && piece_beats(embers) >= 64.0,
+          "Exportar: la pieza entera, y los bucles hasta 16 compases", text("%.0f y %.0f beats", piece_beats(suite), piece_beats(embers)));
+
+    const Score score = canvas_score(suite, piece_beats(suite));
+    const auto out = play_score(score, {4096});
+    const double seconds = 64.0 * 60.0 / suite.bpm;
+    const auto expected = static_cast<std::size_t>(std::llround(seconds * kSampleRate) + std::llround(OfflineRenderer::kTailSeconds * kSampleRate));
+    check(out.size() == 2 * expected, "Exportar: dura la pieza mas 4 s de cola", text("%.2f s", static_cast<double>(out.size()) / 2.0 / kSampleRate));
+    check(all_finite(out) && peak(out) < 0.98f && peak(out) > 0.1f, "Exportar: sin NaN ni clipping", text("pico %.3f", peak(out)));
+    check_no_clicks(out, "Exportar: sin clicks, tampoco al entrar ni al cerrar");
+    check(out[0] == 0.0f && out[1] == 0.0f && out[out.size() - 2] == 0.0f && out.back() == 0.0f, "Exportar: empieza y acaba en cero exacto");
+    const double rest = loudest_db(out, seconds + 3.80, seconds + 3.85);
+    check(loudest_db(out, seconds + 0.1, seconds + 0.6) > -45.0 && rest < -45.0 && loudest_db(out, seconds + 3.99, seconds + 4.0) < rest - 30.0,
+          "Exportar: la cola resuena y se apaga sola antes del fundido",
+          text("%.0f dBFS al soltar, %.0f a los 2 s, %.0f antes del fundido", loudest_db(out, seconds + 0.1, seconds + 0.6), loudest_db(out, seconds + 1.9, seconds + 2.1), rest));
+
+    // Es el mismo motor que suena en vivo: a mano, y sin la rampa del principio, da lo mismo.
+    auto live = std::make_unique<Engine>();
+    live->set_variation(true, score.seed);
+    live->prepare();
+    live->set_scene(suite);
+    live->instrument_level(Instrument::Viola) = 0.6f;
+    live->instrument_level(Instrument::Celesta) = kMaxLevel;
+    for (const ScoreEvent& event : score.events) {
+        if (const auto* add = std::get_if<ScoreEvent::AddLayer>(&event.action)) {
+            add->modulation.write_to(live->modulation(add->layer));
+            live->set_layer(add->layer, score.layers[add->config]);
+        }
+    }
+    live->set_playing(true);
+    const auto heard = render(*live, 20 * 48000, {512});
+    check(std::equal(heard.begin() + 2 * 240, heard.end(), out.begin() + 2 * 240), "Exportar: identico al motor en vivo desde el principio de la pieza");
+
+    // Una línea de tiempo, como las que mandará el Slice 14b: la escena entra a mitad y cambia el tempo.
+    Score story = canvas_score(suite, 26.0);
+    std::erase_if(story.events, [](const ScoreEvent& e) { return std::holds_alternative<ScoreEvent::AddLayer>(e.action); });
+    story.scenes.push_back(*own_scene(3));
+    story.layers[2].phase_mask = 0xFFFFFFFFu; // Entra a mitad de un compás: que no caiga en un hueco
+    LayerModulation bright;
+    bright.filter_cutoff = 0.9f;
+    LayerGesture high;
+    high.register_shift = 5;
+    story.events.push_back({21.7, ScoreEvent::RemoveLayer{2}}); // Desordenados a propósito
+    story.events.push_back({4.3, ScoreEvent::AddLayer{2, 2, ModulationValues(bright)}});
+    story.events.push_back({6.1, ScoreEvent::AddLayer{3, 3, ModulationValues()}});
+    story.events.push_back({9.2, ScoreEvent::SetScene{1}});
+    story.events.push_back({12.01, ScoreEvent::SetGesture{2, high}});
+    story.events.push_back({14.5, ScoreEvent::SetLevel{Instrument::Harp, 0.4f}});
+    story.events.push_back({16.0, ScoreEvent::Modulate{3, ModulationValues(bright)}});
+    story.events.push_back({17.3, ScoreEvent::SetMask{3, 0x0F0F0F0Fu}});
+    story.events.push_back({18.0, ScoreEvent::TouchLayer{3}});
+    const auto told = play_score(story, {4096});
+    const double first = 4.3 * 60.0 / suite.bpm;
+    const double lasts = 12.0 * 60.0 / suite.bpm + 14.0 * 60.0 / own_scene(3)->bpm + OfflineRenderer::kTailSeconds;
+    check(loudest_db(told, 0.0, first - 0.001) < -190.0 && loudest_db(told, first, first + 0.3) > -50.0 &&
+              std::abs(static_cast<double>(told.size()) / 2.0 / kSampleRate - lasts) < 0.001,
+          "Partitura: cada orden entra en su beat, tambien tras cambiar el tempo", text("%.2f s", static_cast<double>(told.size()) / 2.0 / kSampleRate));
+    check(play_score(story, {64, 333, 1}) == told, "Partitura: determinista y sin depender del tamano de bloque");
+    check_no_clicks(told, "Partitura: sin clicks");
+
+    // El archivo, leído byte a byte.
+    const std::string path = folder + "test_slice14a_export.wav";
+    WavFile wav;
+    const auto frames = static_cast<std::uint32_t>(out.size() / 2);
+    const bool saved = wav.open(path, 48000) && wav.write(out.data(), 1000) && wav.write(out.data() + 2000, frames - 1000) && wav.close();
+    std::ifstream file(path, std::ios::binary);
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto read = [&](std::size_t at, int count) {
+        std::uint32_t value = 0;
+        for (int i = 0; i < count; ++i) value |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[at + static_cast<std::size_t>(i)])) << (8 * i);
+        return value;
+    };
+    bool header = saved && bytes.size() == 44 + 3 * out.size();
+    header = header && std::string(bytes.data(), 4) == "RIFF" && read(4, 4) == bytes.size() - 8 && std::string(bytes.data() + 8, 8) == "WAVEfmt " && read(16, 4) == 16 &&
+             read(20, 2) == 1 && read(22, 2) == 2 && read(24, 4) == 48000 && read(28, 4) == 288000 && read(32, 2) == 6 && read(34, 2) == 24 &&
+             std::string(bytes.data() + 36, 4) == "data" && read(40, 4) == bytes.size() - 44;
+    check(header, "WAV: estereo, 48 kHz, PCM de 24 bits, con sus tamanos", path);
+    double worst = header ? 0.0 : 1.0;
+    for (std::size_t i = 0; header && i < out.size(); ++i) {
+        const auto value = static_cast<std::int32_t>(read(44 + 3 * i, 3) << 8) >> 8;
+        worst = std::max(worst, std::abs(value / 8388607.0 - static_cast<double>(out[i])));
+    }
+    check(worst < 1.0e-7, "WAV: cada muestra es la del motor", text("error maximo %.1e", worst));
+    const float bad[] = {std::numeric_limits<float>::quiet_NaN(), 3.0f};
+    const std::string spare = folder + "test_wav_bad.wav";
+    WavFile broken;
+    broken.open(spare, 48000);
+    broken.write(bad, 1);
+    broken.close();
+    std::ifstream again(spare, std::ios::binary);
+    std::vector<char> tail((std::istreambuf_iterator<char>(again)), std::istreambuf_iterator<char>());
+    again.close();
+    std::remove(spare.c_str());
+    check(tail.size() == 50 && tail[44] == 0 && tail[46] == 0 && tail[49] == 0x7F && !WavFile().open(folder + "no_existe/x.wav", 48000),
+          "WAV: un NaN es silencio, lo que sobra se acota y sin carpeta falla");
+}
+
 int main(int argc, char** argv) {
 #if defined(_MSC_VER) && defined(_DEBUG)
     _CrtSetAllocHook(crt_hook);
@@ -5253,7 +5512,8 @@ int main(int argc, char** argv) {
         !runs("color") && !runs("acorde") && !runs("motivo") && !runs("mascara") && !runs("huecos") && !runs("herramientas") && !runs("slice11") &&
         !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b") &&
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
-        !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco")) {
+        !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
+        !runs("niveles") && !runs("exportar")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -5384,6 +5644,8 @@ int main(int argc, char** argv) {
     if (runs("mono")) test_mono();
     if (runs("ataque")) test_onsets();
     if (runs("arco")) test_arc();
+    if (runs("niveles")) test_instrument_levels();
+    if (runs("exportar")) test_offline_render(folder);
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

@@ -27,6 +27,10 @@ struct LayerModulation {
     std::atomic<float> send_breeze{0.0f};
 };
 
+// Nivel de cada instrumento, en [0, kMaxLevel]; 1 = el equilibrio de siempre. Se aplica antes de los envíos:
+// a 0 no queda nada suyo en la sala ni en los matices.
+inline constexpr float kMaxLevel = 1.35f; // +2,6 dB
+
 // Canal de vuelta Audio -> UI.
 struct EngineFeedback {
     std::atomic<double> beat_position{0.0};

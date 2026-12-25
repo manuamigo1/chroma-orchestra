@@ -43,4 +43,31 @@ private:
     float target_ = 0.0f;
 };
 
+// Ganancia que llega de verdad a su destino: en 1 no toca la señal ni un bit, y en 0 calla del todo. Guarda lo
+// que falta, no el valor: así el redondeo no la deja atascada a las puertas.
+class LevelSmoother {
+public:
+    void prepare(double sample_rate, double time_constant_s) noexcept {
+        keep_ = static_cast<float>(std::exp(-1.0 / (time_constant_s * sample_rate)));
+    }
+    void snap(float value) noexcept {
+        target_ = value;
+        left_ = 0.0f;
+    }
+    void set_target(float value) noexcept {
+        left_ += target_ - value;
+        target_ = value;
+    }
+    float next() noexcept {
+        left_ = std::abs(left_) < 1.0e-6f ? 0.0f : left_ * keep_;
+        return target_ + left_;
+    }
+    bool is_silent() const noexcept { return target_ == 0.0f && left_ == 0.0f; }
+
+private:
+    float keep_ = 0.0f;
+    float target_ = 1.0f;
+    float left_ = 0.0f;
+};
+
 } // namespace chroma

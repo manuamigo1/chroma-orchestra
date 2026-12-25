@@ -55,6 +55,14 @@ toggle_mode = true
 script = ExtResource("2")
 icon_kind = 17
 
+[node name="BalanceButton" type="Button" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(42, 42)
+layout_mode = 2
+toggle_mode = true
+script = ExtResource("2")
+icon_kind = 27
+
 [node name="Separator1" type="Control" parent="Row"]
 custom_minimum_size = Vector2(13, 26)
 layout_mode = 2

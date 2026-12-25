@@ -28,6 +28,7 @@ const RISE_TIME := 0.05 # Constantes de tiempo, en segundos
 const FALL_TIME := 0.45
 const CALM_TIME := Vector2(0.30, 1.10) # En papel, al subir y al bajar: sin parpadeos
 const SPARK: Array[float] = [0.0, 0.0, 0.5, 0.0, 1.3] # Arpa y celesta chispean al atacar
+const VOLUME_TIME := 0.08
 const SPARK_TIME := 0.28
 const SPARK_PAUSE := 0.07 # s entre dos chispazos
 const WHOLE := 0xFFFFFFFF # Ningún tramo callado
@@ -44,10 +45,12 @@ var spread := 0.0 ## Cuánto se abre alrededor de `pan`, en [0, 1]: la del trazo
 var gesture: StrokeGesture ## La del ancla; null mientras se dibuja
 var tone := 0 ## El de su pigmento (MusicalStroke.tone)
 var mirror_voice := false ## La lleva si el ancla tiene cuatro copias (mirror.gd)
+var volume := 1.0 ## El nivel de su instrumento; se ve en sus trazos
 var modulation := LayerModulation.new() ## La del grupo: el pico de cada parámetro
 
 var _one := LayerModulation.new() # La de una pincelada
 var _accent := 0.0
+var _shown_volume := 1.0
 var _presence := 0.0
 var _activity := MusicalStroke.REST_ACTIVITY
 var _calm := MusicalStroke.REST_ACTIVITY
@@ -157,8 +160,15 @@ func show_level(delta: float, level: float, playing: bool) -> void:
 		_spark = SPARK[role] * maxf(level, 0.4)
 		_strike = (_strike + 1) % STRIKES
 	_level = level
+	_shown_volume = lerpf(_shown_volume, volume, 1.0 - exp(-delta / VOLUME_TIME)) if absf(_shown_volume - volume) > 0.002 else volume
 	for stroke in strokes:
+		stroke.show_volume(_shown_volume)
 		stroke.show_activity(_activity, _spark, _strike, _calm)
+
+
+## Lo que se ve sonar, en [0, 1].
+func activity() -> float:
+	return _activity
 
 
 func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:

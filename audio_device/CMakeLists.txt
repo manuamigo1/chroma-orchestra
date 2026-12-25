@@ -4,6 +4,7 @@ find_package(Threads REQUIRED)
 add_library(audio_device STATIC
     src/audio_device.cpp
     src/miniaudio_impl.cpp
+    src/mix_export.cpp
 )
 target_include_directories(audio_device
     PUBLIC include
@@ -19,6 +20,7 @@ target_compile_definitions(audio_device PRIVATE
 if(MSVC)
     target_compile_options(audio_device PRIVATE /permissive- /utf-8)
     set_source_files_properties(src/audio_device.cpp PROPERTIES COMPILE_OPTIONS "/W4;/wd4324")
+    set_source_files_properties(src/mix_export.cpp PROPERTIES COMPILE_OPTIONS "/W4;/wd4324")
 endif()
 
 if(BUILD_TESTING)

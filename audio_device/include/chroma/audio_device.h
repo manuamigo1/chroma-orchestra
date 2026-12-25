@@ -5,6 +5,7 @@
 #include <string>
 
 #include "chroma/engine.h"
+#include "chroma/offline_render.h"
 
 namespace chroma {
 
@@ -73,7 +74,13 @@ public:
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.
     LayerModulation* modulation(int layer); // nullptr si la capa no existe
+    void set_instrument_level(Instrument instrument, float level); // [0, kMaxLevel]; 1 = natural
     const EngineFeedback& feedback() const;
+
+    // Foto fija de lo que hay ahora, para exportarla: `scene` entera desde su principio, con las capas, sus
+    // gestos, su máscara, su modulación y los niveles. set_muted() no cuenta. No molesta al hilo de audio: sale
+    // de lo que este objeto ya le ha enviado.
+    Score snapshot(const Scene& scene) const;
 
     // Cuerpo del callback de audio. Público para probarlo sin dispositivo.
     void render(float* interleaved_stereo, std::uint32_t frames) noexcept;

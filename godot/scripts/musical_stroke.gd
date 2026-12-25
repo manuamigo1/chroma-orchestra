@@ -58,6 +58,8 @@ const RETURN_TIME := 0.25
 const RECOLOR_TIME := 0.7
 const FRESH_TIME := 0.6 # Constante de tiempo: recién pintado sigue encendido un poco
 const REST_ACTIVITY := 0.6 # Sin capa o con la música parada
+const HUSHED := 0.26 # Lo que se ve de un trazo con su instrumento callado
+const DEEP_HUSH := 2.0 # Exponente de lo que se resiste a apagarse: la luz y la acuarela
 
 # Sonido del trazo en reposo; los campos suman a partir de aquí. El filtro depende del
 # instrumento: role_sound.gd.
@@ -93,6 +95,7 @@ var _edge := Color.WHITE
 var _recolor: Tween
 var _fade: Tween
 var _brightness := 1.0
+var _look := 1.0 # Por el nivel de su instrumento
 var _seed := randf()
 var _fresh := 1.0 # 1 mientras se dibuja
 var _wet := 1.0
@@ -273,6 +276,14 @@ func show_activity(activity: float, spark: float, strike: float, calm: float) ->
 		_tell(&"strike", now.z)
 
 
+## Lo que se le deja oír a su instrumento (balance_sheet.gd): si calla, el trazo queda como un recuerdo.
+func show_volume(volume: float) -> void:
+	var look := lerpf(HUSHED, 1.0, pow(clampf(volume, 0.0, 1.0), 0.7))
+	if absf(look - _look) > 0.003 or look == 1.0 and _look != 1.0:
+		_look = look
+		_show_brightness(_brightness)
+
+
 ## Se apaga y se libera.
 func fade_out() -> void:
 	_fade_to(0.0, FADE_OUT_TIME)
@@ -299,8 +310,18 @@ func _fade_to(level: float, time: float) -> void:
 		_fade.kill()
 	_fade = create_tween()
 	_fade.tween_method(func(value: float) -> void:
-			_brightness = value
-			_tell(&"brightness", value), _brightness, level, time)
+			_show_brightness(value), _brightness, level, time)
+
+
+## La luz pasa de blanco y la acuarela tiñe por capas: para que se note que bajan, tienen que bajar mucho más.
+func _show_brightness(value: float) -> void:
+	_brightness = value
+	var light := value * pow(_look, DEEP_HUSH)
+	var tint := light if medium == WATERCOLOR else value * _look
+	_light.set_instance_shader_parameter(&"brightness", light)
+	_halo.tell_light(&"brightness", light)
+	_ink.set_instance_shader_parameter(&"brightness", tint)
+	_halo.tell_ink(&"brightness", tint)
 
 
 func extend_to(pos: Vector2, pressure: float) -> void:

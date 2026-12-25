@@ -103,7 +103,11 @@ function petals(count, first, wide, faint = "") {
 }
 const AXIS = '<path d="M12 2.6v3M12 8v3M12 13.4v3M12 18.8v3" stroke-width="1.4"/>', CROSS = '<path d="M12 2.2v3.6M12 18.2v3.6M2.2 12h3.6M18.2 12h3.6" stroke-width="1.4"/>';
 Object.assign(ICON, { mirror1: petals(1, Math.PI, 5.2, AXIS), mirror2: petals(2, 0, 5.2, AXIS), mirror4: petals(4, Math.PI / 4, 3.7, CROSS), mirror6: petals(6, Math.PI / 6, 3.2), mirror8: petals(8, Math.PI / 8, 2.4) });
-const ICONS = ["play", "pause", "land", "paper", "eraser", "undo", "clear", "mancha", "cielo", "colina", "hierba", "silueta", "book", "deform", "shades", "touch", "none", "sound", "muted", "water", "echo", "breeze", "mirror1", "mirror2", "mirror4", "mirror6", "mirror8"];
+// El equilibrio: gotas de distinto tamaño; iguales, para devolverlas a su sitio. Y guardar la música.
+const drip = (x, y, r) => `<path d="M${x} ${y - 1.7 * r}C${x + 0.5 * r} ${y - 0.9 * r} ${x + r} ${y - 0.5 * r} ${x + r} ${y}A${r} ${r} 0 0 1 ${x - r} ${y}C${x - r} ${y - 0.5 * r} ${x - 0.5 * r} ${y - 0.9 * r} ${x} ${y - 1.7 * r}z" fill="currentColor" fill-opacity=".32" stroke-width="1.7"/>`;
+Object.assign(ICON, { balance: drip(4.6, 17.9, 1.9) + drip(10.7, 16.6, 3.0) + drip(18.3, 15.0, 4.3), even: drip(4.9, 14, 2.7) + drip(12, 14, 2.7) + drip(19.1, 14, 2.7) + '<path d="M3 20.3c6-.300 12-.300 18 0"/>',
+  save: '<path d="M12 3.400c.1 3.600.1 7.200 0 10.800M8 10.500c1.500 1.200 2.800 2.500 4 4 1.200-1.600 2.500-2.900 4-4.100M4.200 15.600c0 1.500.1 3 .3 4.400 5 .3 10 .3 15 0 .2-1.400.3-2.900.3-4.500"/>' });
+const ICONS = ["play", "pause", "land", "paper", "eraser", "undo", "clear", "mancha", "cielo", "colina", "hierba", "silueta", "book", "deform", "shades", "touch", "none", "sound", "muted", "water", "echo", "breeze", "mirror1", "mirror2", "mirror4", "mirror6", "mirror8", "balance", "even", "save"];
 function drawIcon(c, name) {
   c.strokeStyle = c.fillStyle = "#fff"; c.lineWidth = 1.9; c.lineCap = c.lineJoin = "round";
   for (const [, attrs] of ICON[name].matchAll(/<path ([^>]*)\/>/g)) { const get = k => attrs.match(new RegExp(` ${k}="([^"]*)"`))?.[1], P = new Path2D(attrs.match(/d="([^"]*)"/)[1]);

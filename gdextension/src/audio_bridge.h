@@ -10,6 +10,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 
 #include "chroma/audio_device.h"
+#include "chroma/mix_export.h"
 
 // Puente entre Godot y el motor. Todos los métodos son del hilo principal.
 class AudioBridge : public godot::Node {
@@ -46,6 +47,9 @@ public:
                                  float tremolo, float pitch_wobble);
     // Cuánto de cada matiz lleva pintado la capa, en [0, 1] (send_fx.h). Una capa nueva empieza sin ninguno.
     void set_layer_sends(int layer_id, float water, float echo, float breeze);
+    // Nivel de un instrumento, por su papel (de 0 a 4), en [0, 1.35]; 1 = el natural. A 0 tampoco
+    // llega nada suyo a la sala ni a los matices.
+    void set_instrument_level(int role, float level);
     double get_clock_beat() const;
     // Lo que está sonando cada capa, en [0, 1]; 0 si calla. El índice es el layer_id.
     godot::PackedFloat32Array get_layer_levels() const;
@@ -62,6 +66,14 @@ public:
     int get_pending_scene() const; // La que espera al compás, o -1
     int get_section() const; // La sección que suena de la escena activa: 0 = A, 1 = B
 
+    // Exporta a un .wav lo que hay en el lienzo: la escena activa entera, desde su principio, con las
+    // capas y los niveles de este momento. Va en segundo plano y no toca el audio en vivo; el altavoz en
+    // silencio no cuenta. Falla sin capas o con otra exportación en curso.
+    bool start_export(const godot::String& path);
+    void cancel_export(); // No deja nada escrito. También ocurre solo al liberar el puente
+    int get_export_state() const; // 0 ninguna, 1 en curso, 2 terminada, 3 fallida
+    float get_export_progress() const; // [0, 1]
+
 protected:
     static void _bind_methods();
 
@@ -73,6 +85,7 @@ private:
     const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
 
     std::unique_ptr<chroma::AudioDevice> audio_;
+    chroma::MixExport export_; // Al destruirse para su hilo y borra lo que lleve a medias
     std::vector<SceneEntry> scenes_; // El índice es el id
     // Scene::tag de la última petición: el id y un contador, para distinguir dos peticiones
     // de la misma escena. 0 es Brasas, con la que arranca el motor.

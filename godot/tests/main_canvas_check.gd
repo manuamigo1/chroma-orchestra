@@ -26,9 +26,10 @@ const IconButton := preload("res://ui/icon_button.gd")
 const CanvasBackground := preload("res://scripts/canvas_background.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 const FieldGroup := preload("res://scripts/field_group.gd")
+const BalanceSheet := preload("res://ui/balance_sheet.gd")
 
 const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "arranque", "coste"]
+		"fondos", "papel", "paisaje", "arranque", "equilibrio", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -125,6 +126,10 @@ func _initialize() -> void:
 	if _only in ["", "arranque"]:
 		await _check_silence()
 		await _check_hints()
+	if _only in ["", "equilibrio"]:
+		await _check_balance()
+		await _check_balance_look()
+		await _check_export()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and _only != "coste":
 		if _only in ["", "espejo"]:
@@ -3432,7 +3437,7 @@ func _check_hints() -> void:
 			plain = plain and word not in bar.hint_of(control)[1]
 		plain = plain and control.tooltip_text.is_empty()
 	_canvas._set_land(false)
-	_check(told == bar._hints.size() and told == 26 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
+	_check(told == bar._hints.size() and told == 27 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
 	_check(short and plain, "  breves y sin tecnicismos")
 	_hover(_ui("EraseButton"))
 	await _seconds(0.5)
@@ -3610,6 +3615,188 @@ func _check_gpu_paper() -> void:
 ## Dónde deja ese campo un punto del eje.
 func _pushed(field: ForceField, point: Vector2) -> Vector2:
 	return point + field.drag * ForceField.falloff(field.position.distance_to(point), field.radius) * field.strength
+
+
+# --- Equilibrio y exportación -----------------------------------------------------
+
+
+func _balance() -> BalanceSheet:
+	return _canvas.get_node("%BalanceSheet")
+
+
+## Arrastra la mancha de un instrumento, `up` px hacia arriba.
+func _pull(role: int, up: float) -> void:
+	await _frames(1)
+	var from := _balance().stain_of(role).get_global_rect().get_center()
+	_button(from, true)
+	for i in range(1, 9):
+		_motion(from - Vector2(0.0, up * i / 8.0), 0.5)
+	_button(from - Vector2(0.0, up), false)
+	await _frames(1)
+
+
+func _check_balance() -> void:
+	var sheet := _balance()
+	var screen := Rect2(Vector2.ZERO, SIZE)
+	_canvas.clear()
+	await _click(_ui("PaperButton"))
+	await _click(_ui("BalanceButton"))
+	await _seconds(0.5)
+	var box: Rect2 = sheet.get_node("Panel").get_global_rect()
+	var bar: Rect2 = _ui("Toolbar").get_node("%Sheet").get_global_rect()
+	_check(sheet.is_open and _ui("BalanceButton").button_pressed and not _canvas.get_node("%PaperPicker").is_open, "Equilibrio abre su hoja y cierra las demas")
+	_check(screen.encloses(box.grow(12.0)) and box.end.y < bar.position.y and screen.encloses(bar.grow(8.0)), "  entera, por encima de la barra, y la barra sigue cabiendo")
+	_check(Array(_audio.instrument_levels) == [1.0, 1.0, 1.0, 1.0, 1.0] and sheet.get_node("%EvenButton").disabled, "  todo en su punto natural")
+
+	var strokes: int = _canvas._strokes.size()
+	await _pull(1, -39.0)
+	_check(absf(_audio.instrument_levels[1] - 0.5) < 0.01 and _audio.instrument_levels.count(1.0) == 4, "Arrastrar hacia abajo baja solo ese instrumento")
+	await _pull(1, 37.0)
+	_check(_audio.instrument_levels[1] == 1.0, "  cerca del anillo se queda en el")
+	await _pull(3, -400.0)
+	_check(_audio.instrument_levels[3] == 0.0, "  hasta el fondo, calla")
+	await _pull(3, 20.0)
+	_check(_audio.instrument_levels[3] > 0.2 and _audio.instrument_levels[3] < 0.3, "  y se recupera desde ahi")
+	await _pull(2, 300.0)
+	_check(is_equal_approx(_audio.instrument_levels[2], 1.35) and _audio.instrument_levels[4] == 1.0, "Hacia arriba hay un tope; arpa y celesta van aparte")
+	await _click(sheet.stain_of(2))
+	_check(_audio.instrument_levels[2] == 1.0 and _audio.instrument_levels[3] != 1.0, "Un toque devuelve solo esa mancha")
+	await _pull(0, -50.0)
+	await _click(sheet.get_node("%EvenButton"))
+	_check(_audio.instrument_levels.count(1.0) == 5, "Igualar las devuelve todas")
+	_check(_canvas._strokes.size() == strokes and _canvas._drawing == null, "  y nada de esto pinta en el lienzo")
+
+	# Los trazos se apagan con su instrumento.
+	await _pull(1, -400.0)
+	_hold(1)
+	_line(Vector2(200, 150), Vector2(600, 170), 0.6)
+	_check(not sheet.is_open, "Pintar cierra la hoja")
+	_hold(3)
+	_line(Vector2(250, 330), Vector2(700, 300), 0.6)
+	await _seconds(0.7)
+	var hushed: MusicalStroke = _canvas._strokes[-2]
+	var lively: MusicalStroke = _canvas._strokes[-1]
+	_check(hushed.role == 1 and is_equal_approx(hushed._look, MusicalStroke.HUSHED) and lively._look == 1.0, "El trazo de un instrumento callado queda tenue; los demas, no")
+	_check(_audio.layers.size() == 2, "  pero su capa sigue viva")
+	await _click(_ui("BalanceButton"))
+	await _click(sheet.stain_of(1))
+	await _seconds(0.7)
+	_check(hushed._look == 1.0, "  y vuelve con el")
+	await _click(_ui("BalanceButton"))
+	_check(not sheet.is_open, "El mismo boton la cierra")
+
+
+## Con ventana: la hoja en las dos pieles, y que lo callado se vea menos de verdad.
+func _check_balance_look() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var sheet := _balance()
+	for skin: Array in [[Papers.MIST, "dia"], [Papers.EMBERS, "noche"]]:
+		_canvas.clear()
+		_canvas._change_paper(skin[0], 0, Vector2.ZERO)
+		await _seconds(3.5) # Que acabe la transición del fondo
+		var empty := _screen()
+		for role in 5:
+			_hold(role)
+			_line(Vector2(200 + 40 * role, 70 + 80 * role), Vector2(800 + 40 * role, 90 + 80 * role), 0.8)
+		await _seconds(3.0)
+		var seen := _difference(empty, _screen())
+		for role in 5:
+			sheet._set_level(role, 0.0)
+		var sounding := _audio.levels.duplicate()
+		_audio.levels.fill(0.0) # Lo que dice el motor cuando callan
+		await _seconds(2.0)
+		await _shot("82_callados_" + skin[1])
+		var left := _difference(empty, _screen())
+		_audio.levels = sounding
+		_check(left < 0.6 * seen and left > 0.03 * seen, "  %s: callados se ven menos, sin desaparecer (%.4f de %.4f)" % [skin[1], left, seen])
+		sheet.even()
+		await _click(_ui("BalanceButton"))
+		await _pull(1, -45.0)
+		await _pull(3, -400.0)
+		await _pull(2, 100.0)
+		_audio.export_progress = 0.62
+		_canvas._exporting = "x.wav"
+		_audio.export_state = 1
+		await _seconds(0.6)
+		await _shot("80_equilibrio_" + skin[1])
+		_audio.export_state = 2
+		await _seconds(0.5)
+		await _shot("81_guardado_" + skin[1])
+		_audio.export_state = 0
+		sheet.even()
+		await _click(_ui("BalanceButton"))
+
+
+func _check_export() -> void:
+	var sheet := _balance()
+	var save: IconButton = sheet.get_node("%SaveButton")
+	var hint: Control = _canvas.get_node("%Hint")
+	var asked := []
+	var answer: Array[Callable] = []
+	_canvas.choose_file = func(suggested: String, done: Callable) -> void:
+			asked.append(suggested)
+			answer.append(done)
+	_canvas.clear()
+	await _click(_ui("BalanceButton"))
+	await _seconds(0.5)
+	_check(save.disabled, "Sin nada pintado no se puede guardar")
+	await _click(_ui("BalanceButton"))
+	_hold(1)
+	_line(Vector2(200, 150), Vector2(600, 170), 0.6)
+	await _click(_ui("BalanceButton"))
+	await _seconds(0.5)
+	_check(not save.disabled, "Con un trazo, si")
+	await _pull(1, -400.0)
+	await _frames(2)
+	_check(save.disabled, "  salvo que todo lo pintado este callado")
+	await _click(sheet.stain_of(1))
+	await _click(_ui("SoundButton"))
+	await _frames(2)
+	_check(_audio.muted and not save.disabled, "  El altavoz en silencio no lo impide")
+	await _click(_ui("SoundButton"))
+
+	await _click(save)
+	var pattern := RegEx.create_from_string("^chroma_[a-z0-9_-]+_\\d{4}-\\d{2}-\\d{2}\\.wav$")
+	_check(asked.size() == 1 and pattern.search(asked[0]) != null, "Guardar pregunta donde, con un nombre propuesto (%s)" % asked[0])
+	_check(_canvas._file_word("Clásica") == "clasica" and _canvas._file_word("Neo-Soul") == "neo-soul" and _canvas._file_word("¡R&B  Ñu!") == "r_b_nu", "  sin acentos ni espacios")
+	await _frames(2)
+	await _click(save)
+	_check(save.disabled and asked.size() == 1, "  una sola vez mientras se elige")
+	answer[0].call("")
+	await _frames(2)
+	_check(_audio.exports.is_empty() and not save.disabled, "Cancelar no guarda nada")
+
+	await _click(save)
+	answer[1].call("C:/musica/mi cancion")
+	_audio.export_progress = 0.4
+	await _frames(2)
+	_check(Array(_audio.exports) == ["C:/musica/mi cancion.wav"] and save.disabled, "Al aceptar empieza, y no deja lanzar otra a la vez")
+	_check(is_equal_approx(save.progress, 0.4) and is_equal_approx(_ui("BalanceButton").progress, 0.4), "  con el trazo a lapiz a medio cerrar, tambien en la barra")
+	_button(Vector2(300, 280), true) # Se sigue pintando mientras tanto
+	for x in range(300, 500, 10):
+		_motion(Vector2(x, 280), 0.6)
+	_audio.export_state = 2
+	await _seconds(0.6)
+	_check(_canvas._drawing != null and not hint.visible, "Mientras se pinta no interrumpe")
+	_button(Vector2(500, 280), false)
+	await _seconds(0.3)
+	_check(hint.visible and hint.get_node("%Name").text == "Música guardada" and hint.get_node("%Text").text == "mi cancion.wav", "  y al levantar el lapiz lo cuenta")
+	_check(save.progress < 0.0 and _ui("BalanceButton").progress < 0.0, "  sin rastro del indicador")
+
+	await _click(_ui("BalanceButton"))
+	await _seconds(0.5)
+	await _click(save)
+	answer[2].call("C:/musica/otra.WAV")
+	_audio.export_state = 3
+	await _seconds(0.3)
+	_check(_audio.exports[-1] == "C:/musica/otra.WAV" and hint.get_node("%Name").text == "No se ha podido guardar", "Si falla, tambien lo dice")
+	_check(hint.get_global_rect().end.y <= sheet.top(), "  por encima de la hoja abierta")
+	await _frames(2)
+	_check(not save.disabled, "  y se puede volver a intentar")
+	await _click(_ui("BalanceButton"))
+	_audio.export_state = 0
+	_canvas.clear()
 
 
 func _ui(unique_name: String) -> Control:

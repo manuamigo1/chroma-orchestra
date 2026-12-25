@@ -6,6 +6,7 @@
 #include <chrono>
 #include <random>
 #include <thread>
+#include <vector>
 
 #include "chroma/spsc_queue.h"
 #include "miniaudio.h"
@@ -69,6 +70,10 @@ struct AudioDevice::Impl {
 
     // Solo del hilo de control.
     std::array<bool, Engine::kMaxLayers> layer_used{};
+    std::array<LayerConfig, Engine::kMaxLayers> sent{}; // Lo que toca cada capa ocupada, con su gesto y su máscara
+    std::array<std::uint32_t, Engine::kMaxLayers> birth{}; // Y su turno de llegada
+    std::uint32_t births = 0;
+    std::uint32_t seed = std::random_device{}();
     double bpm = 120.0;
     ma_context context{};
     ma_device device{};
@@ -88,7 +93,7 @@ struct AudioDevice::Impl {
 
     // Sin preparar, el motor no tiene líneas de retardo y no se puede procesar.
     Impl() {
-        engine.set_variation(true, std::random_device{}());
+        engine.set_variation(true, seed);
         engine.prepare(kPreferredSampleRate, bpm);
     }
 
@@ -221,6 +226,7 @@ bool AudioDevice::start(AudioBackend backend) {
 bool AudioDevice::set_variation(bool enabled, std::uint32_t seed) {
     if (impl_->open) return false;
     impl_->engine.set_variation(enabled, seed);
+    impl_->seed = seed;
     return true;
 }
 
@@ -302,6 +308,8 @@ bool AudioDevice::add_stroke(int layer, const LayerConfig& config, float pan) {
         return false;
     }
     s.layer_used[index] = true;
+    s.sent[index] = config;
+    s.birth[index] = ++s.births;
     return true;
 }
 
@@ -320,14 +328,22 @@ bool AudioDevice::touch_layer(int layer) {
 }
 
 bool AudioDevice::set_layer_gesture(int layer, const LayerGesture& gesture) {
-    return modulation(layer) &&
-           impl_->send({.type = CommandType::SetGesture, .layer = static_cast<std::uint8_t>(layer), .gesture = gesture});
+    if (!modulation(layer) ||
+        !impl_->send({.type = CommandType::SetGesture, .layer = static_cast<std::uint8_t>(layer), .gesture = gesture})) {
+        return false;
+    }
+    impl_->sent[static_cast<std::size_t>(layer)].gesture = gesture;
+    return true;
 }
 
 bool AudioDevice::set_layer_mask(int layer, std::uint32_t mask) {
     if (mask == 0) return remove_stroke(layer);
-    return modulation(layer) &&
-           impl_->send({.type = CommandType::SetMask, .layer = static_cast<std::uint8_t>(layer), .mask = mask});
+    if (!modulation(layer) ||
+        !impl_->send({.type = CommandType::SetMask, .layer = static_cast<std::uint8_t>(layer), .mask = mask})) {
+        return false;
+    }
+    impl_->sent[static_cast<std::size_t>(layer)].phase_mask = mask;
+    return true;
 }
 
 bool AudioDevice::clear_strokes() {
@@ -340,6 +356,34 @@ LayerModulation* AudioDevice::modulation(int layer) {
     if (layer < 0 || layer >= static_cast<int>(Engine::kMaxLayers)) return nullptr;
     const auto index = static_cast<std::size_t>(layer);
     return impl_->layer_used[index] ? &impl_->engine.modulation(index) : nullptr;
+}
+
+void AudioDevice::set_instrument_level(Instrument instrument, float level) {
+    impl_->engine.instrument_level(instrument).store(level, std::memory_order_relaxed);
+}
+
+Score AudioDevice::snapshot(const Scene& scene) const {
+    Impl& s = *impl_;
+    Score score;
+    score.seed = s.seed;
+    score.sample_rate = s.open ? s.device.sampleRate : kPreferredSampleRate;
+    score.beats = piece_beats(scene);
+    score.scenes.push_back(scene);
+    score.events.push_back({0.0, ScoreEvent::SetScene{0}});
+    for (int i = 0; i < kInstrumentCount; ++i) {
+        const auto instrument = static_cast<Instrument>(i);
+        score.events.push_back({0.0, ScoreEvent::SetLevel{instrument, s.engine.instrument_level(instrument).load(std::memory_order_relaxed)}});
+    }
+    std::vector<std::size_t> order; // Cada capa improvisa según el turno en que llegó
+    for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) {
+        if (s.layer_used[i]) order.push_back(i);
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return s.birth[a] < s.birth[b]; });
+    for (const std::size_t i : order) {
+        score.events.push_back({0.0, ScoreEvent::AddLayer{i, score.layers.size(), ModulationValues(s.engine.modulation(i))}});
+        score.layers.push_back(s.sent[i]);
+    }
+    return score;
 }
 
 const EngineFeedback& AudioDevice::feedback() const { return impl_->engine.feedback(); }

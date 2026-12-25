@@ -16,6 +16,8 @@ const GAP := 15.0 # px hasta la barra
 const RISE := 6.0 # px que sube al aparecer
 const SCREEN_MARGIN := 12.0
 
+var ceiling := INF ## Lo que acaba de pasar se cuenta por encima de aquí: así no tapa la hoja abierta
+
 var _pointed: Control # Bajo el lápiz
 var _waited := 0.0
 var _warm := 0.0
@@ -77,4 +79,4 @@ func update(delta: float, toolbar: Toolbar, allowed: bool) -> void:
 	var screen := get_viewport_rect().size
 	var box := _of.get_global_rect()
 	position = Vector2(clampf(box.get_center().x - 0.5 * size.x, SCREEN_MARGIN, screen.x - size.x - SCREEN_MARGIN),
-			toolbar.get_global_rect().position.y - GAP - size.y + RISE * (1.0 - _level)).round()
+			minf(toolbar.get_global_rect().position.y, ceiling if news else INF) - GAP - size.y + RISE * (1.0 - _level)).round()

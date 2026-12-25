@@ -40,6 +40,10 @@ var active_scene := 0
 var pending_scene := -1
 var section := 0 ## La que suena, según el test; una escena nueva empieza por la A
 var scene_requests := 0
+var instrument_levels: Array[float] = [1.0, 1.0, 1.0, 1.0, 1.0]
+var exports: Array[String] = [] ## Las rutas pedidas
+var export_state := 0 ## Lo mueve el test
+var export_progress := 0.0
 var levels := PackedFloat32Array() ## Lo que suena cada capa, según el test
 
 
@@ -143,6 +147,28 @@ func set_layer_sends(id: int, water: float, echo: float, breeze: float) -> void:
 		errors += 1
 		return
 	layers[id].sends = sends
+
+
+func set_instrument_level(role: int, level: float) -> void:
+	errors += int(role < 0 or role > 4 or level < 0.0 or level > 1.35)
+	instrument_levels[role] = level
+
+
+func start_export(path: String) -> bool:
+	if layers.is_empty() or export_state == 1:
+		return false
+	exports.append(path)
+	export_state = 1
+	export_progress = 0.0
+	return true
+
+
+func get_export_state() -> int:
+	return export_state
+
+
+func get_export_progress() -> float:
+	return export_progress
 
 
 func get_clock_beat() -> float:

@@ -36,8 +36,8 @@ namespace chroma {
 // Con el audio detenido: prepare(), harmony() y set_variation().
 // Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer(),
 //                        touch_layer(), set_gesture(), set_phase_mask(), set_bpm() y set_scene().
-//                        También valen con el audio detenido.
-// Desde cualquier hilo:  set_playing(), modulation(), feedback().
+//                        También valen con el audio detenido. Al final de un render, let_ring().
+// Desde cualquier hilo:  set_playing(), modulation(), instrument_level(), feedback().
 class Engine {
 public:
     static constexpr std::size_t kMaxLayers = kLayerCount;
@@ -75,10 +75,18 @@ public:
     HarmonyEngine& harmony() noexcept { return harmony_; }
 
     void set_playing(bool playing) noexcept { playing_.store(playing, std::memory_order_relaxed); }
+    // Nivel del instrumento en todas sus capas (modulation.h).
+    std::atomic<float>& instrument_level(Instrument instrument) noexcept { return levels_[static_cast<std::size_t>(instrument)]; }
     LayerModulation& modulation(std::size_t layer) noexcept { return modulation_[layer]; }
     const EngineFeedback& feedback() const noexcept { return feedback_; }
 
     void process(float* interleaved_stereo, std::uint32_t frames) noexcept;
+
+    // Para renderizar sin tiempo real: muestras que faltan para ese beat del reloj, al tempo actual.
+    std::uint64_t samples_until(double beat) const noexcept;
+    // Final de la pieza: el reloj se para y no ataca nada más. Lo sostenido se suelta; lo pulsado
+    // y los buses se apagan solos. Hasta el siguiente prepare().
+    void let_ring() noexcept { ringing_ = true; }
 
 private:
     // Slots extra para que las voces robadas terminen su fundido de 5 ms. Uno por voz:
@@ -132,6 +140,7 @@ private:
         Lfo tremolo_lfo, wobble_lfo;
         OnePoleSmoother cutoff, send, expression, tremolo, wobble;
         SendSmoother water, echo, breeze;    // Envíos a los buses globales (send_fx.h)
+        LevelSmoother gain;                  // El nivel de su instrumento
     };
     // Cada slot tiene ya creados los cinco instrumentos; `synth` apunta al que suena.
     struct Voice {
@@ -216,11 +225,13 @@ private:
     std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1, side_tail_samples_ = 1;
     float wobble_range_ = 0.0f; // Muestras
     bool was_playing_ = false;
+    bool ringing_ = false; // let_ring()
     float limiter_level_ = 0.0f, limiter_attack_ = 1.0f, limiter_release_ = 1.0f;
     float limiter_gain_ = 1.0f, limiter_smoothing_ = 1.0f;
 
     std::atomic<bool> playing_{false};
     std::array<LayerModulation, kMaxLayers> modulation_{};
+    std::array<std::atomic<float>, kInstrumentCount> levels_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     EngineFeedback feedback_;
 };
 

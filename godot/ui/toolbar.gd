@@ -19,6 +19,7 @@ signal undo_pressed
 signal clear_pressed
 signal play_pressed
 signal sound_pressed
+signal balance_pressed
 signal scenes_pressed
 signal touch_start_toggled(enabled: bool)
 
@@ -70,6 +71,7 @@ const RECOLOR_TIME := 0.5
 @onready var _clear_button: IconButton = %ClearButton
 @onready var _play_button: IconButton = %PlayButton
 @onready var _sound_button: IconButton = %SoundButton
+@onready var _balance_button: IconButton = %BalanceButton
 @onready var _scenes_button: IconButton = %ScenesButton
 @onready var _beat_dot: BeatDot = %BeatDot
 @onready var _count_label: Label = %CountLabel
@@ -124,11 +126,13 @@ func _ready() -> void:
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
 	_sound_button.pressed.connect(sound_pressed.emit)
+	_balance_button.pressed.connect(balance_pressed.emit)
 	_scenes_button.pressed.connect(scenes_pressed.emit)
 	%TouchButton.toggled.connect(func(on: bool) -> void:
 			_explain_touch(on)
 			touch_start_toggled.emit(on))
 	_explain(_paper_button, "Fondo", "cambia de papel o de cielo; la música sigue igual")
+	_explain(_balance_button, "Equilibrio", "da más o menos voz a cada instrumento, o guarda tu música")
 	_explain(_undo_button, "Deshacer", "vuelve un paso atrás, también después de Limpiar")
 	_explain(_scenes_button, "Biomas", "toca la criatura activa para otra melodía")
 	_explain_touch(true)
@@ -211,6 +215,25 @@ func _mark(row: HBoxContainer, id: int) -> void:
 
 func show_paints_open(open: bool) -> void:
 	_pigment_button.set_pressed_no_signal(open)
+
+
+func show_balance_open(open: bool) -> void:
+	_balance_button.set_pressed_no_signal(open)
+
+
+func balance_button_center() -> Vector2:
+	return _balance_button.get_global_rect().get_center()
+
+
+## Lo que lleva hecho la canción que se guarda, también con la hoja cerrada; -1 si no hay ninguna.
+func show_saving(progress: float) -> void:
+	_balance_button.progress = progress
+
+
+func announce_saved(file: String) -> void:
+	announcement = ["Música guardada", file] if not file.is_empty() else ["No se ha podido guardar", "prueba en otra carpeta"]
+	announced_at = _balance_button
+	announced.emit()
 
 
 func pigment_button_center() -> Vector2:

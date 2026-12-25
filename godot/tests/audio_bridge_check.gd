@@ -68,6 +68,7 @@ func _check_bridge() -> void:
 	await create_timer(0.1).timeout
 	_check(audio.get_clock_beat() == stopped, "stop_audio detiene el reloj")
 	audio.free()
+	await _check_export()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -153,6 +154,58 @@ func _check_sections(audio: Node) -> void:
 			wrong += int(section != int(place > 8.0))
 	_check(wrong == 0 and mini(seen[0], seen[1]) > 10, "get_section sigue a la pieza (%d y %d lecturas, %d mal)" % [seen[0], seen[1], wrong])
 	audio.set_playing(false)
+
+
+## Un .wav de verdad, con la música en marcha y el altavoz en silencio.
+func _check_export() -> void:
+	var audio: Node = ClassDB.instantiate("AudioBridge")
+	root.add_child(audio)
+	audio.start_audio()
+	var folder := OS.get_temp_dir().path_join("chroma_puente_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("canción.wav")
+	_check(not audio.start_export(path), "Sin trazos no hay nada que exportar")
+	audio.set_scene(1)
+	audio.set_muted(true)
+	for role in 5:
+		audio.add_stroke(role, role, 0.4 * role - 0.8)
+		audio.update_layer_modulation(role, 0.6, 0.35, 0.55, 0.0, 0.0)
+		audio.set_instrument_level(role, 1.35 if role == 2 else 1.0)
+	audio.set_instrument_level(1, 0.0)
+	audio.set_playing(true)
+	await create_timer(0.3).timeout
+	var from: float = audio.get_clock_beat()
+	var begin := Time.get_ticks_usec()
+	_check(audio.start_export(path) and not audio.start_export(path), "start_export, de una en una")
+	var call := Time.get_ticks_usec() - begin
+	var slowest := 0
+	var last := Time.get_ticks_usec()
+	while audio.get_export_state() == 1 and last - begin < 60000000:
+		await process_frame
+		slowest = maxi(slowest, Time.get_ticks_usec() - last)
+		last = Time.get_ticks_usec()
+	var took := (last - begin) / 1e6
+	var rate: float = (audio.get_clock_beat() - from) / took
+	_check(audio.get_export_state() == 2 and audio.get_export_progress() > 0.99 and call < 30000,
+			"  termina en %.1f s; la llamada, %.1f ms; el fotograma mas largo, %.0f ms" % [took, call / 1e3, slowest / 1e3])
+	_check(absf(rate - 1.6) < 0.1, "  y el reloj en vivo sigue a su paso (%.2f beats/s)" % rate)
+	var bytes := FileAccess.get_file_as_bytes(path)
+	_check(bytes.size() == 44 + 6 * 44 * 48000 and bytes.slice(0, 4).get_string_from_ascii() == "RIFF" and bytes.decode_u16(34) == 24,
+			"  44 s, estereo, 24 bits")
+	var loudest := 0
+	for i in range(44, bytes.size() - 6, 6 * 97):
+		loudest = maxi(loudest, absi(bytes.decode_s16(i + 1)))
+	_check(loudest > 3000 and loudest < 32000, "  con sonido, aunque el altavoz este en silencio (pico %.2f)" % (loudest / 32768.0))
+
+	# Cerrar la app a medias.
+	audio.start_export(folder.path_join("2.wav"))
+	await create_timer(0.15).timeout
+	begin = Time.get_ticks_usec()
+	audio.free()
+	_check(Time.get_ticks_usec() - begin < 500000 and DirAccess.get_files_at(folder) == PackedStringArray(["canción.wav"]),
+			"Cerrar a medias no espera ni deja basura (%.0f ms)" % ((Time.get_ticks_usec() - begin) / 1e3))
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
 
 
 func _check(ok: bool, label: String) -> void:

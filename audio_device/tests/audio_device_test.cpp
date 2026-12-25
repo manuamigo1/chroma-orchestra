@@ -10,6 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <thread>
@@ -17,6 +20,7 @@
 
 #include "chroma/audio_device.h"
 #include "chroma/demo_layers.h"
+#include "chroma/mix_export.h"
 #include "chroma/own_scenes.h"
 #include "chroma/spsc_queue.h"
 #include "chroma/role_layers.h"
@@ -346,6 +350,120 @@ void test_mute() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al callar en render()");
 }
 
+// Un lienzo pequeño, con un poco de todo.
+void paint(AudioDevice& audio) {
+    audio.set_variation(true, 7);
+    LayerGesture high;
+    high.register_shift = 4;
+    audio.add_stroke(5, role_layer(3), -0.4f);
+    audio.add_stroke(2, role_layer(1), 0.3f);
+    audio.add_stroke(8, role_layer(2));
+    audio.add_stroke(9, role_layer(0));
+    audio.remove_stroke(9);
+    audio.set_layer_gesture(5, high);
+    audio.set_layer_mask(8, 0x00FFFFFFu);
+    audio.modulation(2)->send_water = 0.8f;
+    audio.modulation(8)->send_echo = 0.5f;
+    audio.set_instrument_level(Instrument::Viola, 0.5f);
+}
+
+void test_snapshot() {
+    const Scene scene = *own_scene(3);
+    AudioDevice audio;
+    paint(audio);
+    audio.set_muted(true); // El altavoz es de la sala, no de la pieza
+    const Score score = audio.snapshot(scene);
+    std::vector<ScoreEvent::AddLayer> layers;
+    float viola = 0.0f, harp = 0.0f;
+    for (const ScoreEvent& event : score.events) {
+        if (const auto* add = std::get_if<ScoreEvent::AddLayer>(&event.action)) layers.push_back(*add);
+        if (const auto* level = std::get_if<ScoreEvent::SetLevel>(&event.action)) {
+            if (level->instrument == Instrument::Viola) viola = level->level;
+            if (level->instrument == Instrument::Harp) harp = level->level;
+        }
+    }
+    check(score.seed == 7 && score.beats == piece_beats(scene) && score.scenes.size() == 1, "Foto: la escena entera, con su semilla");
+    check(layers.size() == 3 && layers[0].layer == 5 && layers[1].layer == 2 && layers[2].layer == 8, "Foto: las capas vivas, en el orden en que llegaron");
+    check(score.layers[0].gesture.register_shift == 4 && score.layers[2].phase_mask == 0x00FFFFFFu && viola == 0.5f && harp == 1.0f, "Foto: gestos, goma y niveles");
+
+    // Que suene igual que el motor en vivo lo comprueba dsp_test, bit a bit.
+    audio.set_muted(false);
+    OfflineRenderer hushed(score), open(audio.snapshot(scene));
+    std::vector<float> a(2 * 96000), b(2 * 96000);
+    hushed.render(a.data(), 96000);
+    open.render(b.data(), 96000);
+    float loudest = 0.0f;
+    for (const float v : a) loudest = std::max(loudest, std::abs(v));
+    check(a == b && loudest > 0.05f, "Foto: hecha con el altavoz en silencio, suena igual");
+}
+
+std::vector<char> contents(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+void test_export() {
+    namespace fs = std::filesystem;
+    const Scene scene = *own_scene(1);
+    const fs::path folder = fs::temp_directory_path() / u8"chroma_exportación";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const fs::path first = folder / u8"canción_1.wav", second = folder / "2.wav";
+    const auto wait = [](const MixExport& mix) {
+        while (mix.state() == ExportState::Running) std::this_thread::sleep_for(5ms);
+        return mix.state();
+    };
+
+    AudioDevice audio;
+    paint(audio);
+    check(audio.start(AudioBackend::Null), "Exportar: con el dispositivo abierto");
+    audio.set_scene(scene);
+    audio.set_playing(true);
+    std::this_thread::sleep_for(50ms);
+    {
+        MixExport mix;
+        const Score score = audio.snapshot(scene);
+        const double from = beat(audio);
+        const auto begin = std::chrono::steady_clock::now();
+        const bool started = mix.start(score, first);
+        const std::chrono::duration<double> call = std::chrono::steady_clock::now() - begin;
+        check(started && !mix.start(score, second) && call.count() < 0.1, "Exportar: arranca sin hacer esperar y de una en una");
+        float last = 0.0f;
+        bool rising = true;
+        while (mix.state() == ExportState::Running) {
+            rising &= mix.progress() >= last;
+            last = mix.progress();
+            std::this_thread::sleep_for(2ms);
+        }
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begin;
+        const double seconds = score.beats * 60.0 / scene.bpm + OfflineRenderer::kTailSeconds;
+        std::printf("[INFO] %.1f s de musica en %.2f s\n", seconds, took.count());
+        check(mix.state() == ExportState::Done && rising && last > 0.0f, "Exportar: termina y el progreso solo sube");
+        check(std::abs((beat(audio) - from) / took.count() - scene.bpm / 60.0) < 0.15, "Exportar: el reloj en vivo no se entera");
+        check(mix.start(score, second) && wait(mix) == ExportState::Done, "Exportar: se puede repetir");
+        const auto bytes = contents(first);
+        check(bytes.size() == 44 + 6 * static_cast<std::size_t>(std::llround(seconds * score.sample_rate)) && bytes == contents(second),
+              "Exportar: archivo completo, y el mismo lienzo da los mismos bytes");
+        check(!fs::exists(MixExport::partial_path(first)) && !fs::exists(MixExport::partial_path(second)), "Exportar: sin temporales al acabar");
+        check(mix.start(score, folder / "no_existe" / "x.wav") && wait(mix) == ExportState::Failed, "Exportar: si no puede escribir, lo dice");
+
+        const fs::path stopped = folder / "3.wav";
+        mix.start(score, stopped);
+        std::this_thread::sleep_for(150ms);
+        const bool writing = fs::exists(MixExport::partial_path(stopped));
+        mix.cancel();
+        check(writing && mix.state() == ExportState::Idle && !fs::exists(stopped) && !fs::exists(MixExport::partial_path(stopped)), "Exportar: al cancelar no queda nada");
+        mix.start(score, second); // Encima de uno que ya existe
+        mix.cancel();
+        check(contents(second) == bytes, "Exportar: cancelar no estropea el archivo que habia");
+        mix.start(score, stopped);
+        std::this_thread::sleep_for(50ms);
+    } // Se cierra la app a medias
+    check(std::distance(fs::directory_iterator(folder), fs::directory_iterator()) == 2, "Exportar: cerrar la app a medias no deja basura");
+    audio.stop();
+    fs::remove_all(folder);
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     if (!audio.start(backend)) {
@@ -392,6 +510,8 @@ int main(int argc, char** argv) {
     test_gesture();
     test_mask();
     test_mute();
+    test_snapshot();
+    test_export();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

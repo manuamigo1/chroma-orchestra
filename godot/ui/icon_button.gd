@@ -5,7 +5,7 @@ extends Button
 
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 
-enum Icon { PLAY, PAUSE, LAND, PAPER, ERASER, UNDO, CLEAR, BLOT, SKY, HILL, GRASS, FIGURE, BOOK, DEFORM, SHADES, TOUCH, NONE, SOUND, MUTED, WATER, ECHO, BREEZE, MIRROR_1, MIRROR_2, MIRROR_4, MIRROR_6, MIRROR_8 }
+enum Icon { PLAY, PAUSE, LAND, PAPER, ERASER, UNDO, CLEAR, BLOT, SKY, HILL, GRASS, FIGURE, BOOK, DEFORM, SHADES, TOUCH, NONE, SOUND, MUTED, WATER, ECHO, BREEZE, MIRROR_1, MIRROR_2, MIRROR_4, MIRROR_6, MIRROR_8, BALANCE, EVEN, SAVE }
 
 const ICONS := preload("res://art/ui/icons.png")
 const MARKS := preload("res://art/ui/marks.png")
@@ -28,6 +28,12 @@ var badge := Color.TRANSPARENT:
 	set(value):
 		if badge != value:
 			badge = value
+			queue_redraw()
+## Un trazo a lápiz que se va cerrando alrededor, en [0, 1]; -1, no hay.
+var progress := -1.0:
+	set(value):
+		if progress != value:
+			progress = value
 			queue_redraw()
 var night := 0.0:
 	set(value):
@@ -68,6 +74,13 @@ func _draw() -> void:
 			draw_texture_rect_region(ICONS, Rect2(middle + Vector2(icon_shift, 0.0) - Vector2.ONE * icon_size * 0.5, Vector2.ONE * icon_size),
 					Rect2(Vector2(icon_kind % ICON_COLUMNS, icon_kind / ICON_COLUMNS) * cell, Vector2.ONE * cell),
 					Color(ink, 0.28 if disabled else (1.0 if lively or button_pressed else 0.86)))
+	if progress >= 0.0:
+		var arc := PackedVector2Array()
+		var steps := maxi(ceili(48.0 * progress), 1)
+		for i in steps + 1:
+			var a := i / float(steps) * maxf(progress, 0.02) * TAU
+			arc.append(size * 0.5 + Vector2.from_angle(a - 0.5 * PI) * (0.5 * minf(size.x, size.y) - 2.0) * (1.0 + 0.03 * sin(2.0 * a) + 0.02 * sin(3.0 * a + 1.0)))
+		draw_polyline(arc, ink, 2.2, true)
 	if badge.a > 0.0:
 		var corner := Vector2(size.x - 7.0, 7.0)
 		draw_circle(corner, 5.5, Color(ink, badge.a), true, -1.0, true)

@@ -81,7 +81,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **Decidido:** el orden por defecto es `A A B B`, no `A A B A` como se planteó. El motor admite cualquier orden de hasta 8 secciones.
 - **Decidido:** las piezas duran 16 compases: `A A B B` si la progresión tiene 4 y `A B` si tiene 8.
 - **Decidido:** la goma, los motivos y la nota pedal cuentan por sección, no por la pieza entera. En la B, la nota pedal es otra.
-- **Decidido:** la sección se nota en la luz del fondo y en un saltito de la criatura, sin letras ni barra de progreso. El recorrido de la pieza queda para la línea de tiempo del Slice 14.
+- **Decidido:** la sección se nota en la luz del fondo y en un saltito de la criatura, sin letras ni barra de progreso. El recorrido de la pieza queda para la línea de tiempo del Slice 14b.
 
 ### Slice 13b — Sala y presencia
 
@@ -98,17 +98,30 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 **Descartado:** usar audio de la carpeta Beatmaking. La referencia de timbres sigue siendo VSCO 2 CE (CC0).
 
-### Slice 14 — Mezcla, línea de tiempo y exportación
+### Slice 14a — Niveles por instrumento y exportar a `.wav`
 
-`dsp_core` y Godot. Que una pieza se pueda equilibrar, volver a ver y sacar de la app. Cuánto dura una pieza lo decide el Slice 13.
+`dsp_core`, puente y Godot. Que lo pintado se pueda equilibrar y sacar de la app.
 
-- **Niveles por instrumento:** sin faders ni decibelios a la vista. Propuesta: tocar un color de la barra y arrastrar hace crecer o menguar su muestra, y con ella su volumen; arrastrar al mínimo lo calla. El nivel es un parámetro continuo más (`std::atomic`, suavizado por muestra), nunca un evento de la cola.
-  - Si hace falta más detalle, un nivel por capa sobre el propio trazo, con el mismo gesto.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
+
+- **Niveles por instrumento:** sin faders, números ni decibelios a la vista. Un desplegable ligero desde la barra, como Fondos o la caja de acuarelas: cada instrumento es una mancha que se gradúa con un gesto directo, y un toque rápido devuelve el equilibrio inicial.
+  - **Decidido:** el nivel es un parámetro continuo más (`std::atomic`, suavizado por muestra), nunca un evento de la cola. El neutro es 1, el tope 1,35 (+2,6 dB) y, con todos ahí, el sonido es idéntico bit a bit al Slice 13b.
+  - **Decidido:** se aplica antes de los envíos. Callar un instrumento calla también lo que manda a la sala, al Agua, al Eco y a la Brisa.
+- **Exportar la mezcla:** `.wav` con el mismo `process()`, más deprisa que en tiempo real y con otro `Engine`, sin tocar el que suena.
+  - **Decidido:** parte de una foto del lienzo (escena, capas, gestos, máscaras, envíos, espejo y niveles) y toca una vuelta completa de la pieza, con entrada sin *click* y una cola natural de 3 a 4 s hasta el silencio.
+  - **Decidido:** una sola duración, sin opción corta. El altavoz en silencio no afecta al archivo.
+  - **Decidido:** WAV estéreo PCM de 24 bits, diálogo nativo para elegir dónde y nombre sugerido `chroma_<bioma>_<fecha>.wav`. Mientras se genera, solo un indicador suave.
+  - **Decidido:** el renderizador debe admitir también una secuencia de eventos en el tiempo; la foto fija es su caso más simple. Es lo que usará el Slice 14b.
+- **Para más adelante:** un nivel por capa sobre el propio trazo, con el mismo gesto, y exportar un archivo por instrumento.
+- **A revisar:** la licencia del pack de acordes antes de compartir piezas hechas con sus progresiones.
+
+### Slice 14b — Línea de tiempo y exportar a vídeo
+
+`dsp_core` y Godot. Que una pieza se pueda volver a ver. Cuánto dura lo decide el Slice 13.
+
 - **Grabar la pieza:** guardar los gestos con su beat (trazos, goma, matices, escenas y niveles), no el audio. Con la semilla de la respiración, la misma grabación da siempre la misma música.
 - **Línea de tiempo animada:** la pieza vuelve a dibujarse sola mientras suena, sobre una tira de papel que se puede recorrer con el lápiz. Nada de pistas ni rejillas.
-- **Exportar la mezcla:** `.wav` con el mismo `process()`, más deprisa que en tiempo real y con otro `Engine`, sin tocar el que suena. Opcional: un archivo por instrumento.
-- **Exportar el vídeo:** la línea de tiempo fotograma a fotograma, con el audio exportado. *A decidir:* el formato y el codificador, y si en el móvil se hace en la app.
-- **A revisar:** la licencia del pack de acordes antes de compartir piezas hechas con sus progresiones.
+- **Exportar el vídeo:** la línea de tiempo fotograma a fotograma, con el audio del renderizador del Slice 14a, que recibe la grabación en lugar de una foto fija. *A decidir:* el formato y el codificador, y si en el móvil se hace en la app.
 
 ## Ideas sin slice asignado
 
