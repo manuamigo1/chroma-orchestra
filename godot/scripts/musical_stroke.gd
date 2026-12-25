@@ -11,7 +11,7 @@ const Shades := preload("res://scripts/shades.gd")
 const StrokeShades := preload("res://scripts/stroke_shades.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 
-const SPACING := 8.0 # px entre puntos de la spline
+const SPACING := 8.0 # px entre puntos de la spline. Igual que en stroke_deform.gdshader
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
 const MIN_INPUT_DISTANCE := 5.0
 const STEADY_DISTANCE := 24.0 # Por debajo, el movimiento se suaviza contra el temblor
@@ -23,6 +23,8 @@ const FULL_PRESSURE := 0.85
 const LOAD_CURVE := 0.5
 const MIN_LOAD := 0.16
 const LIGHT_HALF_WIDTH := Vector2(1.3, 44.0) # De noche, del roce a fondo
+const LIGHT_REACH := 1.45 # Lo que sobresale la cinta de luz del cuerpo del trazo. Igual que REACH en stroke_deform.gdshader
+const KEPT_APART := 0.995 # Dos secciones que se cruzarían se quedan justo antes de tocarse. También como en el shader
 # En papel, según el material: carboncillo, acuarela, plumilla, lápiz y gotas.
 const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0)]
 const WATERCOLOR := 1 # El único que multiplica
@@ -122,6 +124,7 @@ var _ink_mesh := ArrayMesh.new()
 var _vertices := PackedVector2Array()
 var _uvs := PackedVector2Array() # x = longitud recorrida, y = distancia al eje, en píxeles
 var _custom := PackedFloat32Array() # Por vértice: desplazamiento desde el eje (xy), curvatura, presión
+var _beside := PackedFloat32Array() # Las secciones de antes y de después, dos ángulos cada una: hacia dónde queda y su normal
 # La cinta de papel, por secciones: una por punto y varias, en abanico, donde el trazo gira de golpe.
 var _ink_axis := PackedVector2Array() # Dos vértices por sección, los dos en el eje: el ancho lo pone el shader
 var _ink_uvs := PackedVector2Array() # x = longitud recorrida, y = lado
@@ -680,6 +683,7 @@ func _rebuild() -> void:
 	_vertices.resize(count * 2)
 	_uvs.resize(count * 2)
 	_custom.resize(count * 8)
+	_beside.resize(count * 8)
 	_light_widths.resize(count)
 	_ink_widths.resize(count)
 	_loads.resize(count)
@@ -725,26 +729,65 @@ func _rebuild() -> void:
 			_custom[4 * vertex + 1] = offset.y
 			_custom[4 * vertex + 2] = 1.0 / room
 			_custom[4 * vertex + 3] = _loads[i]
-	for i in range(maxi(built, 1), count):
-		if _is_cut(i):
-			continue
-		var a := 2 * (i - 1)
-		_indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+	_meet_neighbours(first)
+	_indices.resize(6 * maxi(first - 1, 0)) # Como en _rebuild_ink()
+	var edges := _light_edges(maxi(first - 1, 0))
+	for i in range(maxi(first, 1), count):
+		var before := edges
+		edges = _light_edges(i)
+		if not _is_cut(i):
+			_indices.append_array(_split(2 * (i - 1), before[0], before[1], edges[0], edges[1]))
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _vertices
 	arrays[Mesh.ARRAY_TEX_UV] = _uvs
 	arrays[Mesh.ARRAY_CUSTOM0] = _custom
+	arrays[Mesh.ARRAY_CUSTOM1] = _beside
 	arrays[Mesh.ARRAY_INDEX] = _indices
 	_mesh.clear_surfaces()
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
-			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+			| Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 	_mesh.custom_aabb = _mesh.get_aabb().grow(OVERFLOW) # Los campos la mueven en la GPU
 	_light.queue_redraw()
 	_rebuild_ink(first)
 	if not shades.is_empty():
 		_rebuild_shades()
+
+
+## Cada sección de la cinta de luz conoce a las dos de al lado, para que el shader no las deje cruzarse. En las puntas, la
+## que falta es ella misma.
+func _meet_neighbours(first: int) -> void:
+	var last := points.size() - 1
+	for i in range(first, last + 1):
+		for way in 2:
+			var j := clampi(i + 2 * way - 1, 0, last)
+			var toward := (points[j] - points[i]).angle()
+			var normal := (_vertices[2 * j + 1] - points[j]).angle()
+			for vertex: int in [2 * i, 2 * i + 1]:
+				_beside[4 * vertex + 2 * way] = toward
+				_beside[4 * vertex + 2 * way + 1] = normal
+
+
+## Los dos bordes de la cinta de luz en una sección, en reposo: lo mismo que calcula el shader.
+func _light_edges(section: int) -> PackedVector2Array:
+	var vertex := 2 * section + 1
+	var side := _vertices[vertex] - points[section]
+	var out := side.normalized()
+	var reach := LIGHT_REACH * side.length() * pow(1.0 + pow(1.1 * side.length() * _custom[4 * vertex + 2], 4.0), -0.25)
+	var room := Vector2(reach, reach)
+	for k: int in [4 * vertex, 4 * vertex + 2]:
+		var step := SPACING * Vector2.from_angle(_beside[k])
+		var next_out := Vector2.from_angle(_beside[k + 1])
+		var turn := out.cross(next_out)
+		if absf(turn) < 1e-5:
+			continue
+		var at := step.cross(next_out) / turn # Dónde se cortan las dos, medido desde el eje de cada una
+		if absf(at) < reach and absf(step.cross(out) / turn) < reach:
+			var edge := 0 if at < 0.0 else 1
+			room[edge] = minf(room[edge], KEPT_APART * absf(at))
+	return PackedVector2Array([points[section] - out * room[0], points[section] + out * room[1]])
 
 
 ## Puntos que hay de cada uno al corte más próximo.
@@ -839,22 +882,22 @@ func _add_section(i: int, heading: float, travel: float) -> void:
 		_ink_custom.append_array(PackedFloat32Array([_ink_widths[i], _loads[i], reach[edge], 0.0]))
 
 
-## Une la última sección con la anterior. El tramo se parte por la diagonal que no deja un triángulo del revés.
+## Une la última sección con la anterior.
 func _join() -> void:
 	var section := (_ink_axis.size() >> 1) - 1
 	if section < 1:
 		return
 	var a := 2 * (section - 1)
-	var left := _ink_edge(section - 1, 0)
-	var right := _ink_edge(section - 1, 1)
-	var next_left := _ink_edge(section, 0)
-	var next_right := _ink_edge(section, 1)
+	_ink_indices.append_array(_split(a, _ink_edge(section - 1, 0), _ink_edge(section - 1, 1), _ink_edge(section, 0), _ink_edge(section, 1)))
+
+
+## Los dos triángulos del tramo que empieza en el vértice `a`, por la diagonal que no deja ninguno del revés.
+static func _split(a: int, left: Vector2, right: Vector2, next_left: Vector2, next_right: Vector2) -> PackedInt32Array:
 	var one := minf((right - left).cross(next_left - left), (next_right - right).cross(next_left - right))
 	var other := minf((right - left).cross(next_right - left), (next_right - left).cross(next_left - left))
 	if one >= minf(other, 0.0):
-		_ink_indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
-	else:
-		_ink_indices.append_array(PackedInt32Array([a, a + 1, a + 3, a, a + 3, a + 2]))
+		return PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2])
+	return PackedInt32Array([a, a + 1, a + 3, a, a + 3, a + 2])
 
 
 ## Rumbo en un punto, suavizado con sus vecinos: al volver sobre sí mismo, el trazo gira en abanico y la punta

@@ -3,7 +3,9 @@ render_mode unshaded, blend_add;
 // Los trazos de noche: luz que se suma. En papel los pinta strokes/dry.gdshader o strokes/water.gdshader.
 #include "res://shaders/strokes/ribbon.gdshaderinc"
 
-const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde
+const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde. Es LIGHT_REACH en musical_stroke.gd
+const float KEPT_APART = 0.995; // Como en musical_stroke.gd, igual que SPACING
+const float SPACING = 8.0;
 
 uniform float seconds = 0.0; // El reloj de la obra (painting.gd), no TIME: a paso fijo sale lo mismo
 uniform float beat_pulse = 0.0; // 1 en cada beat y decae hasta el siguiente
@@ -30,6 +32,30 @@ float strands(float u, float across, float count) {
 	return mix(0.5, noise(vec2(u, across * count)), smoothstep(1.2, 3.0, half_width / count));
 }
 
+float cross2(vec2 a, vec2 b) {
+	return a.x * b.y - a.y * b.x;
+}
+
+// Por dentro de un giro cerrado, dos secciones seguidas de la cinta se cruzarían: sus triángulos se pisan y, como la luz
+// se suma, sale una rayita clara de lado a lado. Cada una llega solo hasta donde se encuentra con la otra, tal como las
+// dejan los campos. El cuerpo no se estrecha: solo se corta lo que se saldría por el otro lado del giro.
+// Es _light_edges() de musical_stroke.gd. `out_dir` es el lado de este vértice; `beside`, hacia dónde queda la vecina y su
+// normal. Vale el ancho propio para las dos: la más ancha se da cuenta siempre.
+float part(float reach, vec2 rest, vec2 center, vec2 out_dir, vec2 beside) {
+	vec2 along = vec2(-sin(beside.y), cos(beside.y));
+	float ignored = 0.0;
+	float unused;
+	vec2 to_next = bend_axis(rest + SPACING * vec2(cos(beside.x), sin(beside.x)), along, ignored, unused) - center;
+	vec2 next_dir = normalize(vec2(along.y, -along.x));
+	float turn = cross2(out_dir, next_dir);
+	if (abs(turn) < 1e-5) {
+		return reach;
+	}
+	float at = cross2(to_next, next_dir) / turn;
+	bool crossed = at > 0.0 && at < reach && abs(cross2(to_next, out_dir) / turn) < reach;
+	return crossed ? KEPT_APART * at : reach;
+}
+
 void vertex() {
 	// Se deforma el eje del trazo (la misma referencia que usa la CPU) y la cinta se
 	// reconstruye perpendicular a él: así conserva su grosor en las curvas.
@@ -42,8 +68,11 @@ void vertex() {
 	heat = reached;
 	half_width = length(offset);
 	half_width *= fit(half_width, curvature);
-	VERTEX = center + normalize(vec2(bent.y, -bent.x)) * side * half_width * REACH;
-	UV.y = side * half_width * REACH;
+	vec2 out_dir = normalize(vec2(bent.y, -bent.x)) * side;
+	float whole = half_width * REACH;
+	float reach = min(part(whole, VERTEX - offset, center, out_dir, CUSTOM1.xy), part(whole, VERTEX - offset, center, out_dir, CUSTOM1.zw));
+	VERTEX = center + out_dir * reach;
+	UV.y = side * reach;
 	pressure = CUSTOM0.w;
 
 	float u = UV.x;

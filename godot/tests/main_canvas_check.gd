@@ -128,6 +128,7 @@ func _initialize() -> void:
 		await _check_ink()
 		await _check_tight_turns()
 		await _check_calm_ink()
+		await _check_light_turns()
 	if _runs("paisaje"):
 		await _check_land()
 		await _check_land_eraser()
@@ -3020,6 +3021,112 @@ func _check_tight_turns() -> void:
 	if DisplayServer.get_name() != "headless":
 		await _check_seam()
 	_hold(0)
+
+
+## La cinta de luz, en los mismos giros. Como la luz se suma, donde se pisan dos secciones sale una rayita clara de lado a
+## lado: ni un triángulo del revés y, con ventana, ni una rayita en los píxeles, tampoco al empujar.
+func _check_light_turns() -> void:
+	_canvas.clear()
+	_hold(1)
+	var shapes := {"zigzag": func(t: float) -> Vector2:
+			var turn := t * 8.0
+			var x := fposmod(turn, 1.0)
+			return Vector2(300 + 260 * (x if int(turn) % 2 == 0 else 1.0 - x), 120 + 200 * t),
+			"rizo": func(t: float) -> Vector2: return Vector2(700 + 140 * t, 250) + 26.0 * Vector2.from_angle(t * 30.0),
+			"onda": func(t: float) -> Vector2: return Vector2(200 + 500 * t, 500 + 38 * sin(14 * t)),
+			"vuelta": func(t: float) -> Vector2: return Vector2(300 + 300 * (1.0 - absf(1.0 - 2.0 * t)), 450)}
+	var flipped := 0
+	var folded := 0 # Los que habría si las secciones no se apartasen: que la prueba pruebe algo
+	var leftovers := false
+	for title: String in shapes:
+		var path := _sampled(shapes[title])
+		_button(path[0], true)
+		for point in path:
+			_motion(point, 0.85)
+		_button(path[-1], false)
+		var stroke: MusicalStroke = _painting().strokes[-1]
+		var edges := PackedVector2Array()
+		var whole := PackedVector2Array()
+		for i in stroke.points.size():
+			edges.append_array(stroke._light_edges(i))
+			for vertex: int in [2 * i, 2 * i + 1]:
+				var side := stroke._vertices[vertex] - stroke.points[i]
+				whole.append(stroke.points[i] + side * MusicalStroke.LIGHT_REACH * pow(1.0 + pow(1.1 * side.length() * stroke._custom[4 * vertex + 2], 4.0), -0.25))
+		flipped += _flipped(stroke._indices, edges)
+		folded += _flipped(stroke._indices, whole)
+		# Lo que se construye a trozos, mientras se dibuja, es igual que hecho de una vez.
+		var indices := stroke._indices.duplicate()
+		var beside := stroke._beside.duplicate()
+		stroke._reshape()
+		leftovers = leftovers or indices != stroke._indices or beside != stroke._beside
+	_check(flipped == 0 and folded > 20, "De noche, la cinta tampoco se pliega en los giros cerrados (%d triangulos del reves; sin apartarse, %d)" % [flipped, folded])
+	_check(not leftovers, "  y dibujada a trozos es la misma que hecha de una vez")
+	if DisplayServer.get_name() != "headless":
+		await _check_light_lines()
+	_hold(0)
+	_canvas.clear()
+
+
+func _flipped(indices: PackedInt32Array, corners: PackedVector2Array) -> int:
+	var count := 0
+	for i in range(0, indices.size(), 3):
+		var from := corners[indices[i]]
+		count += int((corners[indices[i + 1]] - from).cross(corners[indices[i + 2]] - from) < -0.01)
+	return count
+
+
+## Recorre el nervio de una U y de una onda, quietas y empujadas, en busca de píxeles sueltos más claros que los de al lado.
+func _check_light_lines() -> void:
+	_canvas.clear()
+	_canvas.get_node("UI").visible = false
+	var background: CanvasBackground = _painting().background
+	background.show_biome(_brasas(), Vector2.ZERO, true)
+	background._night.visible = false
+	background.environment.glow_enabled = false
+	var gain: Variant = _painting().stroke_material.get_shader_parameter("hdr_gain")
+	seed(14) # El mismo grano siempre
+	for curve: Callable in [
+			func(t: float) -> Vector2: return Vector2(260 + 50 * cos(PI * clampf(3.0 * t - 1.0, 0.0, 1.0)), 380 - 50 * sin(PI * clampf(3.0 * t - 1.0, 0.0, 1.0))
+					+ 480 * maxf(absf(t - 0.5) - 1.0 / 6.0, 0.0)),
+			func(t: float) -> Vector2: return Vector2(500 + 500 * t, 320 + 38 * sin(16 * t))]:
+		var path := _sampled(curve)
+		_button(path[0], true)
+		for point in path:
+			_motion(point, 0.8)
+		_button(path[-1], false)
+	await _seconds(0.3)
+	_canvas.set_process(false)
+	_painting().stroke_material.set_shader_parameter("hdr_gain", 0.4) # Sin saturar
+	var field: ForceField = _painting().field
+	for push: Array in [["quieta", 0.0, Vector2.ZERO], ["empujada", 1.0, Vector2(20, 85)], ["empujada hacia dentro", 1.0, Vector2(-15, -80)]]:
+		var lines := 0
+		var worst := 0.0
+		for stroke: MusicalStroke in _painting().strokes:
+			field.position = stroke.center()
+			field.strength = push[1]
+			field.drag = push[2]
+			_painting().upload_fields()
+			await _frames(4)
+			var image := _screen()
+			var levels := PackedFloat32Array()
+			for i in range(12, stroke.points.size() - 12):
+				var from := _pushed(field, stroke.points[i])
+				var to := _pushed(field, stroke.points[i + 1])
+				for step in 16:
+					levels.append(image.get_pixelv(Vector2i(from.lerp(to, step / 16.0).floor())).get_luminance())
+			for i in range(6, levels.size() - 6): # El nervio serpentea, pero no en 3 px
+				var jump := levels[i] / maxf(maxf(levels[i - 6], levels[i + 6]), 0.02)
+				worst = maxf(worst, jump)
+				lines += int(jump > 1.4 and levels[i] > levels[i - 1])
+		_check(lines == 0, "  ni se ve una rayita que la cruce, %s (%d; como mucho, %.2f veces lo de al lado)" % [push[0], lines, worst])
+		await _shot("55_giros_noche_%s" % push[0].replace(" ", "_"))
+	field.strength = 0.0
+	field.drag = Vector2.ZERO
+	_painting().stroke_material.set_shader_parameter("hdr_gain", gain)
+	background._night.visible = true
+	background.environment.glow_enabled = true
+	_canvas.set_process(true)
+	_canvas.get_node("UI").visible = true
 
 
 ## Los dos brazos de una vuelta cerrada se encuentran en medio: ahí no puede verse una rayita, ni oscura ni clara.
