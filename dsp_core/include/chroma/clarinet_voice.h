@@ -7,6 +7,7 @@
 
 #include "chroma/instrument_voice.h"
 #include "chroma/note_envelope.h"
+#include "chroma/onset_grain.h"
 #include "chroma/svf.h"
 #include "chroma/voice_math.h"
 #include "instrument_profiles.h"
@@ -44,6 +45,8 @@ public:
 
     void start(int midi, float velocity, std::uint64_t gate_samples, std::uint32_t seed) noexcept override {
         rng_ = noise_seed(seed);
+        seed_ = seed;
+        grain_.kill();
         hz_ = 440.0 * std::exp2((midi - 69) / 12.0);
         increment_ = hz_ / sample_rate_;
         phase_ = 0.0;
@@ -86,17 +89,25 @@ public:
         envelope_.set_attack(attack_s);
         puff_ = 0.0f;
     }
+    void touch(float amount) noexcept override { grain_.start(kClarinetGrain, amount, seed_, sample_rate_); }
     void release() noexcept override { envelope_.release(); }
-    void steal() noexcept override { envelope_.steal(); }
-    void kill() noexcept override { envelope_.kill(); }
-    bool is_idle() const noexcept override { return envelope_.is_idle(); }
+    void steal() noexcept override {
+        envelope_.steal();
+        grain_.fade();
+    }
+    void kill() noexcept override {
+        envelope_.kill();
+        grain_.kill();
+    }
+    bool is_idle() const noexcept override { return envelope_.is_idle() && !grain_.active(); }
     bool is_held() const noexcept override { return envelope_.is_held(); }
-    bool is_fading() const noexcept override { return envelope_.is_fading(); }
+    bool is_fading() const noexcept override { return envelope_.is_fading() || (envelope_.is_idle() && grain_.active()); }
     float envelope() const noexcept override { return envelope_.level(); }
 
     void render_add(float* out, const float* expression, std::uint32_t frames) noexcept override {
-        for (std::uint32_t i = 0; i < frames && !envelope_.is_idle(); ++i) {
-            out[i] += next_sample(expression[i]);
+        for (std::uint32_t i = 0; i < frames && !is_idle(); ++i) {
+            if (!envelope_.is_idle()) out[i] += next_sample(expression[i]);
+            if (grain_.active()) out[i] += grain_.next(expression[i]) * velocity_ * kLevel;
         }
     }
 
@@ -172,6 +183,8 @@ private:
     std::uint32_t rng_ = 1;
     float velocity_ = 0.0f, gain_ = 0.0f;
     NoteEnvelope envelope_;
+    OnsetGrain grain_;
+    std::uint32_t seed_ = 1;
 };
 
 } // namespace chroma

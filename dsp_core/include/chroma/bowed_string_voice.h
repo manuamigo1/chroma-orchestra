@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include "chroma/instrument_voice.h"
+#include "chroma/onset_grain.h"
 #include "chroma/svf.h"
 #include "chroma/voice_math.h"
 
@@ -41,6 +42,7 @@ struct BowedStringPreset {
     int lowest_midi;
     int highest_midi;
     float level = 0.22f;
+    GrainShape grain = kViolaGrain;
 };
 
 // Viola: Do3 a Mi6. Aquí solo está el arco; la caja es kViolaBodyIR y la aplica
@@ -89,6 +91,7 @@ inline constexpr BowedStringPreset kCello{
     .vibrato_cents = 9.0f,
     .lowest_midi = 36,
     .highest_midi = 76,
+    .grain = kCelloGrain,
 };
 
 // Pequeña sección de cuerda frotada:
@@ -104,6 +107,7 @@ public:
     void prepare(double sample_rate) noexcept override {
         sample_rate_ = sample_rate;
         stage_ = Stage::Idle;
+        grain_.kill();
         fade_step_ = static_cast<float>(1.0 / (0.005 * sample_rate));
     }
 
@@ -156,6 +160,10 @@ public:
         friction_coef_ = static_cast<float>(
             1.0 - std::exp(-2.0 * std::numbers::pi * std::min(3.0 * base_increment_, 0.25)));
 
+        grain_.kill();
+        grain_shape_ = preset.grain;
+        seed_ = seed;
+
         gain_ = preset.level * std::clamp(velocity, 0.0f, 1.0f);
         attack_step_ = static_cast<float>(1.0 / (preset.attack_s * sample_rate_));
         release_coef_ = smoothing(preset.release_s);
@@ -169,30 +177,38 @@ public:
         bite_ = 0.0f;
         grab_ = 0.0f;
     }
+    void touch(float amount) noexcept override { grain_.start(grain_shape_, amount, seed_, sample_rate_); }
     void release() noexcept override {
         if (is_held()) stage_ = Stage::Release;
     }
     // Apagado rápido (5 ms) para el robo de voces.
     void steal() noexcept override {
         if (stage_ != Stage::Idle) stage_ = Stage::Fade;
+        grain_.fade();
     }
 
     // Corte inmediato: solo si ya no se oye, p. ej. al terminar el fundido de su capa.
     void kill() noexcept override {
         stage_ = Stage::Idle;
         envelope_ = 0.0f;
+        grain_.kill();
     }
 
-    bool is_idle() const noexcept override { return stage_ == Stage::Idle; }
+    // El roce no sigue a la envolvente: en una nota robada al nacer puede durar unos milisegundos más.
+    bool is_idle() const noexcept override { return stage_ == Stage::Idle && !grain_.active(); }
     bool is_held() const noexcept override { return stage_ == Stage::Attack || stage_ == Stage::Sustain; }
-    bool is_fading() const noexcept override { return stage_ == Stage::Fade; }
+    bool is_fading() const noexcept override { return stage_ == Stage::Fade || (stage_ == Stage::Idle && grain_.active()); }
     float envelope() const noexcept override { return envelope_; }
 
     // `expression` en [0, 1], ya suavizada y con un valor por muestra: aquí solo
     // cambia el timbre (presión del arco); el volumen lo aplica la capa.
     void render_add(float* out, const float* expression, std::uint32_t frames) noexcept override {
-        for (std::uint32_t i = 0; i < frames && stage_ != Stage::Idle; ++i) {
-            out[i] += next_sample(expression[i]);
+        for (std::uint32_t i = 0; i < frames && !is_idle(); ++i) {
+            if (stage_ != Stage::Idle) out[i] += next_sample(expression[i]);
+            if (!grain_.active()) continue;
+            // El arco agarra y suelta la cuerda una vez por vuelta: el roce late con la nota, no es un soplo.
+            const float slip = 1.0f - static_cast<float>(players_[0].phase);
+            out[i] += grain_.next(expression[i]) * (0.35f + 1.6f * slip * slip) * gain_;
         }
     }
 
@@ -312,6 +328,9 @@ private:
     float envelope_ = 0.0f, attack_step_ = 0.0f, release_coef_ = 0.0f, fade_step_ = 0.0f;
     std::uint64_t gate_ = 0;
     Stage stage_ = Stage::Idle;
+    OnsetGrain grain_;
+    GrainShape grain_shape_ = kViolaGrain;
+    std::uint32_t seed_ = 1;
 };
 
 class CelloVoice final : public BowedStringVoice {

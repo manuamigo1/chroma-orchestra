@@ -21,6 +21,8 @@ public:
     // Justo tras start(): la nota no ataca, entra en una rampa de `attack_s`. Las pulsadas, que
     // no pueden, lo ignoran.
     virtual void soften(double /*attack_s*/) noexcept {}
+    // Justo tras start(): añade el roce del ataque (onset_grain.h). Sin esto, la nota no lo lleva.
+    virtual void touch(float amount) noexcept = 0;
     virtual void release() noexcept = 0;
     virtual void steal() noexcept = 0; // Apagado rápido (5 ms)
     virtual void kill() noexcept = 0;  // Corte inmediato: solo si ya no se oye

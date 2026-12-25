@@ -3,7 +3,7 @@ add_library(dsp_core STATIC
     src/engine.cpp
     src/breath.cpp
     src/mirror_voice.cpp
-    src/reverb.cpp
+    src/room.cpp
     src/send_fx.cpp
     src/own_scenes.cpp
     src/scene_arranger.cpp
@@ -33,7 +33,8 @@ if(BUILD_TESTING)
                   gesto compas borrar contraste mezcla7 actividad pedal
                   color acorde motivo mascara huecos herramientas slice11
                   agua eco brisa matices slice12 espejo reflejo slice12b
-                  secciones costuras suite slice13)
+                  secciones costuras suite slice13
+                  sala mono ataque arco)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

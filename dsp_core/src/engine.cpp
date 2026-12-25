@@ -57,6 +57,22 @@ constexpr double kLevelSeconds = 0.10;     // Lo que tarda en caer el nivel que 
 constexpr float kCalmShake = 0.15f, kFullShake = 0.85f;
 constexpr float kCalmTravel = 0.25f, kFullTravel = 1.25f;
 
+// Cuánto se separan los dos lados en las primeras reflexiones. En mono no cambia nada.
+constexpr float kRoomSide = 1.6f;
+// El cuerpo de cada instrumento crece con su envío hasta un tope: más sala no lo ensancha sin fin.
+constexpr float kBodyPerSend = 1.2f, kMostBody = 0.26f;
+// La cola es solo una parte de la sala: el Agua, que no pasa por las reflexiones, entra con más nivel.
+constexpr float kWaterToRoom = 1.40f;
+
+constexpr float kMirrorTouch = 0.6f; // El roce de un reflejo, respecto al de su nota
+
+// Lo que el arco de la pieza quita en su punto más recogido. Nunca añade: en lo más alto, la mezcla
+// queda como sin arco y el limitador sigue dormido.
+constexpr float kArcQuiet = 0.75f;  // Volumen: -2,5 dB
+constexpr float kArcClosed = 0.05f; // Filtro: un cuarto de octava menos
+constexpr float kArcFar = 0.80f;    // Reflexiones y roces: algo más lejos
+constexpr double kArcSmoothingSeconds = 0.40; // Al cambiar de escena, el arco nuevo entra poco a poco
+
 // Bus maestro. Por debajo de kLimiterThreshold es totalmente lineal. El margen
 // hasta kSaturationKnee deja pasar limpios los picos que el limitador aún no ha
 // frenado; si ambos coinciden, la saturación los recorta y se oyen como clicks.
@@ -142,7 +158,8 @@ void Engine::prepare(double sample_rate, double bpm) {
         next_scene_.bpm = bpm;
         enter_scene(0.0);
     }
-    reverb_.prepare(sample_rate);
+    room_.prepare(sample_rate);
+    stage_.prepare(sample_rate);
     water_.prepare(sample_rate);
     echo_.prepare(sample_rate, kMinBpm);
     echo_.set_beat(clock_.samples_per_beat());
@@ -199,6 +216,7 @@ void Engine::prepare(double sample_rate, double bpm) {
         }
         configure_body(layer);
         layer.next_side = 0;
+        layer.crowd = {};
         layer.tail = 0;
         const double spread = 1.0 + kLfoSpread * (static_cast<double>(i % 5) - 2.0);
         layer.tremolo_lfo.prepare(sample_rate, kTremoloHz * spread);
@@ -223,6 +241,8 @@ void Engine::prepare(double sample_rate, double bpm) {
     const auto coefficient = [sample_rate](double seconds) {
         return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * sample_rate)));
     };
+    arc_.prepare(sample_rate, kArcSmoothingSeconds);
+    arc_.snap(arc_now());
     limiter_level_ = 0.0f;
     limiter_attack_ = coefficient(kLimiterAttackSeconds);
     limiter_release_ = coefficient(kLimiterReleaseSeconds);
@@ -230,6 +250,7 @@ void Engine::prepare(double sample_rate, double bpm) {
     limiter_gain_ = 1.0f;
     note_counter_ = 0;
     mirror_counter_ = 0;
+    crowd_ = {};
     control_phase_ = 0;
     was_playing_ = false;
     feedback_.beat_position.store(0.0, std::memory_order_relaxed);
@@ -276,6 +297,7 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     layer.join = true;
     layer.muted = layer.replaces = false;
     layer.next_side = 0;
+    layer.crowd = {};
     layer.fade_length = fade_in_samples_;
     layer.fade_left = was_playing_ ? fade_in_samples_ : 0;
     read_modulation(index, true);
@@ -449,6 +471,8 @@ void Engine::locate(Layer& layer) const noexcept {
     }
 }
 
+float Engine::arc_now() const noexcept { return has_scene_ ? arc_at(harmony_, scene_beat()) : 1.0f; }
+
 double Engine::scene_beat() const noexcept { return std::max(0.0, clock_.beats() - origin_); }
 
 // Primera frontera de compás que aún no ha pasado.
@@ -485,6 +509,7 @@ void Engine::enter_scene(double bar) noexcept {
     feedback_.scene_beat.store(scene_beat(), std::memory_order_relaxed);
     feedback_.scene_tag.store(scene_.tag, std::memory_order_release);
     echo_.set_beat(clock_.samples_per_beat());
+    if (!was_playing_) arc_.snap(arc_now());
     for (auto& voice : voices_) voice.synth->release();
     for (auto& layer : layers_) {
         if (layer.state != LayerState::On) continue;
@@ -733,7 +758,24 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     free_slot->synth = &free_slot->of(config.instrument);
     free_slot->synth->start(midi, velocity, gate,
                            static_cast<std::uint32_t>(note_counter_));
-    if (ramp > 0.0f) free_slot->synth->soften(ramp);
+    if (ramp > 0.0f) {
+        free_slot->synth->soften(ramp);
+    } else {
+        free_slot->synth->touch(touch_amount(layer_index, true));
+    }
+}
+
+// El roce de una nota que empieza. Un reflejo no cuenta para las siguientes: no cambia nada de ellas.
+float Engine::touch_amount(std::size_t layer_index, bool counts) noexcept {
+    const std::uint64_t now = clock_.position();
+    OnsetCrowd& own = layers_[layer_index].crowd;
+    const float amount = shared_touch(own.before(now, sample_rate_), crowd_.before(now, sample_rate_));
+    const float near = kArcFar + (1.0f - kArcFar) * arc_.value();
+    if (counts) {
+        own.add(now, sample_rate_);
+        crowd_.add(now, sample_rate_);
+    }
+    return near * amount;
 }
 
 // El reflejo de una nota que acaba de empezar. Nunca le quita el sitio a otra: si las 24 están
@@ -786,14 +828,18 @@ void Engine::start_mirror(std::size_t layer_index, const BreathNote& note) noexc
     slot->synth = &slot->of(config.instrument);
     const std::uint64_t now = clock_.position(), end = clock_.sample_at(origin_ + mirrored->end());
     slot->synth->start(slot->midi, mirrored->velocity, end > now ? end - now : 1, 0x5bd1e995u + ++mirror_counter_);
-    if (mirrored->ramp > 0.0f) slot->synth->soften(mirrored->ramp);
+    if (mirrored->ramp > 0.0f) {
+        slot->synth->soften(mirrored->ramp);
+    } else {
+        slot->synth->touch(kMirrorTouch * touch_amount(layer_index, false));
+    }
     // Una melodía se queda en su lado, con el reflejo enfrente, en vez de saltar en cada nota.
     if (config.instrument != Instrument::Viola) layer.next_side = 0;
 }
 
 void Engine::update_filter(Layer& layer) const noexcept {
-    const double cutoff =
-        kMinCutoffHz * std::pow(kMaxCutoffHz / kMinCutoffHz, layer.cutoff.value());
+    const float opening = std::max(0.0f, layer.cutoff.value() - kArcClosed * (1.0f - arc_.value()));
+    const double cutoff = kMinCutoffHz * std::pow(kMaxCutoffHz / kMinCutoffHz, opening);
     for (Side& side : layer.sides) side.filter.set(cutoff, kFilterQ, sample_rate_);
 }
 
@@ -814,14 +860,22 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
     std::array<float, kControlInterval> dry_left{};
     std::array<float, kControlInterval> dry_right{};
     std::array<float, kControlInterval> wet{};
+    std::array<float, kControlInterval> early_left{}, early_right{}, body{}; // Para la sala (room.h)
     std::array<float, kControlInterval> water{}, echo_left{}, echo_right{}, breeze_left{}, breeze_right{};
     bool any_tinted = false;
+    // El arco va aparte de la expresión de cada capa: ni la agita ni cambia lo que decide tocar.
+    std::array<float, kControlInterval> arc_gain, arc_near;
+    for (std::uint32_t n = 0; n < frames; ++n) {
+        const float rest = 1.0f - arc_.next();
+        arc_gain[n] = 1.0f - (1.0f - kArcQuiet) * rest;
+        arc_near[n] = 1.0f - (1.0f - kArcFar) * rest;
+    }
 
     for (std::size_t i = 0; i < kMaxLayers; ++i) {
         Layer& layer = layers_[i];
         if (layer.state == LayerState::Off) continue;
         std::array<float, kControlInterval> expression;
-        for (std::uint32_t n = 0; n < frames; ++n) expression[n] = layer.expression.next();
+        for (std::uint32_t n = 0; n < frames; ++n) expression[n] = layer.expression.next() * arc_gain[n];
 
         std::array<float, kControlInterval> buffer{}, far_buffer{}; // Un lado y el otro
         for (auto& voice : voices_) {
@@ -843,6 +897,7 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
         }
         const bool tinted = !(layer.water.is_off() && layer.echo.is_off() && layer.breeze.is_off());
         any_tinted = any_tinted || tinted;
+        const Seat seat = seat_of(layer.config.instrument);
         for (std::uint32_t n = 0; n < frames; ++n) {
             layer.cutoff.next();
             const float shake = 1.0f - kTremoloDepth * layer.tremolo.next() * layer.tremolo_lfo.next_unipolar();
@@ -870,7 +925,11 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
             layer.level = std::max(std::abs(sample), layer.level * level_decay_);
             dry_left[n] += left;
             dry_right[n] += right;
-            wet[n] += sample * layer.send.next();
+            const float send = layer.send.next();
+            wet[n] += sample * send * seat.tail;
+            early_left[n] += left * send * seat.early * arc_near[n];
+            early_right[n] += right * send * seat.early * arc_near[n];
+            body[n] += sample * std::min(kBodyPerSend * send, kMostBody) * seat.body;
             if (!tinted) continue;
             water[n] += sample * layer.water.next();
             const float echo = layer.echo.next(), breeze = layer.breeze.next();
@@ -889,12 +948,13 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
     for (std::uint32_t n = 0; n < frames; ++n) {
         float left = dry_left[n];
         float right = dry_right[n];
-        if (tints) wet[n] += water_.process(water[n]);
-        reverb_.process_add(wet[n], left, right);
+        if (tints) wet[n] += kWaterToRoom * water_.process(water[n]);
+        room_.process_add({early_left[n], early_right[n], wet[n], body[n]}, kRoomSide, left, right);
         if (tints) {
             echo_.process_add(echo_left[n], echo_right[n], left, right);
             breeze_.process_add(breeze_left[n], breeze_right[n], left, right);
         }
+        stage_.process(left, right);
         left *= kMasterGain;
         right *= kMasterGain;
         const float gain = master_gain(left, right);
@@ -928,6 +988,7 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
                 segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, until_bar));
             }
         }
+        if (control_phase_ == 0) arc_.set_target(arc_now());
         for (std::size_t i = 0; i < kMaxLayers; ++i) {
             Layer& layer = layers_[i];
             if (layer.state == LayerState::Off) continue;

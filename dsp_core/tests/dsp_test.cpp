@@ -38,6 +38,7 @@
 #include "chroma/mirror_voice.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
+#include "chroma/room.h"
 #include "chroma/send_fx.h"
 #include "chroma/stroke_patterns.h"
 #include "instrument_profiles.h"
@@ -883,7 +884,7 @@ std::uint64_t fingerprint(const std::vector<float>& stereo) {
 }
 
 // Brasas, la escena por defecto, está aprobada de oído: sus renders no pueden cambiar.
-// Huellas tomadas del Slice 5 y, con respiración, del 6c; iguales en Release y Debug con
+// Huellas del Slice 13b, el último que cambió el sonido; iguales en Release y Debug con
 // MSVC 2022. Un gesto neutro (gesture.h) tampoco puede cambiarlas.
 void check_unchanged(const char* name, const std::vector<float>& stereo, std::uint64_t expected) {
     const std::uint64_t actual = fingerprint(stereo);
@@ -919,18 +920,23 @@ void test_pan() {
         const auto out = render(*engine, 48000, {256});
         return std::pair{rms(channel(out, 0), 0.5, 1.0), rms(channel(out, 1), 0.5, 1.0)};
     };
+    // La imagen final (stage.h) ensancha un poco y recoge los graves: la potencia no es exacta, pero
+    // no puede notarse, y cada trazo tiene que seguir en su sitio.
     const auto [centre_l, centre_r] = levels(0.0f);
     const double reference = std::hypot(centre_l, centre_r);
-    double worst = 0.0;
-    for (const float pan : {-1.0f, -0.6f, -0.2f, 0.3f, 0.7f, 1.0f}) {
+    double worst = 0.0, uneven = 0.0, before = 0.0;
+    bool ordered = true;
+    for (const float pan : {0.2f, 0.4f, 0.7f, 1.0f}) {
         const auto [l, r] = levels(pan);
+        const auto [ml, mr] = levels(-pan);
         worst = std::max(worst, std::abs(db(std::hypot(l, r) / reference)));
+        uneven = std::max({uneven, std::abs(db(l / mr)), std::abs(db(r / ml))});
+        ordered = ordered && db(r / l) > before + 0.5;
+        before = db(r / l);
     }
-    const auto [left_l, left_r] = levels(-1.0f);
-    const auto [right_l, right_r] = levels(1.0f);
-    check(std::abs(db(centre_l / centre_r)) < 0.01 && worst < 0.05, "Paneo: potencia constante",
-          text("desvio maximo %.3f dB", worst));
-    check(left_r < 1.0e-4 * left_l && right_l < 1.0e-4 * right_r, "Paneo: los extremos quedan en un solo canal");
+    check(std::abs(db(centre_l / centre_r)) < 0.01 && worst < 1.5 && uneven < 0.01, "Paneo: casi la misma potencia en todo el recorrido, y simetrico",
+          text("desvio maximo %.2f dB", worst));
+    check(ordered && before > 9.0, "Paneo: siempre en orden, y el borde se oye en su lado", text("en el borde, %.1f dB", before));
 }
 
 void test_layer_fx() {
@@ -1214,7 +1220,7 @@ void test_full_canvas(const std::string& wav_path) {
         }
         if (t >= 27.0) e.set_playing(false);
     });
-    check_unchanged("test_capas", out, 0x24aa885a461f952eu);
+    check_unchanged("test_capas", out, 0x5e6de105363baf9au);
     check(write_wav(wav_path, out), "WAV: los cinco patrones, 28 s", wav_path);
 }
 
@@ -1623,7 +1629,7 @@ void test_ensemble(const std::string& folder) {
     check(all_finite(reference) && peak(reference) < 0.98f && hot == 0, "Conjunto: sin NaN, clipping ni saturacion",
           text("pico %.1f dBFS, %d voces, %.1f %% de un nucleo", db(peak(reference)), most, 100.0 * elapsed.count() / 19.0));
     check(most <= static_cast<int>(Engine::kMaxVoices), "Conjunto: dentro de las 24 voces");
-    check_unchanged("test_ensemble_5", reference, 0xc36459d120f48111u);
+    check_unchanged("test_ensemble_5", reference, 0x241eb658f4c7cd34u);
     check(write_wav(folder + "test_ensemble_5.wav", reference), "WAV: los cinco instrumentos, 19 s", folder + "test_ensemble_5.wav");
 
     // Equilibrio de la mezcla: nivel A que cada papel supera el 10 % del tiempo.
@@ -2049,7 +2055,7 @@ void test_scene_changes(const std::string& folder) {
     // Elegir Brasas a mano equivale a no elegir nada.
     auto engine = make_empty_engine();
     engine->set_scene(embers);
-    check_unchanged("Brasas elegida como escena", render(*engine, 19 * 48000, {512}, ensemble_session), 0xc36459d120f48111u);
+    check_unchanged("Brasas elegida como escena", render(*engine, 19 * 48000, {512}, ensemble_session), 0x241eb658f4c7cd34u);
 
     // De Marea (108) a Bruma (60): se pide a mitad del sexto compás y entra en el séptimo.
     constexpr double kAsk = 23.0 * 60.0 / 108.0, kChange = 24.0 * 60.0 / 108.0, kPlaying = kChange + 16.0;
@@ -2465,7 +2471,7 @@ void test_breath_audio() {
     const auto run = [&](const std::vector<std::uint32_t>& blocks) { return render(*make_breathing_engine(tide), 12 * 48000, blocks, session); };
     const auto reference = run({512});
     check(run({64}) == reference && run({1, 37, 211, 480, 7, 128}) == reference, "Respiracion: identica bit a bit con bloques de 64, 512 e irregulares");
-    check_unchanged("lienzo lleno con respiracion", reference, 0x77c4d2c2a32ef0c0u);
+    check_unchanged("lienzo lleno con respiracion", reference, 0x9ac6c430e7ab8905u);
     check(all_finite(reference) && peak(reference) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices), "Respiracion: sin NaN ni clipping y dentro de las 24 voces",
           text("pico %.1f dBFS, %d voces", db(peak(reference)), most));
 
@@ -2484,7 +2490,7 @@ void test_breath_audio() {
     // Desactivada, todo vuelve a ser lo escrito.
     auto engine = make_breathing_engine(embers);
     engine->set_variation(false);
-    check_unchanged("test_ensemble_5 tras desactivar la respiracion", render(*engine, 19 * 48000, {512}, ensemble_session), 0xc36459d120f48111u);
+    check_unchanged("test_ensemble_5 tras desactivar la respiracion", render(*engine, 19 * 48000, {512}, ensemble_session), 0x241eb658f4c7cd34u);
 }
 
 // Un minuto de los cinco instrumentos, para auditar de oído.
@@ -3883,12 +3889,12 @@ void test_spread() {
     bool turns = true, milder = true, still = true, around = true;
     for (std::size_t i = 0; i < wide.size(); ++i) {
         const double sign = i % 2 == 0 ? 1.0 : -1.0;
-        turns = turns && sign * wide[i] > 12.0 && std::abs(wide[i] + wide[(i + 1) % 6]) < 0.5;
+        turns = turns && sign * wide[i] > 10.0 && std::abs(wide[i] + wide[(i + 1) % 6]) < 1.0;
         milder = milder && sign * half[i] > 3.0 && sign * half[i] < sign * wide[i] - 3.0;
         still = still && std::abs(shut[i]) < 0.01;
         around = around && aside[i] < shut[i] && sign * (aside[i] - aside[(i + 1) % 6]) > 6.0;
     }
-    check(turns && still, "Apertura: una nota a cada lado, por igual; cerrada, todas en su sitio", text("%+.1f y %+.1f dB", wide[0], wide[1]));
+    check(turns && still, "Apertura: una nota a cada lado, por igual; cerrada, todas en su sitio", text("%+.1f, %+.1f, %+.1f, %+.1f, %+.1f y %+.1f dB", wide[0], wide[1], wide[2], wide[3], wide[4], wide[5]));
     check(milder && around, "  a medias se abre menos, y siempre alrededor del paneo", text("a 0.4: %+.1f y %+.1f dB; con paneo 0.5: %+.1f y %+.1f dB", half[0], half[1], aside[0], aside[1]));
 
     // Un acorde se reparte: La y Mi a la vez, cada una por su canal.
@@ -3901,7 +3907,8 @@ void test_spread() {
     const auto both = render(*pair, 2 * 48000, {512});
     const auto tone = [&](std::size_t side, double hz) { return std::abs(project(channel(both, side).data() + 48000, 24000, hz, kSampleRate, 0.0)); };
     const double low = db(tone(0, midi_hz(57)) / tone(1, midi_hz(57))), high = db(tone(1, midi_hz(64)) / tone(0, midi_hz(64)));
-    check(low > 12.0 && high > 12.0, "Apertura: las voces de un acorde se reparten entre los dos lados", text("La3 %.1f dB a la izquierda, Mi4 %.1f dB a la derecha", low, high));
+    check(low > 9.0 && high > 12.0, // Los graves tiran al centro
+          "Apertura: las voces de un acorde se reparten entre los dos lados", text("La3 %.1f dB a la izquierda, Mi4 %.1f dB a la derecha", low, high));
 
     // Cada papel, con respiración: mismo volumen abierto que cerrado, y el suelo no se mueve.
     const Scene embers = *own_scene(0), dawn = *own_scene(1), mist = *own_scene(2);
@@ -4083,39 +4090,35 @@ void test_mirror_audio() {
         check(click.ratio < std::max(kClickThreshold, 1.15 * bare.ratio), "  sin clicks", text("peor ratio %.2f (sin ella, %.2f)", click.ratio, bare.ratio));
     }
 
-    // Nunca le quita el sitio a nadie. Una capa sin espejo, sola a la izquierda, con otras once a la derecha
-    // hasta llenar las 24 voces: a la izquierda debe oírse lo mismo tengan espejo o no.
-    double worst = 0.0;
+    // Nunca le quita el sitio a nadie. Una capa sin espejo, con otras once hasta llenar las 24 voces: su
+    // nivel, que es solo suyo, debe ser el mismo en todo momento tengan espejo o no.
+    double worst = 0.0; // Las voces se suman en otro orden: queda el redondeo
     int most = 0, crowded = 0;
-    bool linear = true;
     for (int watched = 0; watched < kRoleCount; ++watched) {
-        const auto run = [&](bool mirror, bool count) {
+        const auto run = [&](bool mirror) {
             auto engine = make_breathing_engine(embers);
             for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) {
-                LayerModulation& m = engine->modulation(l);
-                m.reverb_send = 0.0f;
-                m.expression = 0.18f; // Muy por debajo del limitador, que es común
-                m.pan = l == 0 ? -1.0f : 1.0f;
+                engine->modulation(l).expression = 0.18f;
                 LayerGesture gesture;
                 gesture.density = 1.0f;
                 gesture.mirror_voice = mirror && l > 0;
                 engine->set_layer(l, gesture_layer(l == 0 ? watched : static_cast<int>(l) % kRoleCount, gesture));
             }
-            const auto out = render(*engine, 24 * 48000, {512}, [&](Engine& e, std::uint32_t) {
-                if (!count) return;
+            std::vector<float> levels;
+            render(*engine, 24 * 48000, {128}, [&](Engine& e, std::uint32_t) {
+                levels.push_back(e.feedback().layer_level[0].load());
+                if (!mirror) return;
                 most = std::max(most, e.feedback().active_voices.load());
                 crowded += e.feedback().active_voices.load() == static_cast<int>(Engine::kMaxVoices);
             });
-            linear = linear && peak(out) < 0.5f;
-            return channel(out, 0);
+            return levels;
         };
-        const auto alone = run(false, false), among = run(true, true);
-        double apart = 0.0;
-        for (std::size_t i = 0; i < alone.size(); ++i) apart = std::max(apart, static_cast<double>(std::abs(alone[i] - among[i])));
-        worst = std::max(worst, apart / peak(alone));
+        const auto alone = run(false), among = run(true);
+        for (std::size_t i = 0; i < alone.size(); ++i) worst = std::max(worst, static_cast<double>(std::abs(alone[i] - among[i]) / peak(alone)));
+        check(peak(alone) > 0.005f, "  control: la capa vigilada suena", kInstrumentNames[static_cast<std::size_t>(role_layer(watched).instrument)]);
     }
-    check(linear && db(worst) < -90.0 && most <= static_cast<int>(Engine::kMaxVoices) && crowded > 50, "Voz espejo: con las 24 voces llenas no quita ni una nota",
-          text("lo demas cambia %.0f dB; %d voces como mucho, llenas en %d bloques", db(worst), most, crowded));
+    check(db(worst) < -90.0 && most <= static_cast<int>(Engine::kMaxVoices) && crowded > 50, "Voz espejo: con las 24 voces llenas no quita ni una nota",
+          text("su nivel cambia %.0f dB; %d voces como mucho, llenas en %d bloques", db(worst), most, crowded));
 
     // Entra y sale en marcha, con altas, bajas, máscara, pausa y otra escena.
     const auto session = [&](Engine& e, std::uint32_t frame) {
@@ -4743,6 +4746,406 @@ void render_suite_pedal(const std::string& wav_path) {
     check(write_wav(wav_path, take), "  WAV", wav_path);
 }
 
+// --- Sala, anchura, roces y arco (Slice 13b) ---------------------------------------------------------
+
+// Lo que responde la sala a un impulso, por el centro.
+std::vector<float> room_response(double sr, double seconds, Room::Input in = {1.0f, 1.0f, 1.0f, 0.0f}) {
+    auto room = std::make_unique<Room>();
+    room->prepare(sr);
+    std::vector<float> out(2 * static_cast<std::size_t>(seconds * sr));
+    for (std::size_t i = 0; i < out.size(); i += 2) room->process_add(i == 0 ? in : Room::Input{}, 1.0f, out[i], out[i + 1]);
+    return out;
+}
+
+std::vector<float> band(std::vector<float> x, double hz, double q, double sr) {
+    for (int pass = 0; pass < 2; ++pass) {
+        Svf filter;
+        filter.set(hz, q, sr);
+        for (float& v : x) v = filter.bandpass(v);
+    }
+    return x;
+}
+
+// Segundos en caer 60 dB, de los -5 a los -35 de la energía que queda.
+double decay_seconds(const std::vector<float>& response, double hz, double sr) {
+    const auto x = band(response, hz, 1.4, sr);
+    std::vector<double> left(x.size() + 1, 0.0);
+    for (std::size_t i = x.size(); i-- > 0;) left[i] = left[i + 1] + static_cast<double>(x[i]) * x[i];
+    const auto reach = [&](double level) {
+        std::size_t i = 0;
+        while (i < x.size() && left[i] > left[0] * std::pow(10.0, level / 10.0)) ++i;
+        return static_cast<double>(i);
+    };
+    return 2.0 * (reach(-35.0) - reach(-5.0)) / sr;
+}
+
+void test_room() {
+    const auto ir = room_response(kSampleRate, 3.0);
+    const auto left = channel(ir, 0), right = channel(ir, 1);
+    std::size_t first = 0;
+    while (std::abs(left[first]) < 1.0e-6f) ++first;
+    check(all_finite(ir) && first > 0.008 * kSampleRate && first < 0.014 * kSampleRate, "Sala: la primera reflexion llega pronto, pero separada de la nota", text("%.1f ms", 1000.0 * static_cast<double>(first) / kSampleRate));
+
+    bool even = true;
+    std::string times;
+    for (const double hz : {250.0, 500.0, 1000.0, 2000.0, 6000.0}) {
+        const double t = decay_seconds(left, hz, kSampleRate);
+        even = even && (hz > 5000.0 ? t > 0.45 && t < 0.85 : t > 0.95 && t < 1.55);
+        times += text(" %.0f Hz %.2f s", hz, t);
+        for (const double sr : {44100.0, 96000.0}) even = even && std::abs(decay_seconds(channel(room_response(sr, 3.0), 0), hz, sr) / t - 1.0) < 0.15;
+    }
+    check(even, "Sala: cola pareja, los agudos se van antes, igual a 44.1, 48 y 96 kHz", times);
+
+    // Densidad de ecos (Abel y Huang): cuántas muestras superan la desviación típica; 1 es ruido puro.
+    const auto density = [&](double from_s) {
+        const std::size_t from = static_cast<std::size_t>(from_s * kSampleRate), window = 1920;
+        const double level = rms(left, from_s, from_s + static_cast<double>(window) / kSampleRate);
+        std::size_t over = 0;
+        for (std::size_t i = 0; i < window; ++i) over += std::abs(left[from + i]) > level;
+        return static_cast<double>(over) / static_cast<double>(window) / 0.3173;
+    };
+    check(density(0.1) > 0.75 && density(0.2) > 0.85, "Sala: la cola es continua, sin granos", text("densidad %.2f a 0.1 s y %.2f a 0.2 s", density(0.1), density(0.2)));
+
+    // Metal: lo que sube y baja el espectro de la cola. Un ruido puro da unos 5.6 dB; una cola de peines, 18.
+    const auto roughness = [&](const std::vector<float>& x, double hz) {
+        const double t60 = decay_seconds(left, hz, kSampleRate);
+        std::vector<float> tail(24000);
+        for (std::size_t i = 0; i < tail.size(); ++i) {
+            const double t = static_cast<double>(i) / kSampleRate;
+            tail[i] = static_cast<float>(x[4800 + i] * std::exp(6.9 * t / t60));
+        }
+        double sum = 0.0, squares = 0.0;
+        constexpr int kPoints = 240;
+        for (int i = 0; i < kPoints; ++i) {
+            const double level = db(std::abs(project(tail.data(), tail.size(), hz * (0.7 + 0.7 * i / kPoints), kSampleRate, 0.0)));
+            sum += level;
+            squares += level * level;
+        }
+        return std::sqrt(squares / kPoints - sum * sum / kPoints / kPoints);
+    };
+    const double low = roughness(left, 500.0), middle = roughness(left, 1000.0), high = roughness(right, 2000.0);
+    check(std::max({low, middle, high}) < 8.5, "Sala: sin tono metalico", text("%.1f, %.1f y %.1f dB en 500, 1000 y 2000 Hz (ruido, unos 5.6)", low, middle, high));
+
+    const auto response = [&](double from, double to) {
+        double sum = 0.0;
+        for (int i = 0; i < 40; ++i) sum += std::norm(project(left.data(), left.size(), from + (to - from) * i / 40.0, kSampleRate, 0.0));
+        return 0.5 * db(sum / 40.0);
+    };
+    const double bass = response(40.0, 80.0) - response(400.0, 1600.0);
+    check(bass < -12.0, "Sala: los graves apenas entran", text("40-80 Hz, %.1f dB respecto a los medios", bass));
+
+    // Una nota larguísima no puede desafinar: directo más sala, con el envío del lienzo y al doble.
+    double worst = 0.0, sway = 0.0;
+    for (const double hz : {65.406, 130.81, 220.0, 440.0, 880.0}) {
+        for (const float send : {0.2f, 0.4f}) {
+            auto room = std::make_unique<Room>();
+            room->prepare(kSampleRate);
+            std::vector<float> x(16 * 48000);
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                const auto v = static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / kSampleRate));
+                float l = v, r = v;
+                room->process_add({send * v, send * v, send * v, 0.0f}, 1.6f, l, r);
+                x[i] = l;
+            }
+            double low_level = 1.0e9, high_level = 0.0;
+            std::complex<double> before = 0.0;
+            for (double t = 3.0; t < 15.8; t += 0.05) {
+                const auto now = project(x.data() + static_cast<std::size_t>(t * kSampleRate), 4800, hz, kSampleRate, t);
+                if (t > 3.0) worst = std::max(worst, std::abs(cents(hz + std::arg(now * std::conj(before)) / (2.0 * std::numbers::pi * 0.05), hz)));
+                before = now;
+                low_level = std::min(low_level, std::abs(now));
+                high_level = std::max(high_level, std::abs(now));
+            }
+            sway = std::max(sway, db(high_level / low_level));
+        }
+    }
+    check(worst < 1.0 && sway < 1.5, "Sala: una nota sostenida ni desafina ni ondula", text("como mucho %.2f cents y %.2f dB", worst, sway));
+
+    // El cuerpo solo existe en la diferencia.
+    const auto body = room_response(kSampleRate, 0.2, {0.0f, 0.0f, 0.0f, 1.0f});
+    double shared = 0.0, apart = 0.0;
+    for (std::size_t i = 0; i < body.size(); i += 2) shared = std::max(shared, static_cast<double>(std::abs(body[i] + body[i + 1]))), apart = std::max(apart, static_cast<double>(std::abs(body[i] - body[i + 1])));
+    check(shared == 0.0 && apart > 0.05, "Cuerpo: al sumar a mono desaparece");
+}
+
+struct Image {
+    double side_db = 0.0, worst_window = 1.0, bass = 0.0, lost = 0.0, worst_band = 0.0;
+    int worst_hz = 0;
+    std::vector<double> mid_bands; // Potencia de la suma a mono, por tercios de octava
+};
+
+double correlation(const std::vector<float>& stereo, std::size_t from, std::size_t to) {
+    double lr = 0.0, ll = 1.0e-20, rr = 1.0e-20;
+    for (std::size_t i = 2 * from; i < 2 * to; i += 2) {
+        lr += static_cast<double>(stereo[i]) * stereo[i + 1];
+        ll += static_cast<double>(stereo[i]) * stereo[i];
+        rr += static_cast<double>(stereo[i + 1]) * stereo[i + 1];
+    }
+    return lr / std::sqrt(ll * rr);
+}
+
+Image image_of(const std::vector<float>& stereo) {
+    const auto left = channel(stereo, 0), right = channel(stereo, 1);
+    std::vector<float> mid(left.size()), side(left.size());
+    for (std::size_t i = 0; i < mid.size(); ++i) mid[i] = 0.5f * (left[i] + right[i]), side[i] = 0.5f * (left[i] - right[i]);
+    const auto power = [](const std::vector<float>& x) {
+        double sum = 1.0e-20;
+        for (const float v : x) sum += static_cast<double>(v) * v;
+        return sum;
+    };
+    Image image;
+    const double both = 0.5 * (power(left) + power(right));
+    image.side_db = 0.5 * db(power(side) / power(mid));
+    image.lost = 0.5 * db(power(mid) / both);
+    constexpr std::size_t kWindow = 19200; // 400 ms
+    for (std::size_t from = 0; from + kWindow <= left.size(); from += kWindow / 2) {
+        double loud = 0.0;
+        for (std::size_t i = from; i < from + kWindow; ++i) loud += 0.5 * (static_cast<double>(left[i]) * left[i] + static_cast<double>(right[i]) * right[i]);
+        if (loud / kWindow > 0.01 * both / static_cast<double>(left.size())) image.worst_window = std::min(image.worst_window, correlation(stereo, from, from + kWindow));
+    }
+    std::vector<float> deep(stereo.size());
+    for (std::size_t c = 0; c < 2; ++c) {
+        Svf first, second;
+        first.set(StereoStage::kCentreHz * 0.7, 0.707, kSampleRate);
+        second.set(StereoStage::kCentreHz * 0.7, 0.707, kSampleRate);
+        for (std::size_t i = 0; i < left.size(); ++i) deep[2 * i + c] = second.lowpass(first.lowpass(stereo[2 * i + c]));
+    }
+    image.bass = correlation(deep, 0, left.size());
+    for (double hz = 62.5; hz < 9000.0; hz *= std::exp2(1.0 / 3.0)) {
+        const double m = power(band(mid, hz, 4.3, kSampleRate)), b = 0.5 * (power(band(left, hz, 4.3, kSampleRate)) + power(band(right, hz, 4.3, kSampleRate)));
+        image.mid_bands.push_back(m);
+        const double lost = 0.5 * db(m / b);
+        if (b > 1.0e-5 * both && lost < image.worst_band) image.worst_band = lost, image.worst_hz = static_cast<int>(hz);
+    }
+    return image;
+}
+
+void test_mono() {
+    // El paso final, a solas: lo que se oye en mono no lo toca nadie, y lo extremo sigue en su lado.
+    StereoStage stage;
+    stage.prepare(kSampleRate);
+    double moved = 0.0, near_power = 0.0, far_power = 0.0;
+    std::uint32_t rng = 7;
+    for (int i = 0; i < 96000; ++i) {
+        float left = white_noise(rng), right = i < 48000 ? white_noise(rng) : 0.0f;
+        const float sum = left + right;
+        stage.process(left, right);
+        moved = std::max(moved, static_cast<double>(std::abs(left + right - sum)));
+        if (i > 60000) near_power += left * left, far_power += right * right;
+    }
+    check(moved < 1.0e-6 && 0.5 * db(near_power / far_power) > 12.0, "Imagen: la suma a mono no cambia y un trazo en el borde sigue en su lado", text("mueve %.0e; el otro lado, %.1f dB por debajo", moved, 0.5 * db(near_power / far_power)));
+
+    const Scene dawn = *own_scene(1);
+    const auto play = [&](bool room, bool flooded) {
+        auto engine = make_breathing_engine(dawn);
+        const std::size_t count = flooded ? Engine::kMaxLayers : 8;
+        constexpr float kPans[] = {0.0f, -0.35f, 0.45f, 0.2f, -0.6f, 0.55f, -0.7f, 0.75f};
+        for (std::size_t l = 0; l < count; ++l) {
+            fx_layer(*engine, l, static_cast<int>(l) % kRoleCount, flooded ? static_cast<float>(l) / 5.5f - 1.0f : kPans[l]);
+            engine->modulation(l).reverb_send = !room ? 0.0f : flooded ? 0.6f : 0.20f;
+            if (!flooded) continue;
+            engine->modulation(l).expression = 0.30f; // Sin limitador: aquí se mira la imagen
+            for (const Tint tint : {Tint::Water, Tint::Echo, Tint::Breeze}) send_of(*engine, l, tint) = 1.0f;
+        }
+        return render(*engine, 24 * 48000, {512});
+    };
+    // Seca, solo queda el paneo: lo que añade la sala se mide contra ella.
+    const auto dry = image_of(play(false, false)), now = image_of(play(true, false)), flooded = image_of(play(true, true));
+    check(now.side_db > -9.5 && now.side_db < -5.0 && now.side_db > dry.side_db + 0.5, "Orquesta: ancha, y la sala la abre", text("lado sobre centro, %.1f dB (seca, %.1f)", now.side_db, dry.side_db));
+    check(now.worst_window > 0.2 && flooded.worst_window > 0.05, "Orquesta: en fase en todo momento", text("peor correlacion en 400 ms, %.2f; doce capas con todo a tope, %.2f", now.worst_window, flooded.worst_window));
+    check(now.bass > 0.94 && flooded.bass > 0.6, "Orquesta: los graves, al centro", text("correlacion %.3f; a tope, %.2f", now.bass, flooded.bass));
+    check(now.lost > -1.2 && now.worst_band > -2.5 && flooded.lost > -2.0 && flooded.worst_band > -3.0, "Mono: al sumar no se vacia ni una banda",
+          text("%.2f dB; peor tercio, %.2f dB en %d Hz; a tope, %.2f y %.2f dB", now.lost, now.worst_band, now.worst_hz, flooded.lost, flooded.worst_band));
+    double apart = 0.0, total = 0.0, total_dry = 0.0;
+    for (std::size_t i = 0; i < now.mid_bands.size(); ++i) total += now.mid_bands[i], total_dry += dry.mid_bands[i];
+    for (std::size_t i = 0; i < now.mid_bands.size(); ++i) {
+        if (dry.mid_bands[i] > 1.0e-5 * total_dry) apart = std::max(apart, std::abs(0.5 * db(now.mid_bands[i] / dry.mid_bands[i])));
+    }
+    check(std::abs(0.5 * db(total / total_dry)) < 0.7 && apart < 1.5, "Mono: la sala no cambia ni el nivel ni el color", text("%+.2f dB; el tercio que mas cambia, %.2f dB", 0.5 * db(total / total_dry), apart));
+}
+
+void test_onsets() {
+    constexpr int kNote[] = {60, 43, 64, 72, 82};
+    constexpr double kLength[] = {kViolaGrain.length_s, kCelloGrain.length_s, kHarpGrain.length_s, kClarinetGrain.length_s, kCelestaGrain.length_s};
+    for (int id = 0; id < kInstrumentCount; ++id) {
+        const auto instrument = static_cast<Instrument>(id);
+        const auto play = [&](float touch, float expression, float velocity = 0.8f, std::uint32_t stolen_at = 0, std::uint32_t seed = 3) {
+            auto voice = make_voice(instrument);
+            voice->prepare(kSampleRate);
+            voice->start(kNote[id], velocity, 24000, seed);
+            if (touch > 0.0f) voice->touch(touch);
+            std::vector<float> out(48000, 0.0f);
+            const std::vector<float> pressure(64, expression);
+            for (std::uint32_t i = 0; i < out.size(); i += 32) {
+                if (stolen_at > 0 && i == stolen_at) voice->steal();
+                voice->render_add(out.data() + i, pressure.data(), 32);
+            }
+            return std::pair{out, voice->is_idle()};
+        };
+        const auto grain_of = [&](float expression, float velocity) {
+            auto with = play(1.0f, expression, velocity).first;
+            const auto without = play(0.0f, expression, velocity).first;
+            const double note = rms(without, 0.02, 0.25);
+            const auto end = static_cast<std::size_t>(kLength[id] * kSampleRate) + 1;
+            const bool same = std::equal(with.begin() + static_cast<std::ptrdiff_t>(end), with.end(), without.begin() + static_cast<std::ptrdiff_t>(end));
+            for (std::size_t i = 0; i < with.size(); ++i) with[i] -= without[i];
+            double loudest = 0.0;
+            for (double t = 0.0; t < kLength[id]; t += 0.002) loudest = std::max(loudest, rms(with, t, t + 0.008));
+            Svf top;
+            top.set(5000.0, 0.7, kSampleRate);
+            auto hiss = with;
+            for (float& v : hiss) v = top.highpass(v);
+            return std::tuple{db(loudest / note), same, db(rms(hiss, 0.0, 0.1) / rms(with, 0.0, 0.1))};
+        };
+        const auto [strong, same, hiss] = grain_of(0.9f, 0.9f);
+        const auto [soft, same_soft, hiss_soft] = grain_of(0.3f, 0.4f);
+        check(same && same_soft, "Roce: pasado el ataque, la nota es identica bit a bit a la de antes", kInstrumentNames[id]);
+        check(strong < -5.0 && strong > -26.0 && strong > soft + 3.0 && std::max(hiss, hiss_soft) < -14.0, "  contenido, mayor cuanto mas se aprieta, y sin siseo",
+              text("%s: %.1f dB bajo la nota fuerte y %.1f bajo la floja; por encima de 5 kHz, %.0f dB", kInstrumentNames[id], strong, soft, hiss));
+        double worst = 0.0;
+        bool idle = true;
+        for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+            for (const std::uint32_t at : {32u, 160u, 480u, 1600u}) {
+                const auto [cut, ended] = play(1.0f, 0.9f, 0.9f, at, seed);
+                idle = idle && ended && std::all_of(cut.begin() + at + 320, cut.end(), [](float v) { return v == 0.0f; });
+                float jump = 0.0f; // El último paso antes de callar
+                for (std::size_t i = at + 1; i < at + 320; ++i) if (cut[i] == 0.0f && cut[i - 1] != 0.0f) jump = std::max(jump, std::abs(cut[i - 1]));
+                worst = std::max(worst, static_cast<double>(jump / peak(play(1.0f, 0.9f, 0.9f, 0, seed).first)));
+            }
+        }
+        check(idle && worst < 0.02, "  robada al nacer, se apaga en 5 ms y sin cortarse", text("%s: ultimo escalon %.4f", kInstrumentNames[id], worst));
+    }
+
+    // Semicorcheas de arpa a 120: los granos se reparten. Se tocan a mano, con el mismo reparto que el
+    // motor, para poder restar la nota y quedarse solo con el roce.
+    std::vector<float> notes(8 * 48000, 0.0f), grains(notes.size(), 0.0f);
+    OnsetCrowd crowd;
+    const std::vector<float> pressure(64, 0.9f);
+    float first = 0.0f, last = 0.0f;
+    for (std::uint32_t n = 0; n < 60; ++n) {
+        const std::uint32_t at = 6000 * n;
+        const float amount = shared_touch(crowd.before(at, kSampleRate), crowd.before(at, kSampleRate));
+        crowd.add(at, kSampleRate);
+        if (n == 0) first = amount;
+        last = amount;
+        std::array<std::vector<float>, 2> take;
+        for (std::size_t touched = 0; touched < 2; ++touched) {
+            auto voice = make_voice(Instrument::Harp);
+            voice->prepare(kSampleRate);
+            voice->start(57 + static_cast<int>(n % 5) * 5, 0.8f, 6000, n + 1);
+            if (touched == 1) voice->touch(amount);
+            take[touched].assign(12000, 0.0f);
+            for (std::size_t i = 0; i + 64 <= take[touched].size(); i += 64) voice->render_add(take[touched].data() + i, pressure.data(), 64);
+        }
+        for (std::size_t i = 0; i < 12000 && at + i < notes.size(); ++i) notes[at + i] += take[0][i], grains[at + i] += take[1][i] - take[0][i];
+    }
+    const auto above = [](std::vector<float> x) {
+        Svf top;
+        top.set(5000.0, 0.7, kSampleRate);
+        for (float& v : x) v = top.highpass(v);
+        return rms(x, 1.0, 7.0);
+    };
+    auto both = notes;
+    for (std::size_t i = 0; i < both.size(); ++i) both[i] += grains[i];
+    const double level = db(rms(grains, 1.0, 7.0) / rms(notes, 1.0, 7.0)), hiss = db(above(both) / above(notes));
+    check(level < -20.0 && hiss < 1.0 && first == 1.0f && last < 0.65f, "Roce: en semicorcheas no se junta en un soplo",
+          text("%.1f dB bajo las notas, sin pasar por la caja; por encima de 5 kHz sube %.2f dB; cada uno, al %.0f %% del primero", level, hiss, 100.0 * last));
+
+    // Lo que entra en rampa, tras un tramo borrado, no ataca: ni nota ni roce. El roce del cello, él solo,
+    // ya se oiría en los primeros 15 ms.
+    const auto beginning = [&](std::uint32_t mask) {
+        auto engine = make_breathing_engine(*own_scene(0));
+        engine->modulation(0).reverb_send = 0.0f;
+        engine->modulation(0).expression = 0.9f;
+        LayerConfig layer = role_layer(0);
+        layer.gesture.held = true;
+        layer.phase_mask = mask;
+        engine->set_layer(0, layer);
+        const auto out = channel(render(*engine, 14 * 48000, {512}), 0);
+        std::size_t from = 0;
+        while (from + 1 < out.size() && std::abs(out[from]) < 1.0e-6f) ++from;
+        const double start = static_cast<double>(from) / kSampleRate;
+        return std::pair{start, db(rms(out, start, start + 0.015) / rms(out, start + 0.4, start + 0.9))};
+    };
+    const auto [attack_at, attack] = beginning(kWhole);
+    const auto [ramp_at, ramp] = beginning(kFirstHalfGone);
+    check(attack_at < 0.05 && ramp_at > 3.0 && ramp < -26.0 && attack > ramp + 6.0, "Roce: no suena al volver de un tramo borrado", text("primeros 15 ms: %.1f dB atacando y %.1f dB en rampa", attack, ramp));
+}
+
+void test_arc() {
+    std::string error;
+    const Scene suite = *arrange_scene(suite_spec({}), error), loop = *own_scene(1); // A A B B y sin secciones
+    bool flat = true;
+    for (double beat = 0.0; beat < 200.0; beat += 0.37) flat = flat && arc_at(loop.harmony, beat) == 1.0f;
+    check(flat, "Arco: sin secciones no hay");
+    const double length = suite.harmony.length_beats(), section = suite.harmony.section_length(0);
+    const auto at = [&](double beat) { return arc_at(suite.harmony, beat); };
+    check(at(0.0) == 0.0f && at(section + 8.0) == 0.5f && at(2.0 * section + 8.0) == 0.8f && at(3.0 * section + 8.5) == 1.0f && at(length - 0.01) < 0.01f && at(length) == 0.0f,
+          "Arco: A recogida, crece hasta la segunda B y se recoge al final", text("%.2f %.2f %.2f %.2f", at(4.0), at(section + 8.0), at(2.0 * section + 8.0), at(3.0 * section + 8.5)));
+    double steepest = 0.0;
+    bool inside = true, repeats = true;
+    for (const Suite& each : test_suites()) {
+        const HarmonyEngine& harmony = each.scene.harmony;
+        double shortest = 1.0e9;
+        for (std::uint64_t i = 0; i < harmony.order_size(); ++i) shortest = std::min(shortest, harmony.span(i).length);
+        for (double beat = 0.0; beat < 2.0 * harmony.length_beats(); beat += 1.0 / 64.0) {
+            const float now = arc_at(harmony, beat), next = arc_at(harmony, beat + 1.0 / 64.0);
+            inside = inside && now >= 0.0f && now <= 1.0f;
+            repeats = repeats && std::abs(now - arc_at(harmony, beat + harmony.length_beats())) < 1.0e-5f;
+            steepest = std::max(steepest, std::abs(next - now) * 64.0 * std::min(12.0, shortest));
+        }
+    }
+    check(inside && repeats && steepest < 3.6, "Arco: continuo en cualquier orden, tambien al volver a empezar", text("como mucho %.2f veces su recorrido por giro", steepest));
+
+    // Una nota que no se mueve, dentro de la pieza y en la misma A como bucle: su cociente es el arco.
+    LayerConfig steady = sustained_layer();
+    steady.pattern = MidiPattern(Mode::AMinor, 128.0);
+    steady.pattern.add({0.0, 127.0, {}, 0.8f});
+    const double quarter = 60.0 / suite.bpm * section;
+    const auto ruler = [&](const Scene& scene) {
+        auto engine = make_layer_engine(steady);
+        engine->set_scene(scene);
+        return channel(render(*engine, static_cast<std::uint32_t>(4.6 * quarter * kSampleRate), {512}), 0);
+    };
+    const auto inside_piece = ruler(suite), as_loop = ruler(section_of(suite_spec({}), suite, 0));
+    std::vector<double> heard; // dB cada cuarto de segundo
+    for (double t = 0.5; t < 4.55 * quarter; t += 0.25) heard.push_back(db(rms(inside_piece, t, t + 0.25) / rms(as_loop, t, t + 0.25)));
+    const auto at_section = [&](double sections) { return heard[static_cast<std::size_t>((sections * quarter - 0.5) / 0.25)]; };
+    double jump = 0.0, loudest = -100.0;
+    for (std::size_t i = 0; i < heard.size(); ++i) {
+        loudest = std::max(loudest, heard[i]);
+        if (i > 0) jump = std::max(jump, std::abs(heard[i] - heard[i - 1]));
+    }
+    const double a1 = at_section(0.3), a2 = at_section(1.5), b1 = at_section(2.5), b2 = at_section(3.55), again = at_section(4.3);
+    check(a1 < -2.0 && a1 > -3.5 && a2 > a1 + 0.8 && b1 > a2 + 0.4 && b2 > b1 + 0.2 && std::abs(b2) < 0.2 && std::abs(again - a1) < 0.3,
+          "Arco en el motor: crece de seccion en seccion y vuelve al principio", text("A1 %+.1f, A2 %+.1f, B1 %+.1f, B2 %+.1f, y otra vez A1 %+.1f dB", a1, a2, b1, b2, again));
+    check(loudest < 0.1 && jump < 0.5, "Arco: nunca anade nivel y nunca da un salto", text("como mucho %+.2f dB; en un cuarto de segundo, %.2f dB", loudest, jump));
+
+    const auto play = [&](const Scene& scene, const std::vector<std::uint32_t>& blocks, double seconds, const Automation& extra = {}) {
+        auto engine = make_breathing_engine(scene);
+        return render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), blocks, [&](Engine& e, std::uint32_t frame) {
+            if (frame == 0) for (std::size_t l = 0; l < kRoleCount; ++l) fx_layer(e, l, static_cast<int>(l), kEnsemblePans[l]);
+            if (extra) extra(e, frame);
+        });
+    };
+    const auto whole = play(suite, {512}, 4.6 * quarter);
+    check(peak(whole) < 0.5f, "Arco: con la orquesta, el limitador sigue dormido", text("pico %.1f dBFS", db(peak(whole))));
+    check_no_clicks(whole, "  sin clicks en los cambios de seccion");
+
+    // Entrar y salir de una pieza, con pausas: ni saltos ni dependencia del bloque.
+    const auto travel = [&](Engine& e, std::uint32_t frame) {
+        const std::uint32_t tick = frame / kGrid;
+        if (tick == 250) e.set_scene(suite);
+        if (tick == 800) e.set_scene(loop);
+        if (tick == 1000) e.set_playing(false);
+        if (tick == 1040) e.set_playing(true);
+        if (tick == 1100) e.set_scene(suite);
+    };
+    const auto reference = play(loop, {512}, 15.0, travel);
+    check(play(loop, {64}, 15.0, travel) == reference && play(loop, {1, 37, 211, 480, 7, 128}, 15.0, travel) == reference, "Arco, sala, imagen y roces: identicos con bloques de 64, 512 e irregulares");
+    check_no_clicks(reference, "  sin clicks al entrar y salir de la pieza");
+}
+
 // --- Nivel de cada capa, para la imagen ------------------------------------------------------
 
 void test_layer_levels() {
@@ -4849,7 +5252,8 @@ int main(int argc, char** argv) {
         !runs("gesto") && !runs("compas") && !runs("borrar") && !runs("contraste") && !runs("mezcla7") && !runs("actividad") && !runs("pedal") &&
         !runs("color") && !runs("acorde") && !runs("motivo") && !runs("mascara") && !runs("huecos") && !runs("herramientas") && !runs("slice11") &&
         !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b") &&
-        !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13")) {
+        !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
+        !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -4877,7 +5281,7 @@ int main(int argc, char** argv) {
         test_block_invariance(reference);
         test_clicks(reference);
         test_sweep_is_audible(reference);
-        check_unchanged("test_viola", reference, 0xc04bcf7d921e1da5u);
+        check_unchanged("test_viola", reference, 0x93c01a935d0b2474u);
         check(write_wav(wav_path, reference), "WAV: 8 s, estereo, 48 kHz, PCM de 16 bits", wav_path);
     }
     if (runs("transiciones")) test_transitions();
@@ -4929,8 +5333,8 @@ int main(int argc, char** argv) {
 
     if (runs("respira")) test_breath();
     if (runs("tacto")) test_breath_audio();
-    if (runs("minuto0")) render_minute("Brasas", *own_scene(0), kBreathSeed, folder + "test_breath_brasas_60s.wav", 0x526b8cfe94828200u);
-    if (runs("minuto3")) render_minute("Marea", *own_scene(3), kBreathSeed + 1, folder + "test_breath_marea_60s.wav", 0x992990e89147536bu);
+    if (runs("minuto0")) render_minute("Brasas", *own_scene(0), kBreathSeed, folder + "test_breath_brasas_60s.wav", 0xeb1f4739f6d4ab4au);
+    if (runs("minuto3")) render_minute("Marea", *own_scene(3), kBreathSeed + 1, folder + "test_breath_marea_60s.wav", 0x64d186d405b171b8u);
 
     if (runs("gesto")) {
         test_gesture_limits();
@@ -4976,6 +5380,10 @@ int main(int argc, char** argv) {
         render_suite(folder + "test_slice13_suite.wav");
         render_suite_pedal(folder + "test_slice13_pedal.wav");
     }
+    if (runs("sala")) test_room();
+    if (runs("mono")) test_mono();
+    if (runs("ataque")) test_onsets();
+    if (runs("arco")) test_arc();
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

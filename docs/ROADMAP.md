@@ -85,14 +85,12 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 13b — Sala y presencia
 
-Solo `dsp_core`. Que la orquesta suene en un sitio y con más cuerpo. Aprobado el 25 de diciembre de 2026.
+**Completado y aprobado de oído.** Cómo ha quedado, en `CLAUDE.md`.
 
-- **Sala nueva:** una reverb con primeras reflexiones y modulación, en lugar de la actual, de tipo Freeverb (4 peines y 2 pasa-todo). Sigue siendo la única: el Agua entra por ella.
-- **Orquesta más ancha:** cuidando que en mono, como en muchas tablets, no se pierda nada. La diferencia entre lado y centro es hoy de -10 a -14 dB; no se busca el -1 a -4 dB de los bucles de pop.
-- **Transitorios mecánicos por nota:** arco, dedos y soplo. **Decidido:** sin textura continua de ruido de fondo por bioma.
-- **Arco dinámico en `A A B B`:** que la intensidad crezca y se recoja a lo largo de la pieza.
-- **Cómo se valida:** los tres primeros cambian sonidos ya aprobados, incluida la viola y sus huellas en `dsp_test`. Hace falta un render de antes y otro de después, y escucharlos, antes de dar por buenas las huellas nuevas.
-- **Coste:** 12 capas con todos los matices gastan hoy un 6,8 % de un núcleo del PC. Falta medirlo en una tablet real.
+- **Decidido:** la anchura se añade solo en Side, para que en mono no se pierda nada. La orquesta pasa de -11 a -8 dB entre lado y centro; no se busca el -1 a -4 dB de los bucles de pop.
+- **Decidido:** sin textura continua de ruido de fondo por bioma; solo el roce de cada ataque.
+- **Decidido:** el arco crece desde abajo, porque la mezcla ya roza el limitador.
+- **A revisar en el hito móvil:** 12 capas gastan un 7,8 % de un núcleo del PC sin matices. Falta medirlo en una tablet real.
 
 **Para más adelante:**
 - Aprovechar el margen de salida en tablet: hoy quedan unos 6 dB por debajo del limitador. Sin duplicar modos en la interfaz.

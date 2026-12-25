@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "chroma/arc.h"
 #include "chroma/body_filter.h"
 #include "chroma/bowed_string_voice.h"
 #include "chroma/breath.h"
@@ -20,10 +21,12 @@
 #include "chroma/midi_pattern.h"
 #include "chroma/mod_delay.h"
 #include "chroma/modulation.h"
-#include "chroma/reverb.h"
+#include "chroma/onset_grain.h"
+#include "chroma/room.h"
 #include "chroma/scene.h"
 #include "chroma/send_fx.h"
 #include "chroma/smoother.h"
+#include "chroma/stage.h"
 #include "chroma/svf.h"
 
 namespace chroma {
@@ -121,6 +124,7 @@ private:
         std::array<Side, 2> sides;     // Cerrada, solo suena por la primera
         bool open = false;             // Reparte las notas entre las dos
         std::size_t next_side = 0;
+        OnsetCrowd crowd;                   // Lo seguidas que van sus notas
         std::uint32_t tail = 0;        // Muestras que le quedan a la segunda tras su última nota
         bool has_body = false;
         std::array<Svf, 2> low_modes;           // Resonancias que la IR no resuelve
@@ -175,10 +179,12 @@ private:
     void enter_scene(double bar) noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
     void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate, float ramp = 0.0f) noexcept;
+    float touch_amount(std::size_t layer_index, bool counts) noexcept;
     void start_mirror(std::size_t layer_index, const BreathNote& note) noexcept;
     std::uint64_t follow_mask(std::size_t layer_index) noexcept;
     void release_held(std::size_t layer_index) noexcept;
     void update_filter(Layer& layer) const noexcept;
+    float arc_now() const noexcept;
     void render(float* out, std::uint32_t frames) noexcept;
 
     double sample_rate_ = 48000.0;
@@ -188,8 +194,10 @@ private:
     bool has_scene_ = false;      // Sin escena, cada capa toca el patrón con el que llegó
     bool has_next_scene_ = false;
     double origin_ = 0.0;         // Beat en el que empezó la escena: progresión y patrones cuentan desde él
-    Reverb reverb_;
-    WaterBus water_; // Desemboca en reverb_
+    Room room_;
+    StereoStage stage_;
+    OnePoleSmoother arc_; // Intensidad del momento de la pieza (arc.h), en [0, 1]
+    WaterBus water_; // Desemboca en la cola de la sala
     EchoBus echo_;
     BreezeBus breeze_;
     // Respuestas de caja adaptadas al sample_rate, por instrumento; vacía si no tiene.
@@ -197,6 +205,7 @@ private:
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::uint64_t note_counter_ = 0;
+    OnsetCrowd crowd_; // Entre todas las capas
     std::uint32_t mirror_counter_ = 0; // Aparte: un reflejo no cambia el azar de las demás notas
     bool variation_ = true;
     std::uint32_t seed_ = 1;
