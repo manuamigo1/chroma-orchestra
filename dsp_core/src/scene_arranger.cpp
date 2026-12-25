@@ -644,7 +644,7 @@ std::optional<Scene> arrange_scene(const SceneSpec& spec, std::string& error) {
     if (!(spec.bpm >= 20.0 && spec.bpm <= 300.0)) return fail("tempo fuera de 20-300");
 
     std::vector<int> order = spec.order;
-    if (order.empty()) order = spec.steps_b.empty() ? std::vector<int>{0} : std::vector<int>{0, 0, 1, 0};
+    if (order.empty()) order = spec.steps_b.empty() ? std::vector<int>{0} : std::vector<int>{0, 0, 1, 1};
     if (order.size() > HarmonyEngine::kMaxOrder) return fail("mas de 8 secciones en el orden");
     if (!std::all_of(order.begin(), order.end(), [](int s) { return s == 0 || s == 1; })) return fail("solo hay secciones A y B");
     // Repetir la A sin la B no es otra forma: es el bucle de siempre.

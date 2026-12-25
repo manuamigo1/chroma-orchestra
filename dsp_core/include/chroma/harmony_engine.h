@@ -54,7 +54,7 @@ inline int resolve_note(const RelativeNote& note, const Chord& chord, int regist
 }
 
 // Armonía global: una única progresión en bucle que comparten todas las capas. Puede tener dos
-// secciones, A y B, que se tocan en el orden que se pida (A A B A, por ejemplo) y vuelta a
+// secciones, A y B, que se tocan en el orden que se pida (A A B B, por ejemplo) y vuelta a
 // empezar. Todos los beats se cuentan desde el principio de la escena.
 class HarmonyEngine {
 public:

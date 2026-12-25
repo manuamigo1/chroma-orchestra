@@ -52,7 +52,7 @@ struct SceneSpec {
     double bpm = 120.0;
     std::vector<ProgressionStep> steps; // Sección A, o la única
     std::vector<ProgressionStep> steps_b{}; // Sección B; vacía = no tiene
-    std::vector<int> order{}; // 0 = A, 1 = B, hasta HarmonyEngine::kMaxOrder; vacío = A A B A
+    std::vector<int> order{}; // 0 = A, 1 = B, hasta HarmonyEngine::kMaxOrder; vacío = A A B B
 };
 
 // `tones` y `key` son clases de altura (0 = Do). La escala contiene todas las notas del

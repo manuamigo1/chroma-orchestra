@@ -13,7 +13,7 @@ namespace chroma {
 //   chord <beats> <fundamental> <bajo> <nota> <nota>...    clases de altura, 0 = Do
 // Y, solo si tiene dos secciones:
 //   section A|B     los acordes que siguen son suyos; sin esta orden, de la A
-//   form A A B A    en qué orden suenan, hasta 8; si falta, este mismo
+//   form A A B B    en qué orden suenan, hasta 8; si falta, este mismo
 std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) {
     constexpr std::size_t kMaxText = 64 * 1024;
     constexpr int kNaturals[] = {0, 2, 4, 5, 7, 9, 11}; // Do mayor y La menor comparten notas

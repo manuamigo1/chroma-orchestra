@@ -54,6 +54,7 @@ constexpr double kShortestSplitSeconds = 0.100;                       // Más de
 // Nota pedal.
 constexpr double kHeldStrikeBeats = 8.0; // Arpa y celesta no sostienen: la repiten
 constexpr float kHeldVelocity = 0.58f;
+constexpr double kHeldTie = 0.15;        // En la B, lo que puede perder una nota por quedar más cerca de la de la A
 
 // Motivo: la figura es la misma durante un capítulo, para que se reconozca, y luego cambia.
 constexpr double kChapterBeats = 32.0;
@@ -183,12 +184,37 @@ double section_score(const HarmonyEngine& harmony, const HarmonyEngine::Span& se
     return score / section.length;
 }
 
-// Bajo toda la progresión. Con dos secciones cuenta la que peor lleva: una A que suena tres veces
-// no tapa una nota que molesta en la B.
-double pedal_score(const HarmonyEngine& harmony, int pc) noexcept {
-    double score = std::numeric_limits<double>::infinity();
-    for (std::uint64_t i = 0; i < harmony.order_size(); ++i) score = std::min(score, section_score(harmony, harmony.span(i), pc));
-    return score + (pc == mod12(harmony.chord_at(0.0).root_pc) ? 0.15 : 0.0); // La casa de la progresión
+// Lo que vale cada nota como pedal de una sección, o de la progresión si es la única. Se mide
+// siempre en la primera vez que suena, para que dé lo mismo en todas las vueltas.
+std::array<double, 12> pedal_scores(const HarmonyEngine& harmony, int section) noexcept {
+    HarmonyEngine::Span span = harmony.span(0);
+    while (span.section != section && span.index + 1 < harmony.order_size()) span = harmony.span(span.index + 1);
+    const int home = mod12(harmony.chord_at(span.start + kEpsilon).root_pc); // La casa de la sección
+    std::array<double, 12> score{};
+    for (int pc = 0; pc < 12; ++pc) score[static_cast<std::size_t>(pc)] = section_score(harmony, span, pc) + (pc == home ? 0.15 : 0.0);
+    return score;
+}
+
+// La mejor, sin contar `except` (-1 = ninguna).
+int best_pedal(const std::array<double, 12>& score, int except = -1) noexcept {
+    int best = -1;
+    for (int pc = 0; pc < 12; ++pc) {
+        if (pc != except && (best < 0 || score[static_cast<std::size_t>(pc)] > score[static_cast<std::size_t>(best)])) best = pc;
+    }
+    return best;
+}
+
+// La de la B: otra nota que la de la A y, entre las que aguantan casi igual de bien, la más próxima.
+int pedal_after(const std::array<double, 12>& score, int before, int low) noexcept {
+    const auto at = [&](int pc) { return score[static_cast<std::size_t>(pc)]; };
+    const auto leap = [&](int pc) { return std::abs(mod12(pc - low) - mod12(before - low)); };
+    const int best = best_pedal(score, before);
+    int chosen = best;
+    for (int pc = 0; pc < 12; ++pc) {
+        if (pc == before || at(pc) < at(best) - kHeldTie - kEpsilon) continue;
+        if (leap(pc) < leap(chosen) || (leap(pc) == leap(chosen) && at(pc) > at(chosen))) chosen = pc;
+    }
+    return chosen;
 }
 
 bool sustains(Instrument instrument) noexcept { return instrument != Instrument::Harp && instrument != Instrument::Celesta; }
@@ -876,29 +902,41 @@ void LayerBreath::write_sparkle_motif(const Context& context, double cycle, floa
 
 // --- Nota pedal ---------------------------------------------------------------------------
 
-// La nota que mejor aguanta toda la progresión, en la octava grave del instrumento. Dura
-// kHeldCycles vueltas o, con dos secciones, la pieza entera. Las ventanas van desde el principio
-// de la escena: todas las capas cambian a la vez. En las impares toca la segunda mejor, si es
-// casi tan buena.
+// La nota que mejor aguanta toda la progresión, en la octava grave del instrumento. Las ventanas
+// van desde el principio de la escena: todas las capas cambian a la vez.
+//   Una sección   dura kHeldCycles vueltas; en las impares toca la segunda mejor, si es casi tan
+//                 buena.
+//   A y B         dura mientras no cambie la sección (A A es una sola nota), y la B tiene la suya.
 void LayerBreath::write_held(const Context& context, double beat) noexcept {
-    const double length = (context.harmony.has_sections() ? 1 : kHeldCycles) * context.harmony.length_beats();
-    const double turn = std::floor(beat / length + kEpsilon);
-    window_end_ = turn * length;
-    open_window((turn + 1.0) * length);
-    std::array<double, 12> score{};
-    for (int pc = 0; pc < 12; ++pc) score[static_cast<std::size_t>(pc)] = pedal_score(context.harmony, pc);
-    const auto best = static_cast<std::size_t>(std::max_element(score.begin(), score.end()) - score.begin());
-    std::size_t second = best == 0 ? 1 : 0;
-    for (std::size_t pc = 0; pc < score.size(); ++pc) {
-        if (pc != best && score[pc] > score[second]) second = pc;
-    }
-    const bool other = std::fmod(turn, 2.0) == 1.0 && score[second] > 0.5;
+    const HarmonyEngine& harmony = context.harmony;
     const int low = gesture_range(context.part.instrument).low;
-    const int midi = low + mod12(static_cast<int>(other ? second : best) - low);
+    const std::array<double, 12> score = pedal_scores(harmony, 0);
+    int pedal = best_pedal(score);
+    double gap = kLegato;
+    if (std::isfinite(harmony.next_change(0.0))) {
+        HarmonyEngine::Span first = harmony.span_at(beat + kEpsilon);
+        const int section = first.section;
+        const double end = harmony.next_change(beat + kEpsilon);
+        while (first.index > 0 && harmony.span(first.index - 1).section == section) first = harmony.span(first.index - 1);
+        window_end_ = first.start;
+        open_window(end);
+        gap = kReleaseSeconds * context.beats_per_second; // La siguiente es otra: suelta antes de que entre
+        if (section == 1) pedal = pedal_after(pedal_scores(harmony, 1), pedal, low);
+    } else {
+        const double whole = kHeldCycles * harmony.length_beats();
+        const double turn = std::floor(beat / whole + kEpsilon);
+        window_end_ = turn * whole;
+        open_window((turn + 1.0) * whole);
+        const int second = best_pedal(score, pedal);
+        if (std::fmod(turn, 2.0) == 1.0 && score[static_cast<std::size_t>(second)] > 0.5) pedal = second;
+    }
+    const double length = window_end_ - window_start_;
+    const int midi = low + mod12(pedal - low);
     const bool struck = context.part.instrument == Instrument::Harp || context.part.instrument == Instrument::Celesta;
     const double every = struck ? std::max(kHeldStrikeBeats, length / static_cast<double>(kMaxNotes)) : length;
     for (double at = window_start_; at < window_end_ - kEpsilon; at += every) {
-        push({at, std::min(every, window_end_ - at) - kLegato, midi, kHeldVelocity});
+        const bool last = at + every > window_end_ - kEpsilon;
+        push({at, std::min(every, window_end_ - at) - (last ? gap : kLegato), midi, kHeldVelocity});
     }
 }
 

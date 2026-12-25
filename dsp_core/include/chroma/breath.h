@@ -38,7 +38,7 @@ struct BreathNote {
 // Y una nota pedal (`held`) lo sustituye todo por una sola nota durante kHeldCycles vueltas.
 //
 // Si la escena tiene dos secciones, los motivos vuelven a empezar con cada una, el clarinete
-// cierra su frase antes de que entre la otra y la nota pedal dura la pieza entera.
+// cierra su frase antes de que entre la otra y la nota pedal cambia cuando cambia la sección.
 //
 // Sin memoria dinámica: vale en el hilo de audio. Cada decisión sale de la semilla, la
 // vuelta y la nota; nunca del tamaño de bloque ni de cuántas veces se haya llamado.

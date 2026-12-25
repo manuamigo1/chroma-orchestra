@@ -2833,7 +2833,7 @@ struct Gestured {
 };
 
 // Suena como el lienzo en reposo (role_sound.gd y musical_stroke.gd), sin tocar los campos.
-std::vector<float> play_gestures(const char* name, const Scene& scene, const std::vector<Gestured>& layers, double seconds, const LayerConfig* fixed_bass = nullptr, float expression = 0.55f) {
+std::vector<float> play_gestures(const char* name, const Scene& scene, const std::vector<Gestured>& layers, double seconds, float expression = 0.55f) {
     constexpr float kRestCutoff[] = {0.55f, 0.45f, 0.75f, 0.65f, 0.82f};
     constexpr float kReverbGain[] = {1.0f, 1.0f, 1.3f, 1.0f, 1.3f};
     int most = 0;
@@ -2848,7 +2848,7 @@ std::vector<float> play_gestures(const char* name, const Scene& scene, const std
                 m.reverb_send = 0.15f * kReverbGain[layer.role] + 0.05f;
                 m.expression = expression;
                 m.pan = layer.pan;
-                e.set_layer(l, fixed_bass && layer.role == 0 ? *fixed_bass : gesture_layer(layer.role, layer.gesture));
+                e.set_layer(l, gesture_layer(layer.role, layer.gesture));
             }
             if (frame == grid(layer.to)) e.clear_layer(l);
         }
@@ -4362,7 +4362,8 @@ void test_section_arranger() {
     for (std::size_t role = 0; role < kRoleCount; ++role) same &= same_events(repeated.parts[role].pattern, single.parts[role].pattern, true);
     check(same, "Arreglo: un orden sin B es la escena de siempre");
     SceneSpec implied = suite_spec({});
-    check(arrange_scene(implied, error)->harmony.length_beats() == 64.0 && arrange_scene(implied, error)->harmony.span(2).section == 1, "Arreglo: con B y sin orden, A A B A");
+    check(arrange_scene(implied, error)->harmony.length_beats() == 64.0 && arrange_scene(implied, error)->harmony.span(2).section == 1 &&
+              arrange_scene(implied, error)->harmony.span(3).section == 1, "Arreglo: con B y sin orden, A A B B");
     const auto rejects = [&](SceneSpec spec) {
         error.clear();
         return !arrange_scene(spec, error) && !error.empty();
@@ -4383,7 +4384,8 @@ void test_section_file() {
     check(suite && suite->steps.size() == 2 && suite->steps_b.size() == 2 && suite->steps_b[1].chord.root_pc == 4 && suite->order == std::vector<int>({0, 0, 1, 1}) &&
               arrange_scene(*suite, error)->harmony.length_beats() == 32.0,
           "Archivo de escena: lee dos secciones y su orden", error);
-    check(implicit && implicit->order.empty() && arrange_scene(*implicit, error)->harmony.span(2).section == 1, "  sin orden escrito, A A B A");
+    check(implicit && implicit->order.empty() && arrange_scene(*implicit, error)->harmony.span(2).section == 1 && arrange_scene(*implicit, error)->harmony.span(3).section == 1,
+          "  sin orden escrito, A A B B");
     bool rejected = true;
     for (const std::string& body : {a + "section C\n" + b, a + "section B\n", a + "form A B\n", a + "section B\n" + b + "form\n", a + "section B\n" + b + "form A X\n",
                                     a + "section B\n" + b + "form A A A A A A A A B\n", a + "section B b\n" + b, "section B\n" + b}) {
@@ -4396,7 +4398,7 @@ void test_section_file() {
 void test_section_breath() {
     int foreign = 0, crossing = 0, phrases = 0, unaligned = 0, motif_foreign = 0, motif_crossing = 0, late = 0, silent_b = 0;
     double bass_gap = 0.0, pad_gap = 0.0, longest_rest = 0.0;
-    int pedal_moves = 0, pedal_outside = 0;
+    int pedal_wrong = 0, pedal_same = 0, pedal_gaps = 0, pedal_outside = 0, pedal_late = 0;
     std::string pedals;
     for (const Suite& suite : test_suites()) {
         const HarmonyEngine& harmony = suite.scene.harmony;
@@ -4462,20 +4464,46 @@ void test_section_breath() {
                 }
             }
         }
-        // Nota pedal: una por pieza, buena en las dos secciones.
+        // Nota pedal: una mientras no cambie la sección, y siempre la misma en cada una.
         LayerGesture held{-7, 0.5f, 0.1f};
         held.held = true;
-        const auto pedal = perform(with_gesture(suite.scene, held), 0, 7, beats).notes;
-        pedal_moves += pedal.size() != 2 || pedal[1].start != harmony.length_beats();
-        int out[2] = {}, total[2] = {};
-        for (double beat = 0.0; beat < harmony.length_beats(); beat += 0.25) {
-            const int section = harmony.span_at(beat).section;
-            ++total[section];
-            out[section] += !scale_has(harmony.chord_at(beat), pedal.front().midi);
+        const Scene grounded = with_gesture(suite.scene, held);
+        for (int role = 0; role < kRoleCount; ++role) {
+            const bool struck = role == 2 || role == 4;
+            const auto pedal = perform(grounded, role, 7, 2.0 * beats).notes; // Entera, aunque la última A siga en la vuelta siguiente
+            int own[2] = {-1, -1};
+            int out[2] = {}, total[2] = {};
+            std::size_t at = 0;
+            for (double from = 0.0; from < beats;) { // Tramo a tramo
+                const int section = harmony.span_at(from).section;
+                const double to = harmony.next_change(from);
+                if (own[section] < 0) own[section] = pedal[at].midi;
+                pedal_wrong += at >= pedal.size() || pedal[at].start != from;
+                std::size_t count = 0;
+                double until = from;
+                for (; at < pedal.size() && pedal[at].start < to; ++at, ++count) {
+                    pedal_wrong += pedal[at].midi != own[section] || pedal[at].end() > to;
+                    pedal_gaps += pedal[at].start - until > 0.021;
+                    until = pedal[at].end();
+                }
+                pedal_gaps += to - until > 0.046 * suite.scene.bpm / 60.0; // Suelta antes de que entre la otra
+                pedal_wrong += !struck && count != 1;
+                from = to;
+            }
+            pedal_same += own[0] == own[1];
+            for (double beat = 0.0; beat < harmony.length_beats(); beat += 0.25) {
+                const int section = harmony.span_at(beat).section;
+                ++total[section];
+                out[section] += !scale_has(harmony.chord_at(beat), own[section]);
+            }
+            if (suite.name.starts_with("suite")) pedal_outside += out[0] + out[1];
+            if (role == 0) pedals += text("\n         %s: %d en la A y %d en la B; fuera de la escala, %.0f %% y %.0f %%", suite.name.c_str(), own[0], own[1], 100.0 * out[0] / total[0], 100.0 * out[1] / total[1]);
+            // Un trazo que nace a mitad entra con la nota que ya lleva esa sección.
+            for (double born = 1.3; born < beats; born += 5.7) {
+                const auto joined_in = perform(grounded, role, 3, 8.0, born).notes;
+                pedal_late += joined_in.empty() || joined_in.front().midi != own[harmony.span_at(joined_in.front().start).section] || (!struck && joined_in.front().start > born + 0.1);
+            }
         }
-        if (suite.name.starts_with("suite")) pedal_outside += out[0] + out[1];
-        pedals += text("\n         %s: %d, y %d en la segunda vuelta; fuera de la escala, %.0f %% de la A y %.0f %% de la B", suite.name.c_str(), pedal.front().midi, pedal.back().midi,
-                       100.0 * out[0] / total[0], 100.0 * out[1] / total[1]);
     }
     check(foreign == 0, "Secciones: ninguna nota choca al cambiar de seccion", text("%d ajenas, 24 semillas, cinco papeles", foreign));
     check(crossing == 0 && silent_b == 0, "  el clarinete cierra su frase antes de la otra seccion, y canta en las dos",
@@ -4483,7 +4511,25 @@ void test_section_breath() {
     check(bass_gap < 0.30 && pad_gap < 0.30, "  cello y viola no dejan huecos", text("como mucho %.0f y %.0f ms", 1000.0 * bass_gap, 1000.0 * pad_gap));
     check(motif_foreign == 0 && motif_crossing == 0 && unaligned == 0, "  los motivos vuelven a empezar con cada seccion", text("%d ajenas, %d cruzan, %d entradas perdidas", motif_foreign, motif_crossing, unaligned));
     check(late == 0, "  una capa que nace junto a la costura suena ya", text("%d tarde", late));
-    check(pedal_moves == 0 && pedal_outside == 0, "Pedal: una sola nota en toda la pieza, dentro de la escala en A y en B", pedals);
+    check(pedal_wrong == 0 && pedal_same == 0, "Pedal: una nota quieta en la A y otra en la B, las mismas en cada vuelta", text("%d fallos, %d sin cambiar", pedal_wrong, pedal_same) + pedals);
+    check(pedal_gaps == 0 && pedal_outside == 0 && pedal_late == 0, "  sin huecos, dentro de la escala, y quien llega tarde entra en la suya",
+          text("%d huecos, %d fuera de la escala, %d mal", pedal_gaps, pedal_outside, pedal_late));
+
+    // Si varias notas aguantan la B igual de bien, la más próxima a la de la A; si una es mucho mejor, esa.
+    const auto pedals_of = [](const std::vector<ProgressionStep>& a, const std::vector<ProgressionStep>& b) {
+        std::string error;
+        SceneSpec spec{"pedal", Mode::CMajor, 96.0, a, b, {0, 1}};
+        LayerGesture held;
+        held.held = true;
+        const auto notes = perform(with_gesture(*arrange_scene(spec, error), held), 0, 7, spec.steps.size() * 4.0 + 1.0).notes;
+        return std::pair{notes.front().midi, notes.back().midi};
+    };
+    const auto step = [](int root, std::vector<int> tones) { return ProgressionStep{*make_chord(root, root, tones, kNaturals), 4.0}; };
+    const auto near = pedals_of({step(5, {5, 9, 0})}, {step(9, {9, 0, 4}), step(4, {4, 7, 11})});   // Fa; el Mi aguanta los dos
+    const auto tied = pedals_of({step(5, {5, 9, 0})}, {step(0, {0, 4, 7})});                        // Fa; Do, Mi y Sol valen casi lo mismo
+    const auto clear = pedals_of({step(9, {9, 0, 4})}, {step(7, {7, 11, 2}), step(0, {0, 4, 7})});  // La; el Sol está en los dos
+    check(near == std::pair{41, 40} && tied == std::pair{41, 40} && clear == std::pair{45, 43}, "  y entre las casi iguales, la que menos se mueve",
+          text("%d a %d, %d a %d, %d a %d", near.first, near.second, tied.first, tied.second, clear.first, clear.second));
 }
 
 void test_section_audio() {
@@ -4602,40 +4648,53 @@ void render_suite(const std::string& wav_path) {
     std::vector<float> both;
     for (std::size_t i = 0; i < 2; ++i) {
         const Scene scene = *arrange_scene(suite_spec(kOrders[i].sections), error);
-        const auto take = play_gestures(kOrders[i].name, scene, orchestra, 2.0 * kPiece + 4.0, nullptr, 0.50f);
+        const auto take = play_gestures(kOrders[i].name, scene, orchestra, 2.0 * kPiece + 4.0, 0.50f);
         check_no_clicks(take, "  sin clicks");
         both.insert(both.end(), take.begin(), take.end());
     }
     check(write_wav(wav_path, both), "  WAV", wav_path);
 }
 
-// Para decidir: una vuelta con la misma nota pedal en toda la pieza y otra en la que cambia en la B.
+// Para escuchar: la orquesta sobre una nota pedal que cambia al entrar la B y vuelve con la A. Y,
+// sola, para comprobar que lo que se oye es lo que decide LayerBreath.
 void render_suite_pedal(const std::string& wav_path) {
     std::string error;
-    const SceneSpec spec = suite_spec(kOrders[0].sections);
-    const Scene scene = *arrange_scene(spec, error);
+    const Scene scene = *arrange_scene(suite_spec({}), error); // A A B B
+    const double beat_s = 60.0 / scene.bpm, piece = scene.harmony.length_beats();
     LayerGesture held{-7, 0.5f, 0.1f};
     held.held = true;
-    const auto pedal_of = [&](const Scene& s) { return perform(with_gesture(s, held), 0, 7, 8.0 * s.harmony.length_beats()).notes; };
-    const int whole = pedal_of(scene).front().midi;
-    const auto own = pedal_of(section_of(spec, scene, 1));
-    const int in_b = own.front().midi != whole ? own.front().midi : own.back().midi; // La mejor de la B que no sea la misma
-    LayerConfig moving = role_layer(0);
-    moving.role = -1;
-    moving.pattern = MidiPattern(spec.mode, scene.harmony.length_beats());
-    const auto add = [&](double from, double beats, int midi) {
-        const int root = resolve_note({NoteRef::ChordTone, 0, 0, 0}, scene.harmony.chord_at(from), moving.register_base);
-        moving.pattern.add({from, beats - 0.02, {NoteRef::ChordTone, 0, 0, midi - root}, 0.58f});
-    };
-    add(0.0, 32.0, whole);
-    add(32.0, 16.0, in_b);
-    add(48.0, 16.0, whole);
+
+    // Se busca, en cada compás, la nota de la octava grave con más energía en sus primeros armónicos.
+    auto engine = make_breathing_engine(scene);
+    engine->modulation(0).reverb_send = 0.0f;
+    engine->modulation(0).filter_cutoff = 1.0f;
+    engine->modulation(0).expression = 0.55f;
+    engine->set_layer(0, gesture_layer(0, held));
+    const auto solo = channel(render(*engine, static_cast<std::uint32_t>((piece + 16.0) * beat_s * kSampleRate), {512}), 0);
+    const auto written = perform(with_gesture(scene, held), 0, 1, piece + 16.0).notes;
+    int wrong = 0, bars = 0;
+    std::string heard_notes;
+    for (double bar = 0.0; bar < piece + 16.0; bar += 4.0, ++bars) {
+        const auto from = solo.begin() + static_cast<std::ptrdiff_t>((bar + 0.8) * beat_s * kSampleRate);
+        double best = -1.0;
+        int heard = 0;
+        for (int midi = 36; midi < 48; ++midi) {
+            double energy = 0.0;
+            for (int k = 1; k <= 3; ++k) energy += std::abs(project(&*from, 72000, k * midi_hz(midi), kSampleRate, 0.0));
+            if (energy > best) best = energy, heard = midi;
+        }
+        const auto now = std::find_if(written.begin(), written.end(), [&](const BreathNote& n) { return n.start <= bar && bar < n.end(); });
+        wrong += now == written.end() || now->midi != heard;
+        heard_notes += text(" %d", heard);
+    }
+    const ClickReport click = worst_click(solo, kSampleRate);
+    check(wrong == 0 && bars == 20 && written.size() == 3 && written[0].midi != written[1].midi && written[0].midi == written[2].midi, "Pedal en el motor: cambia al entrar la B y vuelve con la A",
+          text("un compas cada una:%s", heard_notes.c_str()));
+    check(click.ratio < kClickThreshold, "  sin clicks al cambiar", text("peor ratio %.2f en %.2f s", click.ratio, click.seconds));
+
     const std::vector<Gestured> orchestra = {{0, held, 0.0, 1e6, 0.0f}, {1, {}, 0.0, 1e6, -0.25f}, {2, {}, 0.0, 1e6, 0.40f}, {3, {}, 0.0, 1e6, 0.15f}, {4, {}, 0.0, 1e6, -0.55f}};
-    auto both = play_gestures("pedal quieta", scene, orchestra, 44.0, nullptr, 0.50f);
-    const auto second = play_gestures("pedal que cambia en B", scene, orchestra, 44.0, &moving, 0.50f);
-    both.insert(both.end(), second.begin(), second.end());
-    check(in_b != whole, "Render del pedal: dos versiones distintas", text("nota %d toda la pieza; en la otra, %d en la B", whole, in_b));
-    check(write_wav(wav_path, both), "  WAV", wav_path);
+    const auto take = play_gestures("pedal en A A B B", scene, orchestra, 2.0 * piece * beat_s + 4.0, 0.50f);
+    check(write_wav(wav_path, take), "  WAV", wav_path);
 }
 
 // --- Nivel de cada capa, para la imagen ------------------------------------------------------
