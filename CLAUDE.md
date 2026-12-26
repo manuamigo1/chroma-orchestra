@@ -305,7 +305,7 @@ La pieza se vuelve a pintar sola, con su música, sobre una tira de papel que se
 - **Ojo en los tests:** un array empaquetado dentro de otro `Array` va por referencia; para comparar dos momentos de una obra hay que copiarlo (`_look_of`).
 - **No tocar sin pedirlo:** la tira de papel, el recorrido con el lápiz y su sonido, la vuelta al lienzo y el `.mp4` exportado están validados con la Wacom.
 
-## Slice 15, completado («Guardar y abrir obras»)
+## Slice 15, completado («Guardar y abrir obras»), probado con la Wacom
 Lo pintado se guarda solo y se vuelve a abrir desde un cuaderno, en la portada. La carpeta es `<Documentos>/Chroma Orchestra/obras`; en el móvil, la de la propia app (`WorkKeeper.default_folder()`). Los tests ponen siempre la suya en `works_folder` y sustituyen `Notebook.discard`: nunca la carpeta ni la papelera del usuario.
 - **Archivo (`work_file.gd`, `.chroma-obra`):** bloques con su tamaño y su suma: cabecera, miniatura, escenas, estado final y cinta. Uno desconocido se salta; dañado o de un `FORMAT` posterior, no se abre y el lienzo no se toca.
 - **Se abre por el estado final (`snapshot.gd`), nunca repitiendo la cinta:** repetir una obra larga cuesta 22 s en el PC; abrirla, 70 ms, y sus trazos van apareciendo en unos 0,7 s (`SEE_BUDGET`). La cinta queda para volver a verla. Deshacer empieza de cero.
@@ -325,5 +325,5 @@ Lo pintado se guarda solo y se vuelve a abrir desde un cuaderno, en la portada. 
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Después del Slice 15:** pulir las etiquetas y el título de la portada, y plantear unas obras de ejemplo.
+- **Próxima sesión:** que tocar una criatura en la portada abra siempre un lienzo nuevo en blanco, sin pisar la obra anterior; recolocar las etiquetas de la portada, y plantear las obras históricas de ejemplo en el cuaderno.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

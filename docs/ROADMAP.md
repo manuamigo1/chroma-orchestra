@@ -148,15 +148,14 @@ Que lo pintado siga ahí mañana, sin que nadie tenga que guardarlo.
 - **Decidido:** el cuaderno es un botón en la esquina de la portada, no un objeto del paisaje.
 - **Decidido:** quitar una obra es arrancar su hoja, sin preguntas. Donde no hay papelera del sistema se borra, y volver a pegarla antes de cerrar el cuaderno es la única red.
 
-**Completado.** Cómo ha quedado, en `CLAUDE.md`.
-
-- **A revisar:** volver a la portada desde una obra y elegir otra criatura cambia el bioma de esa obra, y ahora ese cambio se guarda. Para empezar otra hay que pasar por la papelera.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
 - **A revisar en el hito móvil:** en una tablet, los trazos de una obra larga tardarían de 4 a 6 s en aparecer del todo (estimado, sin medir en ninguna). Lo más caro son los matices, que siguen en GDScript.
 
-### Siguiente — Portada y obras de ejemplo
+### Próxima sesión — Portada y obras de ejemplo
 
-- **Etiquetas y título de la portada:** pulirlos, en una sesión aparte.
-- **Obras de ejemplo:** por plantear. No pueden llevar progresiones del pack.
+- **Decidido:** tocar una criatura en la portada abre siempre un lienzo nuevo en blanco, sin pisar la obra anterior, que se queda guardada en el cuaderno. Hoy el dibujo sigue, cambia de bioma y ese cambio se guarda en su obra; para empezar otra hay que pasar por la papelera. Sustituye a lo de volver a la portada «con el dibujo a medias» (Slice 10), y habrá que cambiar los tests de `portada` que lo comprueban.
+- **Etiquetas de la portada:** recolocarlas.
+- **Obras históricas de ejemplo en el cuaderno:** por plantear. No pueden llevar progresiones del pack.
 
 ## Ideas sin slice asignado
 
