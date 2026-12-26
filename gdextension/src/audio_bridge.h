@@ -56,6 +56,8 @@ public:
     void set_instrument_level(int role, float level);
     double get_clock_beat() const;
     std::int64_t get_variation_seed() const; // La de la respiracion: la misma da siempre la misma musica
+    void set_variation_seed(std::int64_t seed); // Sin capas: las que haya vuelven a empezar
+    int get_sound_version() const; // Cómo suena este motor (chroma/version.h)
     // Lo que está sonando cada capa, en [0, 1]; 0 si calla. El índice es el layer_id.
     godot::PackedFloat32Array get_layer_levels() const;
 
@@ -65,6 +67,9 @@ public:
     godot::TypedArray<godot::Dictionary> get_scenes() const;
     // Contenido de un .chroma-scene. Vacío si no se puede tocar; el motivo sale con --verbose.
     godot::Dictionary load_scene(const godot::String& text);
+    // La música de una escena, en el mismo formato pero sin su nombre: load_scene la vuelve a dar. Vacío en las propias,
+    // que siempre están y se reconocen por su id.
+    godot::String get_scene_text(int id) const;
     // Entra en la siguiente frontera de compás; en pausa, en el acto.
     bool set_scene(int id);
     int get_active_scene() const;  // La que suena

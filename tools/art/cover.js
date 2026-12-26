@@ -197,12 +197,4 @@ const Cover = {
     });
     this.size = size; this.titleY = 176 - this.top * 0.45; return out;
   },
-
-  askArt() { // Cada letra lleva alrededor una aguada del tono contrario: se lee sobre el día, la noche y el cambio
-    const q = "¿Con quién pintas hoy?", size = 20, wide = textWidth(q, size), w = wide + 60, h = 74, base = 46, px = this.k * this.scale, cv = newCanvas(w * px, h * px), c = cv.getContext("2d"); c.setTransform(px, 0, 0, px, 0, 0);
-    const each = fn => { let x = 30; [...q].forEach((ch, i) => { const [adv, strokes] = glyph(ch), night = 0.487 * this.VW - w / 2 + x > 0.497 * this.VW; strokes.forEach((p, j) => fn(p.map(([u, v]) => [x + u * size, base + (v + 0.05 * (rnd(i + q.length) - 0.5)) * size]), night, i + j * 0.3)); x += (adv + 0.14) * size; }); };
-    c.lineCap = c.lineJoin = "round"; const halo = (width, day, dark, blur) => each((p, night) => { c.shadowColor = c.strokeStyle = night ? dark : day; c.shadowBlur = blur * px; c.lineWidth = width; c.beginPath(); p.forEach(([a, b], i) => i ? c.lineTo(a, b) : c.moveTo(a, b)); c.stroke(); });
-    halo(size * 0.62, "rgba(255,244,222,.30)", "rgba(44,24,76,.30)", 7); halo(size * 0.42, "rgba(255,246,228,.92)", "rgba(44,24,76,.92)", 1.5); c.shadowBlur = 0; c.shadowColor = "transparent";
-    each((p, night, seed) => line(c, p, night ? "#fff3dc" : "#43263f", 0.165 * size, seed, false, 0.02)); return { cv, w, h, base };
-  },
 };

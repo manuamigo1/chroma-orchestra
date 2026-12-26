@@ -68,4 +68,8 @@ std::optional<Scene> arrange_scene(const SceneSpec& spec, std::string& error);
 // Lee un archivo .chroma-scene (tools/import_progressions.py).
 std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error);
 
+// Lo contrario: solo la música (tempo, modo, acordes y forma), sin el nombre ni nada que diga de dónde salió. Leerlo da la
+// misma escena si sus acordes vienen de parse_scene(); las propias llevan escalas que este formato no guarda.
+std::string write_scene(const SceneSpec& spec);
+
 } // namespace chroma

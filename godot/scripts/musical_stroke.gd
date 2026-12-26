@@ -73,8 +73,9 @@ const LIVE_TIME := 0.04 # Constantes de tiempo, en segundos
 const PAN_TIME := 0.08
 const SETTLE_TIME := 0.35
 
-## Cuándo se rehace la cinta mientras se dibuja: con cada muestra del lápiz, una vez por paso o solo al terminarla. El
-## resultado es el mismo; repetir una grabación entera, mucho más barato.
+## Cuándo se rehace la cinta mientras se dibuja: con cada muestra del lápiz, una vez por paso o, a ciegas, nunca. Entonces
+## solo se mide, porque de su ancho depende lo que se lleve la goma. El resultado es el mismo; repetir una grabación
+## entera, mucho más barato.
 enum Pace { LIVE, STEPS, BLIND }
 
 var layer_id := -1 ## Capa del motor en la que suena; -1 = ninguna
@@ -92,12 +93,15 @@ var gone := PackedByteArray() ## Por punto, 1 si la goma se lo ha llevado. No se
 var shades: Array[PackedFloat32Array] = [] ## Cuánto lleva cada punto de cada matiz (shades.gd). Tampoco se modifica
 var copies: Array[Transform2D] = [Transform2D.IDENTITY] ## Dónde se repite su dibujo (mirror.gd); él es el primero
 var pace := Pace.LIVE ## Se pone antes de begin()
+var canvas := Vector2.ZERO ## Las medidas del lienzo en el que se pinta, antes de begin(): de ellas dependen su paneo y su gesto
+var mirror_center := Vector2.ZERO ## El de su simetría
 var sends := Vector3.ZERO ## Lo que manda por ello a cada bus del motor, en [0, 1]
 
 var _finished := false
 var _ribbon_due := false
 var _reshape_due := false
 var _shades_due := false
+var _unseen := false # Viene de una obra guardada y aún no tiene malla
 var _flame := Color.WHITE
 var _edge := Color.WHITE
 var _recolor: Tween
@@ -161,6 +165,37 @@ func setup(materials: Array[ShaderMaterial], light_layer: int, ink_layer: int) -
 						drawing.draw_mesh(mesh, null, copy))
 
 
+## Lo contrario de begin() y finish(): un trazo ya terminado, tal como se guardó (snapshot.gd). Lo que se dibuja espera a
+## see(), porque en una obra llena es lo que más tarda; lo demás, también la goma, ya funciona.
+func remake(where: PackedVector2Array, pressed: PackedFloat32Array, left: PackedByteArray, painted: Array[PackedFloat32Array], shape: StrokeGesture) -> void:
+	points = where
+	pressures = pressed
+	gesture = shape
+	_last_pos = points[-1]
+	_finished = true
+	_fresh = 0.0
+	_wet = 0.0
+	_tell(&"seed", grain)
+	_ink.set_instance_shader_parameter(&"fresh", 0.0)
+	show_activity(REST_ACTIVITY, 0.0, 0.0, REST_ACTIVITY)
+	show_only(left)
+	if not painted.is_empty():
+		show_shades(painted)
+	_measure(0)
+	_unseen = true
+
+
+## Le falta dibujarse.
+func is_unseen() -> bool:
+	return _unseen
+
+
+func see() -> void:
+	_unseen = false
+	_reshape_due = true
+	_shades_due = not shades.is_empty()
+
+
 func begin(pos: Vector2, pressure: float) -> void:
 	points.append(pos)
 	pressures.append(pressure)
@@ -177,6 +212,7 @@ func begin(pos: Vector2, pressure: float) -> void:
 
 ## Repite el dibujo en simetría alrededor de `center`. Va antes de begin(): de ella depende dónde se oye.
 func set_mirror(fold: int, center: Vector2) -> void:
+	mirror_center = center
 	copies = Mirror.copies(fold, center)
 	_halo.show_copies(copies)
 	_light.queue_redraw()
@@ -196,8 +232,12 @@ func start_from_rest() -> void:
 
 ## La herramienta decide el instrumento y el material; el pigmento, el color y sus notas.
 func set_brush(brush: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
-	role = Brushes.role_of(brush, pigment_id)
-	medium = Brushes.MEDIUM[brush]
+	be_made_of(Brushes.role_of(brush, pigment_id), Brushes.MEDIUM[brush], pigment_id, palette, ink)
+
+
+func be_made_of(role_id: int, medium_id: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
+	role = role_id
+	medium = medium_id
 	pigment = pigment_id
 	_ink.material = _materials[2 if medium == WATERCOLOR else 1]
 	_ink.set_instance_shader_parameter(&"medium", float(medium))
@@ -379,14 +419,17 @@ func finish() -> void:
 	_walk_to(_control, _last_pressure)
 	_walk_to(_last_pos, _last_pressure)
 	_ribbon_due = false
-	_rebuild()
+	if pace == Pace.BLIND:
+		_measure(0)
+	else:
+		_rebuild()
 	_finished = true
 	gone.resize(points.size())
 	_bounds = Rect2(points[0], Vector2.ZERO)
 	for point in points:
 		_bounds = _bounds.expand(point)
 	_place(points)
-	gesture = StrokeGesture.measure(points, get_viewport_rect().size)
+	gesture = StrokeGesture.measure(points, canvas)
 
 
 func center() -> Vector2:
@@ -590,6 +633,17 @@ func show_only(left: PackedByteArray) -> void:
 ## Rehace lo que han cambiado la goma y los matices. Una vez por fotograma, por muchas muestras que lleguen del lápiz. No va
 ## con call_deferred: junto a un corte la cinta es más fina, y de eso depende lo que se lleve la goma en el siguiente.
 func tidy() -> void:
+	if pace == Pace.BLIND:
+		if _reshape_due and not is_gone():
+			_measure(0)
+		_reshape_due = false
+		_shades_due = false
+		return
+	if _unseen:
+		if _reshape_due and not is_gone(): # La goma ha pasado antes de que se viera
+			_measure(0)
+		_reshape_due = false
+		return
 	if _reshape_due:
 		_reshape()
 	if _shades_due:
@@ -662,7 +716,7 @@ func _place(where: PackedVector2Array) -> void:
 
 
 func _pan_at(x: float) -> float:
-	return clampf(2.0 * x / get_viewport_rect().size.x - 1.0, -1.0, 1.0)
+	return clampf(2.0 * x / canvas.x - 1.0, -1.0, 1.0)
 
 
 func _walk_to(target: Vector2, pressure: float) -> void:
@@ -684,37 +738,15 @@ func _rebuild() -> void:
 	_uvs.resize(count * 2)
 	_custom.resize(count * 8)
 	_beside.resize(count * 8)
-	_light_widths.resize(count)
-	_ink_widths.resize(count)
-	_loads.resize(count)
-	_headings.resize(count - 1)
 	_radii.resize(count)
-	var tips := minf(float(count) / FULL_TIPS, 1.0)
-	var entry := lerpf(ENTRY.x, ENTRY.y, tips)
-	var exit := lerpf(EXIT.x, EXIT.y, tips)
 	# Mientras las puntas crecen cambia la cinta entera, que aún es corta.
 	var first := maxi(built - LIVE_TAIL, 0) if built >= FULL_TIPS else 0
-	for i in range(maxi(built - 1, 0), count - 1):
-		var heading := (points[i + 1] - points[i]).angle()
-		_headings[i] = heading if i == 0 else _headings[i - 1] + angle_difference(_headings[i - 1], heading)
+	_measure(first, maxi(built - 1, 0))
 	for i in range(first, count):
 		_radii[i] = _radius_at(i)
-	var cut_open := gone.has(1)
-	var until_cut := _until_cut() if cut_open else PackedFloat32Array()
 	for i in range(first, count):
 		var normal := Vector2.from_angle(_heading_at(i)).orthogonal()
-		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
-		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
-		# El pulso de la mano: nunca dos tramos exactamente iguales.
-		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
-		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)
-		var width := minf(pressures[i] / FULL_PRESSURE, 1.0) * hand * end
-		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta
-		var half_width := maxf(LIGHT_HALF_WIDTH.x * tip + (LIGHT_HALF_WIDTH.y - LIGHT_HALF_WIDTH.x) * width, TIP_HALF_WIDTH)
-		_light_widths[i] = half_width
-		var ink := INK_HALF_WIDTH[medium]
-		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
-		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
+		var half_width := _light_widths[i]
 		# Cerca de una curva cerrada la cinta solo cabe si se estrecha poco a poco.
 		var room := INF
 		for j in range(maxi(i - BEND_REACH, 0), mini(i + BEND_REACH + 1, count)):
@@ -754,6 +786,38 @@ func _rebuild() -> void:
 	_rebuild_ink(first)
 	if not shades.is_empty():
 		_rebuild_shades()
+
+
+## El rumbo, el ancho y la carga desde el punto `first`: todo lo que hay que saber del trazo sin llegar a dibujarlo. Antes
+## de `turned`, el rumbo ya se conocía.
+func _measure(first: int, turned := first) -> void:
+	var count := points.size()
+	if count < 2:
+		return
+	_light_widths.resize(count)
+	_ink_widths.resize(count)
+	_loads.resize(count)
+	_headings.resize(count - 1)
+	var tips := minf(float(count) / FULL_TIPS, 1.0)
+	var entry := lerpf(ENTRY.x, ENTRY.y, tips)
+	var exit := lerpf(EXIT.x, EXIT.y, tips)
+	for i in range(turned, count - 1):
+		var heading := (points[i + 1] - points[i]).angle()
+		_headings[i] = heading if i == 0 else _headings[i - 1] + angle_difference(_headings[i - 1], heading)
+	var cut_open := gone.has(1)
+	var until_cut := _until_cut() if cut_open else PackedFloat32Array()
+	var ink := INK_HALF_WIDTH[medium]
+	for i in range(first, count):
+		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
+		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
+		# El pulso de la mano: nunca dos tramos exactamente iguales.
+		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
+		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)
+		var width := minf(pressures[i] / FULL_PRESSURE, 1.0) * hand * end
+		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta
+		_light_widths[i] = maxf(LIGHT_HALF_WIDTH.x * tip + (LIGHT_HALF_WIDTH.y - LIGHT_HALF_WIDTH.x) * width, TIP_HALF_WIDTH)
+		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
+		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
 
 
 ## Cada sección de la cinta de luz conoce a las dos de al lado, para que el shader no las deje cruzarse. En las puntas, la

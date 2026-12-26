@@ -295,8 +295,25 @@ func get_export_progress() -> float:
 	return export_progress
 
 
+var variation_seed := 7
+var texts := {} ## id de una escena cargada -> su texto, sin el nombre
+
+
 func get_variation_seed() -> int:
-	return 7
+	return variation_seed
+
+
+func set_variation_seed(value: int) -> void:
+	errors += int(not layers.is_empty())
+	variation_seed = value
+
+
+func get_sound_version() -> int:
+	return 1
+
+
+func get_scene_text(id: int) -> String:
+	return texts.get(id, "")
 
 
 func get_clock_beat() -> float:
@@ -321,6 +338,7 @@ func load_scene(text: String) -> Dictionary:
 			form = Array(text.get_slice("form ", 1).get_slice("\n", 0).split(" ")).map(func(s: String) -> int: return int(s == "B"))
 	var info := {"id": scenes.size(), "name": text.get_slice("name ", 1).get_slice("\n", 0), "minor": "mode AMinor" in text,
 			"chords": text.get_slice("section B", 0).count("chord "), "form": form, "bpm": 120.0, "beats": 64.0}
+	texts[info.id] = "\n".join(Array(text.split("\n")).filter(func(line: String) -> bool: return not line.begins_with("name ")))
 	scenes.append(info)
 	return info
 

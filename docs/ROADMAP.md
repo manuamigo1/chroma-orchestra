@@ -136,7 +136,27 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **Decidido:** arrastrar hacia atrás deshace con el historial de la obra, sin guardar estados.
 - **Decidido:** sin tope de duración. Acaba al final de una vuelta, con al menos 4 compases de obra terminada, más la cola de 4 s.
 - **A revisar en el hito móvil:** mientras guarda el vídeo hay tres obras vivas a la vez, la del lienzo, la de la tira y la del vídeo. En una tablet puede convenir parar la de la tira.
-- **A revisar:** de noche, en los giros cerrados de un trazo, se ven rayitas claras de lado a lado de la cinta. Vienen de antes y en el vídeo, a 1920 px, se notan más. En papel ya se resolvió con una malla propia (`_rebuild_ink`).
+
+### Slice 15 — Guardar y abrir obras
+
+Que lo pintado siga ahí mañana, sin que nadie tenga que guardarlo.
+
+- **Decidido:** se guarda solo, en segundo plano, y también al pasar a pausa. Sin botón de guardar, nombres ni diálogos.
+- **Decidido:** la obra se abre por su estado final. Repetir la cinta en una tablet, de 6 a 8 veces más lenta que el PC, llevaría minutos en una obra larga.
+- **Decidido:** las escenas viajan dentro con sus acordes, sin nada que las ate al pack.
+- **Decidido:** la portada sigue siendo elegir bioma y pintar; el cuaderno es secundario.
+- **Decidido:** el cuaderno es un botón en la esquina de la portada, no un objeto del paisaje.
+- **Decidido:** quitar una obra es arrancar su hoja, sin preguntas. Donde no hay papelera del sistema se borra, y volver a pegarla antes de cerrar el cuaderno es la única red.
+
+**Completado.** Cómo ha quedado, en `CLAUDE.md`.
+
+- **A revisar:** volver a la portada desde una obra y elegir otra criatura cambia el bioma de esa obra, y ahora ese cambio se guarda. Para empezar otra hay que pasar por la papelera.
+- **A revisar en el hito móvil:** en una tablet, los trazos de una obra larga tardarían de 4 a 6 s en aparecer del todo (estimado, sin medir en ninguna). Lo más caro son los matices, que siguen en GDScript.
+
+### Siguiente — Portada y obras de ejemplo
+
+- **Etiquetas y título de la portada:** pulirlos, en una sesión aparte.
+- **Obras de ejemplo:** por plantear. No pueden llevar progresiones del pack.
 
 ## Ideas sin slice asignado
 

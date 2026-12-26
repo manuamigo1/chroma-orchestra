@@ -12,6 +12,7 @@
 struct SceneEntry {
     chroma::Scene scene;
     godot::Dictionary info;
+    godot::String text; // Para guardarla con una obra (chroma::write_scene); vacío en las propias
 };
 
 // Un puente que no suena: responde a la obra (painting.gd) como AudioBridge, pero apunta en una partitura lo que le

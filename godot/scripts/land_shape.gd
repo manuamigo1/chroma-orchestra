@@ -66,6 +66,17 @@ func extend_to(pos: Vector2, pressure: float) -> bool:
 	return true
 
 
+## Una forma guardada: la misma, punto a punto, sin volver a suavizar lo que ya lo está.
+func remake(where: PackedVector2Array, pressed: PackedFloat32Array) -> void:
+	extend_to(where[0], pressed[0])
+	for i in range(1, where.size()):
+		points.append(where[i])
+		pressures.append(pressed[i])
+		_walked += where[i - 1].distance_to(where[i])
+		if tool not in [Tool.HILL, Tool.FIGURE] or i == where.size() - 1: # El contorno solo se cierra una vez
+			_grow(where[i - 1], pressed[i - 1], where[i], pressed[i])
+
+
 func is_long_enough() -> bool:
 	return tool <= Tool.SKY or _walked > MIN_LENGTH
 

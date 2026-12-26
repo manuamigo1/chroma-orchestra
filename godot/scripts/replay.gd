@@ -44,6 +44,7 @@ var dabs: Array[Dab] = []
 var turns := PackedFloat32Array() ## Cuándo cambia de sección, en segundos; empieza en la A
 var painting: Painting ## La que se ve
 var film := Film.new()
+var has_diverged := false ## La cinta no da la obra que hay en el lienzo: es de otra versión, o de otro procesador (Work.may_differ)
 
 var _audio: Node
 var _live: Painting
@@ -247,6 +248,9 @@ func _write() -> void:
 		_writer.advance(STEP)
 		_score.advance(STEP)
 	_score.finish(_writer_reel.beats)
+	has_diverged = _writer.outline() != _live.outline()
+	if has_diverged:
+		push_warning("Esta obra, repetida aquí, no queda exactamente igual.")
 	written = 1.0
 	duration = _score.get_duration()
 	_audio.open_replay(_score)

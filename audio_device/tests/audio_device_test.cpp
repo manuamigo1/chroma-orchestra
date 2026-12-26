@@ -251,6 +251,27 @@ void test_touch() {
 }
 
 // El gesto de un trazo viaja por la cola; borrarlo libera la capa sin voces huérfanas.
+// Una obra guardada sigue con su semilla sin cerrar el dispositivo.
+void test_seed() {
+    const auto play = [](AudioDevice& audio) {
+        audio.set_playing(true);
+        audio.add_stroke(0, role_layer(3), 0.0f);
+        audio.add_stroke(1, role_layer(2), 0.0f);
+        std::vector<float> out(2 * 48000 * 12);
+        audio.render(out.data(), 48000 * 12);
+        return out;
+    };
+    AudioDevice born, changed, other;
+    born.set_variation(true, 99);
+    changed.set_variation(true, 7);
+    other.set_variation(true, 7);
+    check(changed.set_variation_seed(99) && changed.variation_seed() == 99, "Semilla: se cambia en marcha, por la cola");
+    for (AudioDevice* audio : {&born, &changed, &other}) pump(*audio, 64); // Todos por la misma muestra
+    const std::vector<float> expected = play(born);
+    check(expected == play(changed) && expected != play(other), "  y desde ahi suena la musica de esa semilla");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al cambiarla en render()");
+}
+
 void test_gesture() {
     AudioDevice audio;
     audio.set_variation(true, 7);
@@ -640,6 +661,7 @@ int main(int argc, char** argv) {
     test_scenes();
     test_scene_tag();
     test_touch();
+    test_seed();
     test_gesture();
     test_mask();
     test_mute();

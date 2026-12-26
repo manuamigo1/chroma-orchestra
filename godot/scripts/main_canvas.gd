@@ -13,6 +13,7 @@ const Shades := preload("res://scripts/shades.gd")
 const Toolbar := preload("res://ui/toolbar.gd")
 const SceneStrip := preload("res://ui/scene_strip.gd")
 const Welcome := preload("res://ui/welcome.gd")
+const Notebook := preload("res://ui/notebook.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const EraserCursor := preload("res://scripts/eraser_cursor.gd")
 const CanvasBackground := preload("res://scripts/canvas_background.gd")
@@ -26,6 +27,10 @@ const Brushes := preload("res://scripts/brushes.gd")
 const Hint := preload("res://ui/hint.gd")
 const Replay := preload("res://scripts/replay.gd")
 const TimelineStrip := preload("res://ui/timeline_strip.gd")
+const Work := preload("res://scripts/work.gd")
+const WorkFile := preload("res://scripts/work_file.gd")
+const WorkKeeper := preload("res://scripts/work_keeper.gd")
+const Snapshot := preload("res://scripts/snapshot.gd")
 const Mode := Toolbar.Mode
 
 const SHADE_EASE := 0.4 # Por muestra: la presión no da saltos dentro de una pasada
@@ -37,6 +42,8 @@ const EXPORT_DONE := 2
 @export var show_welcome := true
 ## Dónde se guarda la última escena de cada bioma.
 @export var memory_path := "user://biomas.cfg"
+## Donde se guardan solas las obras; vacía, no se guardan ni hay cuaderno. Los tests ponen siempre la suya.
+var works_folder := WorkKeeper.default_folder()
 
 var tape := Tape.new() ## Lo que se ha hecho en este lienzo
 
@@ -73,6 +80,8 @@ var _filming := "" # El vídeo que se está guardando
 var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
 var _section := 0 # Y su sección: 0 = A, 1 = B
+var _keeper := WorkKeeper.new()
+var _opening_scene := false # El motor aún no ha dicho que ya está en la escena de la obra que se ha abierto
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
 @onready var _audio: Node = $AudioBridge
@@ -87,6 +96,7 @@ var _section := 0 # Y su sección: 0 = A, 1 = B
 @onready var _paints: PaintBox = %PaintBox
 @onready var _balance: BalanceSheet = %BalanceSheet
 @onready var _welcome: Welcome = %Welcome
+@onready var _notebook: Notebook = %Notebook
 @onready var _hint: Hint = %Hint
 @onready var _replay: Replay = $Replay
 @onready var _timeline: TimelineStrip = %TimelineStrip
@@ -158,6 +168,9 @@ func _ready() -> void:
 	_welcome.chosen.connect(_on_welcome_chosen)
 	_welcome.departed.connect(_on_welcome_departed)
 	_welcome.landed.connect(_toolbar.land_creature)
+	_welcome.book_pressed.connect(_open_notebook)
+	_notebook.changed.connect(func() -> void: _welcome.show_book(_notebook.has_works(), _notebook.front()))
+	_notebook.work_chosen.connect(_on_work_chosen)
 	_welcome.visible = show_welcome
 	_toolbar.visible = not show_welcome
 	_load_scenes()
@@ -172,6 +185,15 @@ func _ready() -> void:
 	_show_skin()
 	_show_brush()
 	_show_count()
+	_keeper.folder = works_folder
+	_keeper.capture = func() -> WorkFile: return Work.capture(_painting, tape, _audio, _biomes, _scene, _balance.levels)
+	_keeper.setup(_painting, tape)
+	add_child(_keeper)
+	_keeper.saved.connect(func(path: String, ok: bool) -> void:
+			if ok and _welcome.is_waiting():
+				_notebook.renew(path))
+	if show_welcome:
+		_notebook.look_in(works_folder, _biomes)
 
 
 func _process(delta: float) -> void:
@@ -198,6 +220,8 @@ func _process(delta: float) -> void:
 	_picker.update(delta)
 	_paints.update(delta, _toolbar.pigment_button_center().x)
 	_update_visuals(delta)
+	_keeper.update(delta, pen.is_down)
+	_notebook.update(delta, _painting.is_appearing() and not pen.is_down)
 
 
 func is_deforming() -> bool:
@@ -297,6 +321,64 @@ func _with_extension(path: String, extension: String) -> String:
 	return path
 
 
+# --- Obras guardadas ------------------------------------------------------------
+
+
+func _open_notebook() -> void:
+	_keeper.flush(true) # Lo que se acaba de pintar también está
+	_notebook.look_in(works_folder, _biomes)
+	_notebook.open(_welcome.book_center())
+
+
+## Su miniatura ya ocupa toda la pantalla: debajo se cambia lo demás.
+func _on_work_chosen(path: String) -> void:
+	var opened := open_work(path)
+	if opened:
+		_welcome.close()
+		_toolbar.visible = true
+	_notebook.arrive(opened)
+
+
+## Deja la que hay, ya guardada, y sigue con esa: en silencio, como al elegir un bioma, hasta Play o el primer trazo. False,
+## sin tocar nada, si no se puede leer.
+func open_work(path: String) -> bool:
+	if _replay.is_open:
+		_close_replay()
+	_stylus.release()
+	_finish_drawing()
+	_keeper.flush(true)
+	var file: WorkFile = WorkFile.read(path)
+	var ids := Work.load_scenes(file, _audio, _biomes) if file != null else PackedInt32Array()
+	if ids.is_empty():
+		return false
+	_open_only(null)
+	_painting.tape = null # Nada de esto es un gesto
+	_painting.clear(false)
+	_painting.clear(true)
+	_painting.history.clear()
+	_hold_music()
+	_audio.set_variation_seed(int(file.head.seed))
+	_audio.set_scene(ids[file.state.scene])
+	_scene = ids[file.state.scene]
+	_opening_scene = true
+	_balance.levels = file.state.levels.duplicate()
+	_painting.levels = _balance.levels
+	for role in _balance.levels.size():
+		_audio.set_instrument_level(role, _balance.levels[role])
+	var biome := SceneLibrary.wearing(file.state.biome, _biomes.values())
+	_toolbar.show_creature(biome)
+	_show_biome(biome, Vector2.ZERO, true)
+	_background.show_paper(file.state.paper, file.state.tint, Vector2.ZERO, true)
+	_picker.show_paper(file.state.paper, file.state.tint, biome)
+	Snapshot.put(_painting, file.state)
+	_painting.sound_all()
+	tape.resume(Work.takes_of(file, ids, _biomes), int(file.head.seed), _audio.get_scenes()[_scene].bpm)
+	_painting.tape = tape
+	_keeper.follow(path, file)
+	_show_count()
+	return true
+
+
 # --- Equilibrio y exportación ----------------------------------------------------
 
 
@@ -378,6 +460,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.pressed and event.keycode == KEY_SPACE:
 			_replay.toggle_playing()
 		return
+	if _notebook.is_open:
+		if event.pressed and event.keycode == KEY_ESCAPE:
+			_notebook.close()
+		return
 	if event.keycode == KEY_SPACE:
 		_space_held = event.pressed
 		_mode_changed()
@@ -406,9 +492,16 @@ func _input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	# Si la ventana pierde el foco, los eventos de soltar pueden no llegar nunca.
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready():
+	if not is_node_ready():
+		return
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_space_held = false
 		_release_right()
+		_stylus.release()
+		_keeper.flush(false)
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST: # Puede no haber otro momento
+		_stylus.release()
+		_keeper.flush(true)
 
 
 ## Según el driver, apoyar el lápiz con su botón lateral apretado llega solo como clic
@@ -619,6 +712,7 @@ func undo() -> void:
 ## todo, así que Deshacer lo devuelve de una vez.
 func wipe() -> void:
 	_finish_drawing()
+	_keeper.flush(false) # Lo último que se le hizo, antes de pasar página
 	var land := _land_to_clear()
 	if _painting.wipe(land):
 		_toolbar.announce_cleared(land, _painting.has_music() if land else _painting.has_land())
@@ -695,6 +789,8 @@ func _on_cover_chosen() -> void:
 	_finish_drawing()
 	_open_only(null)
 	_toolbar.visible = false
+	_keeper.flush(true)
+	_notebook.look_in(works_folder, _biomes)
 	_welcome.open()
 
 
@@ -724,6 +820,9 @@ func _update_scene(delta: float) -> void:
 	var active: int = _audio.get_active_scene()
 	var pending: int = _audio.get_pending_scene()
 	var section: int = _audio.get_section()
+	_opening_scene = _opening_scene and pending >= 0
+	if _opening_scene: # Tarda un bloque de audio en entrar
+		active = _scene
 	if active != _scene:
 		var before: SceneLibrary.Biome = _biomes[_scene]
 		_scene = active

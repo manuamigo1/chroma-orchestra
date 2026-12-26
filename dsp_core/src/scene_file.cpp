@@ -1,3 +1,4 @@
+#include <charconv>
 #include <cmath>
 #include <sstream>
 
@@ -87,6 +88,40 @@ std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) 
         return std::nullopt;
     }
     return spec;
+}
+
+std::string write_scene(const SceneSpec& spec) {
+    std::string text = "chroma-scene 1\n";
+    const auto number = [&text](double value) { // El más corto que vuelve a dar el mismo número
+        char digits[32];
+        text.append(digits, std::to_chars(digits, digits + sizeof digits, value).ptr);
+    };
+    text += spec.mode == Mode::CMajor ? "mode CMajor\nbpm " : "mode AMinor\nbpm ";
+    number(spec.bpm);
+    text += '\n';
+    const auto write_steps = [&](const std::vector<ProgressionStep>& steps) {
+        for (const ProgressionStep& step : steps) {
+            const Chord& chord = step.chord;
+            const auto pitch = [&chord](int degree) { return ' ' + std::to_string((chord.root_pc + chord.scale[static_cast<std::size_t>(degree)]) % 12); };
+            text += "chord ";
+            number(step.beats);
+            text += ' ' + std::to_string(chord.root_pc) + pitch(chord.bass);
+            for (int i = 0; i < chord.tone_count; ++i) text += pitch(chord.tones[static_cast<std::size_t>(i)]);
+            text += '\n';
+        }
+    };
+    if (spec.steps_b.empty()) {
+        write_steps(spec.steps);
+        return text;
+    }
+    text += "form";
+    if (spec.order.empty()) text += " A A B B";
+    for (const int section : spec.order) text += section == 0 ? " A" : " B";
+    text += "\nsection A\n";
+    write_steps(spec.steps);
+    text += "section B\n";
+    write_steps(spec.steps_b);
+    return text;
 }
 
 } // namespace chroma

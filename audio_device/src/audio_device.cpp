@@ -23,7 +23,7 @@ constexpr double kFadeOutSeconds = 0.005;
 constexpr double kMuteSeconds = 0.03;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene, SetSeed };
 
 struct Command {
     CommandType type = CommandType::Stop;
@@ -32,6 +32,7 @@ struct Command {
     double bpm = 0.0;
     LayerGesture gesture; // Unos pocos números: viajan en la propia cola
     std::uint32_t mask = 0;
+    std::uint32_t seed = 0;
 };
 
 // Los datos de un trazo o de una escena no viajan por la cola: el hilo de control rellena
@@ -138,6 +139,7 @@ struct AudioDevice::Impl {
                     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
                     break;
                 case CommandType::SetBpm: engine.set_bpm(command.bpm); break;
+                case CommandType::SetSeed: engine.set_variation(true, command.seed); break;
                 case CommandType::SetScene: {
                     SceneSlot& slot = scene_slots[command.slot];
                     engine.set_scene(slot.scene);
@@ -259,6 +261,12 @@ bool AudioDevice::set_variation(bool enabled, std::uint32_t seed) {
 }
 
 std::uint32_t AudioDevice::variation_seed() const { return impl_->seed; }
+
+bool AudioDevice::set_variation_seed(std::uint32_t seed) {
+    if (!impl_->send({.type = CommandType::SetSeed, .seed = seed})) return false;
+    impl_->seed = seed;
+    return true;
+}
 
 void AudioDevice::stop() { impl_->close(); }
 

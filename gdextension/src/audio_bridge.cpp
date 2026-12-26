@@ -11,6 +11,7 @@
 #include "chroma/demo_layers.h"
 #include "chroma/own_scenes.h"
 #include "chroma/role_layers.h"
+#include "chroma/version.h"
 #include "layer_orders.h"
 
 using namespace godot;
@@ -116,6 +117,12 @@ void AudioBridge::set_instrument_level(int role, float level) {
 
 std::int64_t AudioBridge::get_variation_seed() const { return audio_->variation_seed(); }
 
+void AudioBridge::set_variation_seed(std::int64_t seed) {
+    ERR_FAIL_COND_MSG(!audio_->set_variation_seed(static_cast<std::uint32_t>(seed)), "Cola de audio llena: orden descartada.");
+}
+
+int AudioBridge::get_sound_version() const { return chroma::kSoundVersion; }
+
 double AudioBridge::get_clock_beat() const {
     return audio_->feedback().beat_position.load(std::memory_order_relaxed);
 }
@@ -140,7 +147,8 @@ const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const c
     PackedInt32Array form;
     for (std::size_t i = 0; i < scene.harmony.order_size(); ++i) form.push_back(scene.harmony.span(i).section);
     info["form"] = form;
-    scenes_->push_back({scene, info});
+    const bool own = scenes_->size() < static_cast<std::size_t>(chroma::kOwnSceneCount);
+    scenes_->push_back({scene, info, own ? String() : String::utf8(chroma::write_scene(spec).c_str())});
     return scenes_->back().info;
 }
 
@@ -159,6 +167,11 @@ Dictionary AudioBridge::load_scene(const String& text) {
     }
     UtilityFunctions::print_verbose("AudioBridge: escena descartada, ", String::utf8(error.c_str()));
     return {};
+}
+
+String AudioBridge::get_scene_text(int id) const {
+    ERR_FAIL_INDEX_V_MSG(id, static_cast<int>(scenes_->size()), String(), "La escena no existe.");
+    return (*scenes_)[static_cast<std::size_t>(id)].text;
 }
 
 bool AudioBridge::set_scene(int id) {
@@ -297,10 +310,13 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_video_state"), &AudioBridge::get_video_state);
     ClassDB::bind_method(D_METHOD("get_video_progress"), &AudioBridge::get_video_progress);
     ClassDB::bind_method(D_METHOD("get_variation_seed"), &AudioBridge::get_variation_seed);
+    ClassDB::bind_method(D_METHOD("set_variation_seed", "seed"), &AudioBridge::set_variation_seed);
+    ClassDB::bind_method(D_METHOD("get_sound_version"), &AudioBridge::get_sound_version);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);
     ClassDB::bind_method(D_METHOD("load_scene", "text"), &AudioBridge::load_scene);
+    ClassDB::bind_method(D_METHOD("get_scene_text", "id"), &AudioBridge::get_scene_text);
     ClassDB::bind_method(D_METHOD("set_scene", "id"), &AudioBridge::set_scene);
     ClassDB::bind_method(D_METHOD("get_active_scene"), &AudioBridge::get_active_scene);
     ClassDB::bind_method(D_METHOD("get_pending_scene"), &AudioBridge::get_pending_scene);

@@ -30,7 +30,6 @@ async function cover() {
   const letters = Cover.letters(), wide = Math.max(...letters.map(l => l.w)), h = letters[0].h, title = newCanvas(wide * PX * 5, h * PX * 3), t = title.getContext("2d");
   letters.forEach((l, i) => t.drawImage(l.cv, (i % 5) * wide * PX, Math.floor(i / 5) * h * PX)); await save("cover/title.webp", title);
   info.title = { cell: [wide, h], base: letters[0].base, size: Cover.size, letters: letters.map(l => ({ x: +l.x.toFixed(2), mid: +l.mid.toFixed(2), night: l.night, color: l.col, moon: l.moon })) };
-  const ask = Cover.askArt(); await save("cover/ask.webp", ask.cv); info.ask = [ask.w, ask.h, ask.base];
   await send("cover/cover.json", JSON.stringify(info));
 }
 

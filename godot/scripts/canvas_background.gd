@@ -15,6 +15,7 @@ const Landscape := preload("res://scripts/landscape.gd")
 
 const INK_LAYER := 1 ## Capas de visibilidad: lo que se ve en papel
 const LIGHT_LAYER := 2 ## y lo que se ve en la hoja de noche
+# La 4 es la de lo que ayuda a pintar pero no es de la obra, el cursor y las guías: no sale en su miniatura.
 
 const NIGHT_DETAIL := 0.6 # Resolución de los fondos de noche respecto a la pantalla
 const STEP := 1.0 / 36.0 # s entre dos cálculos: se mueven tan despacio que no se nota
@@ -156,6 +157,15 @@ func _show(shown: SceneLibrary.Biome, id: int, new_tint: int, origin: Vector2, a
 	for sheet: ColorRect in [_day, _night, night_sheet]:
 		sheet.material.set_shader_parameter("origin", origin / _size)
 	_show_wave()
+
+
+## La hoja de día, otra vez y para otra ventana sobre los mismos trazos (work_cover.gd).
+func copy_day_sheet() -> ColorRect:
+	var copy := ColorRect.new()
+	copy.material = _day.material
+	copy.size = _size
+	copy.visible = _day.visible
+	return copy
 
 
 ## De qué están hechos los trazos en este bioma (Biome.matter); acompaña a la transición.

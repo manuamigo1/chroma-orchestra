@@ -4,6 +4,7 @@
 #include <godot_cpp/godot.hpp>
 
 #include "audio_bridge.h"
+#include "safe_file.h"
 #include "score_bridge.h"
 #include "stroke_halo.h"
 
@@ -14,6 +15,7 @@ void initialize(godot::ModuleInitializationLevel level) {
     GDREGISTER_CLASS(ScoreBridge); // Antes: el puente la devuelve
     GDREGISTER_CLASS(AudioBridge);
     GDREGISTER_CLASS(StrokeHalo);
+    GDREGISTER_ABSTRACT_CLASS(SafeFile);
 }
 
 void uninitialize(godot::ModuleInitializationLevel) {}

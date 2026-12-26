@@ -33,6 +33,8 @@ class Take:
 	var pressures := PackedFloat64Array() ## Sin redondear, para que repetirlo sea exacto
 	var extras := PackedFloat64Array()
 	var made := 0 # Lo que dejó en el historial de la obra (get_instance_id)
+	var page := "" ## El archivo de la obra que empieza con ella, y cuándo se empezó (work_keeper.gd)
+	var born := 0
 
 	func is_setting() -> bool:
 		return kind >= Kind.LEVEL
@@ -44,6 +46,7 @@ var takes: Array[Take] = [] ## Por orden de comienzo
 var beat := 0.0 ## Ahora
 var bpm := 120.0 ## Solo para las pausas
 var seed_value := 0 ## La de la respiración del motor: la misma da siempre la misma música
+var changes := 0 ## Crece con cada cosa que se graba o se retira: dice si hay algo nuevo que guardar
 
 var _last := 0.0 # El reloj de la música en el paso anterior
 var _playing := false
@@ -100,6 +103,7 @@ func close(made: Object) -> void:
 	else:
 		_open.end = beat
 		_open.made = made.get_instance_id()
+		changes += 1
 	_open = null
 
 
@@ -107,6 +111,7 @@ func undo(made: Object) -> void:
 	for i in range(takes.size() - 1, -1, -1):
 		if takes[i].has_ink() and takes[i].made == made.get_instance_id():
 			takes.remove_at(i)
+			changes += 1
 			return
 
 
@@ -119,6 +124,7 @@ func push(pos: Vector2, pressure: float, speed: float) -> void:
 
 
 func end_push() -> void:
+	changes += int(_pushing != null)
 	_pushing = null
 
 
@@ -155,6 +161,46 @@ func is_empty() -> bool:
 	return not takes.any(func(take: Take) -> bool: return take.has_ink())
 
 
+## La toma con la que empezó lo que hay en el lienzo: la última que lo encontró en blanco. null si no hay nada.
+func first_take() -> Take:
+	for i in range(takes.size() - 1, -1, -1):
+		if takes[i].from_blank:
+			return takes[i]
+	return null
+
+
+## Lo último ha sido la papelera, y aún no se ha pintado nada después.
+func ends_in_wipe() -> bool:
+	for i in range(takes.size() - 1, -1, -1):
+		if not takes[i].is_setting():
+			return takes[i].kind == Kind.WIPE
+	return false
+
+
+## Lo que hace falta para repetir la obra que hay en el lienzo, y nada de las anteriores. Lo que esté a medias, tampoco.
+## Las tomas ya no cambian, así que se pueden leer desde otro hilo.
+func finished_takes() -> Array[Take]:
+	var from := takes.find(first_take())
+	var finished: Array[Take] = []
+	for i in takes.size():
+		if takes[i] != _open and takes[i] != _pushing and (i >= from or takes[i].is_setting()):
+			finished.append(takes[i])
+	return finished
+
+
+## Sigue grabando a continuación de una obra guardada.
+func resume(recorded: Array[Take], seed_: int, scene_bpm: float) -> void:
+	_open = null
+	_pushing = null
+	takes = recorded
+	seed_value = seed_
+	bpm = scene_bpm
+	beat = 0.0
+	for take in takes:
+		beat = maxf(beat, take.end)
+	changes += 1
+
+
 ## Olvida lo dibujado; los niveles, el fondo y la escena siguen siendo los que son.
 func forget_drawing() -> void:
 	_open = null
@@ -175,6 +221,7 @@ func _add(kind: Kind, settings: Dictionary) -> Take:
 	take.start = beat
 	take.end = beat
 	takes.append(take)
+	changes += int(take.is_setting())
 	return take
 
 

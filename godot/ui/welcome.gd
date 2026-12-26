@@ -10,6 +10,7 @@ signal chosen(biome: SceneLibrary.Biome)
 signal departed(biome: SceneLibrary.Biome) ## La elegida echa a volar: es el momento de enseñar la barra
 signal landed(clock: float)
 signal sound_pressed
+signal book_pressed
 
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Papers := preload("res://scripts/papers.gd")
@@ -51,6 +52,11 @@ const OPEN_TIME := 0.35
 const LANDING_UNIT := 21.0 # px: el tamaño de la criatura en la barra
 const SOUND_SIZE := Vector2(148.0, 44.0) # px
 const SOUND_EDGE := 20.0
+# El cuaderno, en la otra esquina: alto y estrecho, para que la C del título tenga aire también en 4:3.
+const BOOK_SIZE := Vector2(84.0, 72.0)
+const BOOK_EDGE := 16.0
+const BOOK_VIEW := Rect2(10.0, 9.0, 64.0, 36.0)
+const CREAM := Color(0.975, 0.945, 0.865, 0.88) # Sobre el blanco de PaperSheet: deja pasar algo de cielo
 
 @export var font: Font
 
@@ -102,10 +108,11 @@ var _title := Node2D.new()
 var _letters: Array[Sprite2D] = []
 var _halos: Array[Sprite2D] = []
 var _lifts := PackedFloat32Array()
-var _ask := Sprite2D.new()
 var _grain := TextureRect.new()
 var _sound := IconButton.new()
 var _sound_name := Label.new()
+var _book := IconButton.new()
+var _book_view := TextureRect.new()
 var _flyer: Creature
 var _string_amp := PackedFloat32Array([0, 0, 0, 0, 0])
 var _string_at := PackedFloat32Array([0, 0, 0, 0, 0])
@@ -172,6 +179,7 @@ func setup(biomes: Array[SceneLibrary.Biome]) -> void:
 	_screen.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_screen)
 	_build_sound()
+	_build_book()
 	_arrange()
 
 
@@ -199,6 +207,24 @@ func open() -> void:
 	_stage.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 
+## Se quita de golpe: lo que hay encima ya la tapa.
+func close() -> void:
+	visible = false
+	_stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+## El botón del cuaderno, con la última obra en la tapa. Sin ninguna, no está.
+func show_book(has_works: bool, front: Texture2D) -> void:
+	_book.visible = has_works
+	_book_view.texture = front
+	_book_view.queue_redraw()
+
+
+## Dónde está, para que el cuaderno salga de él.
+func book_center() -> Vector2:
+	return _book.global_position + 0.5 * BOOK_SIZE
+
+
 ## `target` es el centro del sitio de la elegida en la barra.
 func update(delta: float, target: Vector2) -> void:
 	if not visible or _actors.is_empty():
@@ -220,6 +246,9 @@ func update(delta: float, target: Vector2) -> void:
 	_sound.modulate.a = _shown * (1.0 - smoothstep(0.0, 0.3, _leave_time))
 	_sound.visible = _sound.modulate.a > 0.0
 	_sound.mouse_filter = MOUSE_FILTER_STOP if _leaving == null else MOUSE_FILTER_IGNORE
+	_book.modulate.a = _sound.modulate.a
+	_book.mouse_filter = _sound.mouse_filter
+	_book.scale = _book.scale.lerp(Vector2.ONE * (1.05 if _book.is_hovered() else 1.0), 1.0 - exp(-14.0 * delta))
 
 
 # --- Montaje ------------------------------------------------------------------------
@@ -263,10 +292,6 @@ func _build_title() -> void:
 		_title.add_child(sprite)
 		_letters.append(sprite)
 	_lifts.resize(_letters.size())
-	_ask.texture = load(ART + "ask.webp")
-	_ask.centered = false
-	_ask.offset = Vector2(-0.5 * _info.ask[0], -_info.ask[2]) * _info.px
-	_title.add_child(_ask)
 
 
 ## Entrar en silencio: el mismo botón que en la barra, arriba a la derecha, sobre un papelito de noche.
@@ -293,6 +318,40 @@ func _build_sound() -> void:
 	show_muted(false)
 
 
+func _build_book() -> void:
+	_book.size = BOOK_SIZE
+	_book.pivot_offset = 0.5 * BOOK_SIZE
+	_book.visible = false
+	_book.pressed.connect(book_pressed.emit)
+	var sheet := PaperSheet.new()
+	sheet.margins = Vector2.ZERO
+	sheet.radius = 15.0
+	sheet.seed_value = 3.0
+	sheet.size = BOOK_SIZE
+	sheet.self_modulate = CREAM
+	_book_view.position = BOOK_VIEW.position
+	_book_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_book_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_book_view.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_book_view.size = BOOK_VIEW.size
+	_book_view.mouse_filter = MOUSE_FILTER_IGNORE
+	_book_view.draw.connect(func() -> void:
+			_book_view.draw_rect(Rect2(Vector2.ZERO, BOOK_VIEW.size), Color(Creature.INK, 0.8), false, 1.4, true))
+	var title := Label.new()
+	title.text = "Cuaderno"
+	title.position.y = BOOK_VIEW.end.y + 1.0
+	title.size = Vector2(BOOK_SIZE.x, BOOK_SIZE.y - title.position.y - 3.0)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.mouse_filter = MOUSE_FILTER_IGNORE
+	title.add_theme_font_override("font", font)
+	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_color_override("font_color", PaperSheet.ink_at(0.0))
+	for part: Control in [sheet, _book_view, title]:
+		_book.add_child(part)
+	add_child(_book)
+
+
 func show_muted(muted: bool) -> void:
 	_sound.icon_kind = IconButton.Icon.MUTED if muted else IconButton.Icon.SOUND
 	_sound_name.text = "En silencio" if muted else "Con sonido"
@@ -310,6 +369,7 @@ func _arrange() -> void:
 	_top = size.y / _scale - HEIGHT
 	_look = 0.5 * size
 	_sound.position = Vector2(size.x - SOUND_SIZE.x - SOUND_EDGE, SOUND_EDGE)
+	_book.position = Vector2.ONE * BOOK_EDGE
 
 
 # --- Cada fotograma --------------------------------------------------------------------
@@ -439,8 +499,6 @@ func _float_title(delta: float) -> void:
 		_letters[i].scale = Vector2.ONE * fit / _info.px
 		_halos[i].position = at - Vector2(0.0, 36.0)
 		_halos[i].modulate = Color(Color(letter.color), 0.40 if letter.moon else 0.26)
-	_ask.position = Vector2(CENTER_X * _width, base + 52.0)
-	_ask.scale = Vector2.ONE / _info.px
 
 
 func _string_y(i: int, x: float) -> float: # El pentagrama ondea; cerca del lápiz, cada cuerda vibra

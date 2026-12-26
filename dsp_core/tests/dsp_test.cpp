@@ -889,7 +889,8 @@ std::uint64_t fingerprint(const std::vector<float>& stereo) {
 
 // Brasas, la escena por defecto, está aprobada de oído: sus renders no pueden cambiar.
 // Huellas del Slice 13b, el último que cambió el sonido; iguales en Release y Debug con
-// MSVC 2022. Un gesto neutro (gesture.h) tampoco puede cambiarlas.
+// MSVC 2022. Un gesto neutro (gesture.h) tampoco puede cambiarlas. Si cambian a propósito, hay que subir
+// kSoundVersion (version.h): las obras guardadas lo comparan.
 void check_unchanged(const char* name, const std::vector<float>& stereo, std::uint64_t expected) {
     const std::uint64_t actual = fingerprint(stereo);
     check(actual == expected, "Identico bit a bit a lo ya aprobado",
@@ -4401,6 +4402,34 @@ void test_section_file() {
     check(rejected, "  y rechaza una seccion que falta, sobra o no existe");
 }
 
+bool same_steps(const std::vector<ProgressionStep>& a, const std::vector<ProgressionStep>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ProgressionStep& x, const ProgressionStep& y) {
+        return x.beats == y.beats && x.chord.root_pc == y.chord.root_pc && x.chord.tone_count == y.chord.tone_count && x.chord.scale == y.chord.scale &&
+               x.chord.tones == y.chord.tones && x.chord.bass == y.chord.bass;
+    });
+}
+
+// Lo que se guarda dentro de una obra: al leerlo tiene que salir la misma música, nota a nota.
+void test_scene_writing() {
+    std::string error;
+    const std::string head = "chroma-scene 1\nname Jazz - Minor Prog 08\nmode AMinor\nbpm 92.3\n";
+    const std::string a = "chord 1.5 9 7 9 0 4 7 11\nchord 2.5 2 2 2 7 9\nchord 4 4 8 4 8 11 2 5\nchord 4 5 0 9 0 4\n"; // Con novena, sus, b9 e inversiones
+    const std::string b = "chord 4 0 4 0 4 7 11\nchord 4 7 7 7 0 2 5\nchord 4 1 1 1 5 8 11\n";
+    bool same = true, anonymous = true;
+    for (const std::string& body : {a, a + "section B\n" + b, "form A B A A B\n" + a + "section B\n" + b}) {
+        const auto spec = parse_scene(head + body, error);
+        const std::string written = spec ? write_scene(*spec) : "";
+        const auto again = parse_scene(written, error);
+        same &= spec && again && again->mode == spec->mode && again->bpm == spec->bpm && same_steps(again->steps, spec->steps) && same_steps(again->steps_b, spec->steps_b) &&
+                write_scene(*again) == written;
+        const auto order = [](const SceneSpec& scene) { return scene.steps_b.empty() || !scene.order.empty() ? scene.order : std::vector<int>{0, 0, 1, 1}; };
+        same &= order(*spec) == order(*again);
+        anonymous &= written.find("name") == std::string::npos && written.find("Jazz") == std::string::npos;
+    }
+    check(same, "Archivo de escena: escrita y vuelta a leer es la misma musica", error);
+    check(anonymous, "  y no dice de donde salio");
+}
+
 // La respiración a través de las costuras, sin audio.
 void test_section_breath() {
     int foreign = 0, crossing = 0, phrases = 0, unaligned = 0, motif_foreign = 0, motif_crossing = 0, late = 0, silent_b = 0;
@@ -5690,6 +5719,7 @@ int main(int argc, char** argv) {
         test_section_harmony();
         test_section_arranger();
         test_section_file();
+        test_scene_writing();
     }
     if (runs("costuras")) test_section_breath();
     if (runs("suite")) {

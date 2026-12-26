@@ -40,6 +40,8 @@ public:
     // AudioDevice. Solo con el dispositivo cerrado; fija la semilla o la desactiva.
     bool set_variation(bool enabled, std::uint32_t seed);
     std::uint32_t variation_seed() const;
+    // Lo mismo en marcha, para seguir una obra guardada con su semilla: va por la cola. Antes de añadir sus capas.
+    bool set_variation_seed(std::uint32_t seed);
 
     // Abre el dispositivo y pone el reloj en el beat 0. Los trazos se conservan.
     bool start(AudioBackend backend = AudioBackend::System);

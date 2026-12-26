@@ -68,6 +68,7 @@ func _check_bridge() -> void:
 	await create_timer(0.1).timeout
 	_check(audio.get_clock_beat() == stopped, "stop_audio detiene el reloj")
 	audio.free()
+	_check_safe_file()
 	await _check_export()
 	await _check_replay()
 
@@ -110,6 +111,15 @@ func _check_scenes(audio: Node) -> void:
 	var info: Dictionary = audio.load_scene(text)
 	_check(info == {"id": 5, "name": "Inventada", "minor": false, "chords": 2, "form": PackedInt32Array([0]), "bpm": 90.0, "beats": 64.0},
 			"load_scene añade una escena, con su tempo y lo que dura la pieza")
+	var written: String = audio.get_scene_text(5)
+	_check(audio.get_scene_text(0).is_empty() and "Inventada" not in written, "Una escena da su texto, sin el nombre; las propias, no")
+	var again: Dictionary = audio.load_scene(written)
+	_check(again.get("id") == 6 and again.beats == info.beats and audio.get_scene_text(6) == written, "  y leido otra vez es la misma")
+	_check(audio.get_sound_version() >= 1, "El motor dice su version")
+	var drawn: int = audio.get_variation_seed()
+	audio.set_variation_seed(1234)
+	_check(audio.get_variation_seed() == 1234, "Se puede volver a la semilla de una obra")
+	audio.set_variation_seed(drawn)
 	_check(audio.get_variation_seed() > 0 and audio.get_variation_seed() == audio.get_variation_seed(), "La semilla de la respiracion se puede guardar")
 
 	# Lejos de la frontera, para ver la cola.
@@ -300,3 +310,18 @@ func _check(ok: bool, label: String) -> void:
 	print("[%s] %s" % [" OK " if ok else "FALLO", label])
 	if not ok:
 		_failures += 1
+
+
+func _check_safe_file() -> void:
+	var folder := OS.get_user_data_dir().path_join("archivo_de_prueba_%d ñ" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("obra.chroma-obra")
+	_check(SafeFile.write(path, PackedByteArray([1, 2, 3])) and SafeFile.write(path, PackedByteArray([4, 5])) and FileAccess.get_file_as_bytes(path) == PackedByteArray([4, 5]),
+			"Un archivo se sustituye entero")
+	var held := FileAccess.open(path, FileAccess.READ)
+	var could: bool = SafeFile.write(path, PackedByteArray([6]))
+	held = null
+	_check(FileAccess.get_file_as_bytes(path) == (PackedByteArray([6]) if could else PackedByteArray([4, 5])) and DirAccess.get_files_at(folder).size() == 1,
+			"  y si otro lo tiene abierto, queda el nuevo o el anterior, nunca medio")
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)

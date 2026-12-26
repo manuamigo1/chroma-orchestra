@@ -16,6 +16,7 @@ const MEMORY_SECTION := "ultima"
 ## El aspecto de un género y sus escenas. Cada escena propia tiene el suyo, para ella sola.
 class Biome:
 	var genre := "" ## Tal como lo escribe el importador; vacío en las propias
+	var key := "" ## Con el que lo recuerda una obra guardada: no depende del importador (wearing)
 	var title := ""
 	var scenes := PackedInt32Array() ## Los ids del puente
 	var names := {} ## id -> nombre de la escena, que no cambia de un día a otro
@@ -126,6 +127,23 @@ static func choices(biomes: Array[Biome]) -> Array[Biome]:
 	return biomes.slice(own) if biomes.size() > own else biomes.slice(0, 1)
 
 
+## El bioma que se viste con esa clave: el que ya hay o, si no está entre los cargados, uno igual sin escenas.
+static func wearing(key: String, loaded: Array) -> Biome:
+	for biome: Biome in loaded:
+		if biome.key == key:
+			return biome
+	for genre: String in GENRES:
+		if _key_of(GENRES[genre][0]) == key:
+			return _biome_of(genre)
+	if key.begins_with(FLOWER):
+		return _flower(key.get_slice("|", 1).to_float(), key.get_slice("|", 2))
+	return null
+
+
+static func _key_of(title: String) -> String:
+	return title.to_lower()
+
+
 ## Lee de `path` la última escena que sonó en cada bioma.
 static func recall(biomes: Array[Biome], path: String) -> void:
 	var memory := ConfigFile.new()
@@ -164,6 +182,7 @@ static func _read(path: String) -> String:
 static func _own(info: Dictionary) -> Biome:
 	var biome := Biome.new()
 	biome.title = info.name
+	biome.key = _key_of(info.name)
 	biome.scenes = [info.id]
 	_dress(biome, OWN_LOOKS[info.id], Palette.OWN[info.id], Palette.OWN_INK[info.id])
 	return biome
@@ -171,15 +190,24 @@ static func _own(info: Dictionary) -> Biome:
 
 ## Un género sin criatura lleva una flor, siempre la misma para el mismo género.
 static func _biome_of(genre: String) -> Biome:
-	var biome := Biome.new()
-	biome.genre = genre
-	biome.title = _genre_title(genre)
 	if GENRES.has(genre):
-		_dress(biome, GENRES[genre][1], GENRES[genre][2], GENRES[genre][3])
-		return biome
+		var known := Biome.new()
+		known.genre = genre
+		known.title = _genre_title(genre)
+		known.key = _key_of(known.title)
+		_dress(known, GENRES[genre][1], GENRES[genre][2], GENRES[genre][3])
+		return known
 	var random := RandomNumberGenerator.new()
 	random.seed = genre.hash()
-	var hue := random.randf()
+	var biome := _flower(snappedf(random.randf(), 1.0e-6), _genre_title(genre))
+	biome.genre = genre
+	return biome
+
+
+static func _flower(hue: float, title: String) -> Biome:
+	var biome := Biome.new()
+	biome.title = title
+	biome.key = "%s|%.6f|%s" % [FLOWER, hue, title]
 	biome.palette = Palette.box(Palette.generated(hue))
 	biome.ink = Palette.box(Palette.generated(hue, true), true)
 	biome.creature = FLOWER

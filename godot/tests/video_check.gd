@@ -64,6 +64,7 @@ func _open_app() -> void:
 	_canvas = load("res://scenes/main_canvas.tscn").instantiate()
 	_canvas.scenes_folder = folder
 	_canvas.memory_path = memory
+	_canvas.works_folder = "" # Nunca la del usuario
 	_canvas.show_welcome = false
 	root.add_child(_canvas)
 	await _frames(3)

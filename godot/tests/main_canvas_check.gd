@@ -32,9 +32,14 @@ const FieldGroup := preload("res://scripts/field_group.gd")
 const Replay := preload("res://scripts/replay.gd")
 const TimelineStrip := preload("res://ui/timeline_strip.gd")
 const BalanceSheet := preload("res://ui/balance_sheet.gd")
+const WorkFile := preload("res://scripts/work_file.gd")
+const WorkKeeper := preload("res://scripts/work_keeper.gd")
+const WorkCover := preload("res://scripts/work_cover.gd")
+const Work := preload("res://scripts/work.gd")
+const Notebook := preload("res://ui/notebook.gd")
 
 const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "arranque", "equilibrio", "cinta", "repeticion", "coste"]
+		"fondos", "papel", "paisaje", "arranque", "equilibrio", "cinta", "repeticion", "obras", "cuaderno", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -149,6 +154,17 @@ func _initialize() -> void:
 	if _runs("repeticion"):
 		await _check_replay()
 		await _check_film()
+	if _runs("obras"):
+		await _check_autosave()
+		await _check_open_work()
+		await _check_pages()
+		if DisplayServer.get_name() != "headless":
+			await _check_cover()
+		_check_broken_works()
+	if _runs("cuaderno"):
+		_check_days()
+		_check_throwing_away()
+		await _check_notebook()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -2102,6 +2118,7 @@ func _open_app(folder: String, welcome: bool) -> void:
 	_canvas.add_child(_audio)
 	_canvas.scenes_folder = folder
 	_canvas.memory_path = _memory()
+	_canvas.works_folder = _works_for_app # Nunca la del usuario
 	_canvas.show_welcome = welcome
 	root.add_child(_canvas)
 	await _frames(3)
@@ -2315,6 +2332,7 @@ func _check_welcome_layout() -> void:
 	var inside := true
 	var apart := true
 	var clear := true
+	var air := INF
 	for count: int in [1, 8, 14]:
 		var welcome: Welcome = load("res://ui/welcome.tscn").instantiate()
 		root.add_child(welcome)
@@ -2324,6 +2342,14 @@ func _check_welcome_layout() -> void:
 			welcome.size = area
 			welcome._arrange()
 			welcome.update(0.001, Vector2.ZERO)
+			if area.x >= 1000.0: # Del botón del cuaderno al dibujo de la C, que además flota y se levanta
+				var fit: float = welcome._letters[0].scale.x * welcome._info.px * welcome._scale
+				var at := welcome._to_screen(welcome._letters[0].position)
+				var size: float = welcome._info.title.size
+				var ink := Rect2(at + Vector2(-0.62 * size, -1.62 * size) * fit, Vector2(1.24 * size, 1.72 * size) * fit)
+				var book := Rect2(welcome._book.position, Welcome.BOOK_SIZE)
+				var gap := (ink.position - book.end).max(Vector2.ZERO)
+				air = minf(air, gap.length())
 			var taken: Array[Rect2] = []
 			for i in welcome._actors.size():
 				var actor: Welcome.Actor = welcome._actors[i]
@@ -2339,6 +2365,7 @@ func _check_welcome_layout() -> void:
 		welcome.free()
 	_check(inside and apart, "De 1 a 14 biomas caben en la portada, y las ocho criaturas no se pisan, en cinco pantallas")
 	_check(clear, "  y ninguna tapa el titulo")
+	_check(air >= 24.0, "  ni el boton del cuaderno, tampoco en 4:3 (al menos %.0f px de aire)" % air)
 
 	# Cada pastilla sale del tamaño de sus letras: el mismo aire a los lados, y arriba sitio para la tilde.
 	var tags: Dictionary = (load("res://art/cover/tags.json") as JSON).data
@@ -4575,3 +4602,535 @@ func _check_film() -> void:
 	_canvas.clear()
 	_audio.beat = 0.0
 	replay.film.read_frame = replay.film._read_from_gpu
+
+
+# --- Obras guardadas --------------------------------------------------------------------
+
+
+func _works() -> String:
+	return OS.get_user_data_dir().path_join("obras_de_prueba_%d" % OS.get_process_id())
+
+
+func _keeper() -> WorkKeeper:
+	return _canvas._keeper
+
+
+func _files() -> PackedStringArray:
+	return DirAccess.get_files_at(_works()) if DirAccess.dir_exists_absolute(_works()) else PackedStringArray()
+
+
+func _remove_works() -> void:
+	for file in _files():
+		DirAccess.remove_absolute(_works().path_join(file))
+	DirAccess.remove_absolute(_works())
+
+
+## Sin el historial, que no se guarda.
+func _final_look() -> Array:
+	var look := _look_of(_painting(), false)
+	look[1] = 0
+	return look
+
+
+## Lo que el motor tiene pedido de cada capa que no depende del momento.
+func _asked_of_engine() -> Dictionary:
+	var asked := {}
+	for id: int in _audio.layers:
+		var layer: FakeAudioBridge.Layer = _audio.layers[id]
+		asked[id] = [layer.pattern, layer.register_shift, layer.cycle, layer.tone, layer.voicing, layer.mirror_voice, layer.density, layer.held, layer.mask]
+	return asked
+
+
+func _check_autosave() -> void:
+	_audio.beat = 0.0
+	_keeper().folder = _works()
+	var asked := [0]
+	var real := _keeper().take_cover
+	_keeper().take_cover = func(done: Callable) -> void:
+			asked[0] += 1
+			var pixels := PackedByteArray()
+			pixels.resize(4 * 1280 * 720)
+			pixels.fill(200)
+			done.call(pixels)
+	var results := []
+	var note := func(path: String, ok: bool) -> void: results.append([path, ok])
+	_keeper().saved.connect(note)
+	await _seconds(2.0)
+	_check(_files().is_empty(), "Un lienzo vacio no se guarda")
+
+	await _pick(0)
+	_button(Vector2(200, 200), true)
+	for x in range(200, 600, 10):
+		_motion(Vector2(x, 220), 0.6)
+	await _seconds(2.0)
+	_check(_files().is_empty(), "Con el lapiz apoyado, tampoco")
+	_button(Vector2(600, 220), false)
+	await _seconds(1.0)
+	_check(_files().is_empty(), "Al levantarlo espera un poco")
+	_line(Vector2(200, 400), Vector2(600, 420), 0.6)
+	await _seconds(1.0)
+	_check(_files().is_empty(), "  y si se sigue pintando, mas")
+	await _seconds(1.2)
+	_check(_files().size() == 1 and _files()[0].get_extension() == WorkFile.EXTENSION and results.size() == 1 and results[0][1], "Despues se guarda solo, en un archivo y sin temporales (%s)" % [_files()])
+	await _seconds(2.5)
+	_check(results.size() == 1 and asked[0] == 1, "  una vez: si nada cambia, no vuelve a escribir")
+	var cover := WorkFile.read(_works().path_join(_files()[0]), true) as WorkFile
+	var image := Image.new()
+	_check(cover != null and image.load_webp_from_buffer(cover.view) == OK and image.get_size() == Vector2i(640, 360) and cover.takes.is_empty()
+			and cover.head.strokes == 2 and cover.head.biome == "brasas" and cover.head.seed == 7, "Trae su miniatura y su cabecera, sin leer lo demas (%d bytes)" % cover.view.size())
+
+	# Si el sistema se lleva la app, no hay segundo y medio que esperar.
+	for notice: Array in [[Node.NOTIFICATION_APPLICATION_PAUSED, "Al pasar a segundo plano"], [Node.NOTIFICATION_WM_CLOSE_REQUEST, "Al cerrar"]]:
+		_line(Vector2(200, 500), Vector2(700, 480), 0.6)
+		_canvas.notification(notice[0])
+		var kept := WorkFile.read(_works().path_join(_files()[0])) as WorkFile
+		_check(kept != null and kept.state.strokes.size() == _painting().strokes.size() and kept.view == cover.view, "%s se guarda en el acto, con la miniatura que hubiera" % notice[1])
+	_button(Vector2(300, 550), true)
+	_motion(Vector2(500, 560), 0.6)
+	_canvas.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_check(not _painting().is_drawing(), "Al perder el foco se suelta el lapiz")
+	await _seconds(0.5)
+	var after := WorkFile.read(_works().path_join(_files()[0])) as WorkFile
+	_check(after.state.strokes.size() == 5 and after.takes.size() == _canvas.tape.finished_takes().size(), "  y el trazo a medias se guarda terminado")
+	_check(asked[0] >= 2, "Lo guardado con prisa recibe luego su miniatura")
+
+	# Un disco que falla.
+	var path := _works().path_join(_files()[0])
+	var bytes := FileAccess.get_file_as_bytes(path)
+	_check(not SafeFile.write(path.path_join("obra.chroma-obra"), bytes) and _files().size() == 1, "Si no se puede escribir, lo dice y no deja restos")
+	var good := _keeper()._path
+	results.clear()
+	_keeper()._path = path.path_join("obra.chroma-obra") # Dentro de un archivo no cabe una carpeta
+	_line(Vector2(700, 100), Vector2(1000, 120), 0.6)
+	await _seconds(2.2)
+	_check(results.size() == 1 and not results[0][1] and FileAccess.get_file_as_bytes(path) == bytes, "  la obra anterior sigue intacta")
+	_keeper()._path = good
+	await _seconds(3.5)
+	_check(results.size() == 2 and results[1] == [path, true], "  y lo vuelve a intentar")
+	_keeper().saved.disconnect(note)
+	_keeper().folder = ""
+	_keeper().take_cover = real
+	_canvas.clear()
+	_remove_works()
+
+
+func _check_open_work() -> void:
+	_keeper().folder = _works()
+	_audio.beat = 0.0
+	await _frames(2)
+	await _paint_a_piece()
+	await _frames(2)
+	var made := _final_look()
+	var asked := _asked_of_engine()
+	var levels := _balance().levels.duplicate()
+	levels[2] = 0.5 # _paint_a_piece lo pide sin mover la mancha
+	_balance().levels = levels
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+
+	# Otra obra encima, con otro fondo y otros niveles.
+	var full := FileAccess.get_file_as_bytes(path)
+	_canvas.wipe()
+	await _seconds(2.2)
+	_canvas.wipe()
+	_check(_painting().is_blank() and FileAccess.get_file_as_bytes(path) == full, "Vaciar musica y paisaje, en dos toques, no toca la obra guardada")
+	_balance().even()
+	_audio.variation_seed = 11
+	_canvas._change_paper(Papers.NIGHT, 0, Vector2.ZERO)
+	_line(Vector2(300, 300), Vector2(800, 330), 0.6)
+	var began := Time.get_ticks_usec()
+	var opened: bool = _canvas.open_work(path)
+	var lasted := (Time.get_ticks_usec() - began) * 0.001
+	_check(opened, "Una obra guardada se abre (%.0f ms)" % lasted)
+	_check(_same_look(made, _final_look()), "  igual, dato a dato: trazos, cortes, matices, copias, paisaje y capas (%d partes)" % made.size())
+	_check(_asked_of_engine() == asked, "  y el motor recibe las mismas capas (%d)" % asked.size())
+	_check(not _audio.playing and _canvas._waiting and _audio.variation_seed == 7 and _canvas.tape.seed_value == 7, "  en silencio, con su semilla")
+	_check(is_equal_approx(_audio.instrument_levels[2], 0.5) and is_equal_approx(_balance().levels[2], 0.5) and _audio.instrument_levels[0] == 1.0, "  y sus niveles")
+	_check(_painting().background.paper == Papers.GARDEN and _painting().history.is_empty(), "  en su fondo, sin nada que deshacer")
+	for i in 30:
+		await _frames(1)
+	var drawn := _painting().strokes.all(func(stroke: MusicalStroke) -> bool: return stroke._mesh.get_surface_count() == 1 and stroke._ink_mesh.get_surface_count() == 1)
+	_check(drawn and not _painting().is_appearing(), "Sus trazos se dibujan")
+	await _seconds(2.2)
+	_check(_files().size() == 2 and _keeper()._kept == _canvas.tape.changes, "Abrir no es un cambio: no se vuelve a guardar")
+
+	# Se sigue pintando encima.
+	var strokes := _painting().strokes.size()
+	await _pick(3)
+	_line(Vector2(230, 170), Vector2(480, 210), 0.5) # Junto a los de antes
+	_check(_audio.playing and _painting().strokes.size() == strokes + 1 and _audio.layers.size() == asked.size(), "El primer trazo pone la musica en marcha y se une a la capa que ya habia")
+	_canvas.undo()
+	_check(_painting().strokes.size() == strokes and _asked_of_engine() == asked, "  y se deshace, solo el")
+	_canvas.undo()
+	_check(_painting().strokes.size() == strokes, "  lo de antes de abrirla no se deshace")
+	await _click(_ui("EraseButton"))
+	_line(Vector2(300, 480), Vector2(300, 620), 0.5, 20)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(700, 420), Vector2(1000, 430), 0.6)
+	await _frames(3)
+	var further := _final_look()
+	var replayed: Array = _replay(_canvas.tape.reel({0: 64.0}))[-1]
+	replayed[1] = 0
+	_check(_same_look(further, replayed), "Volver a verla repite las dos sesiones, y queda la misma obra")
+	_keeper().flush(true)
+	_check(_files().size() == 2 and _canvas.open_work(path) and _same_look(further, _final_look()), "Guardar y abrir otra vez no la cambia, y sigue en su archivo")
+
+	# Una escena que aquí no está: viaja con la obra, sin decir de dónde salió.
+	var file := WorkFile.read(path) as WorkFile
+	var text := "chroma-scene 1\nmode AMinor\nbpm 84\nchord 4 2 2 2 5 9"
+	file.scenes = [{text = text, biome = "jazz"}]
+	file.state.biome = "jazz"
+	file.takes = file.takes.filter(func(data: Dictionary) -> bool: return not data.settings.has("scene"))
+	var foreign := _works().path_join("de otro sitio.chroma-obra")
+	SafeFile.write(foreign, file.to_bytes())
+	var before := _audio.scenes.size()
+	_check(_canvas.open_work(foreign) and _audio.scenes.size() == before + 1 and _audio.active_scene == before, "Una escena que no esta en la carpeta viaja con su obra")
+	_check(_painting().dressed().title == "Jazz" and _canvas._biomes[before] == _painting().dressed(), "  y se viste de su bioma")
+	_check(_canvas.open_work(foreign) and _audio.scenes.size() == before + 1, "  la segunda vez ya es conocida")
+	var kept := Work.capture(_painting(), _canvas.tape, _audio, _canvas._biomes, _canvas._scene, _balance().levels)
+	_check(kept.scenes.size() == 1 and kept.scenes[0].text == text and "name" not in str(kept.scenes) and "Prog" not in str(kept.scenes), "  y se guarda sin el nombre del pack")
+	var imported := -1
+	for id: int in _canvas._biomes:
+		if id >= 5 and id < before and imported < 0:
+			imported = id
+	_check("Prog" in _audio.scenes[imported].name and "Prog" not in _audio.get_scene_text(imported), "  tampoco el de una importada")
+	_canvas.clear()
+	_canvas.clear()
+	_balance().even()
+	_audio.set_scene(0)
+	_canvas._playing = true
+	_canvas._waiting = false
+	_audio.set_playing(true)
+	_audio.beat = 4.0
+	await _seconds(2.0)
+	_keeper().folder = ""
+	_remove_works()
+
+
+## Cada lienzo en blanco es un archivo.
+func _check_pages() -> void:
+	_keeper().folder = _works()
+	_keeper()._path = ""
+	_keeper()._owner = null
+	await _pick(0)
+	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+	_canvas.wipe() # Sin tiempo a que se guarde sola
+	_keeper().flush(true)
+	_check(_files().size() == 1 and (WorkFile.read(_keeper()._path) as WorkFile).state.strokes.size() == 1, "La papelera no se lleva la obra guardada")
+	var first := _keeper()._path
+	_line(Vector2(200, 500), Vector2(700, 520), 0.6)
+	_line(Vector2(200, 100), Vector2(700, 120), 0.6)
+	_keeper().flush(true)
+	var second := _keeper()._path
+	_check(_files().size() == 2 and second != first and (WorkFile.read(first) as WorkFile).state.strokes.size() == 1 and (WorkFile.read(second) as WorkFile).takes.filter(func(data: Dictionary) -> bool: return data.has("points")).size() == 2,
+			"Lo que se pinta despues es otra obra, sin restos de la anterior")
+	_canvas.undo()
+	_canvas.undo()
+	_line(Vector2(300, 300), Vector2(800, 320), 0.6)
+	_keeper().flush(true)
+	_check(_files().size() == 2 and _keeper()._path == second, "Deshecha entera, la que la sustituye ocupa su archivo")
+	_canvas.undo()
+	_canvas.undo()
+	_line(Vector2(300, 300), Vector2(800, 320), 0.6)
+	_keeper().flush(true)
+	_check(_files().size() == 2 and _keeper()._path == first and (WorkFile.read(first) as WorkFile).state.strokes.size() == 2, "Deshacer la papelera vuelve a la primera")
+	_keeper().folder = ""
+	_canvas.clear()
+	_remove_works()
+
+
+func _check_broken_works() -> void:
+	DirAccess.make_dir_recursive_absolute(_works())
+	var file := WorkFile.new()
+	file.head = {strokes = 0}
+	file.view = PackedByteArray([1, 2, 3])
+	file.state = {strokes = []}
+	for i in 40:
+		file.takes.append({kind = i, points = PackedVector2Array([Vector2(i, i)])})
+	var bytes := file.to_bytes()
+	var path := _works().path_join("obra.chroma-obra")
+	var opens := func(content: PackedByteArray, only_cover := false) -> bool:
+			SafeFile.write(path, content)
+			return WorkFile.read(path, only_cover) != null
+	_check(opens.call(bytes) and (WorkFile.read(path) as WorkFile).takes == file.takes, "Lo que se escribe se lee igual")
+	var fooled := 0
+	for size in range(0, bytes.size(), 7):
+		fooled += int(opens.call(bytes.slice(0, size)))
+	_check(fooled == 0, "Una obra cortada por cualquier sitio no se abre")
+	for at in range(0, bytes.size(), 5):
+		var bad := bytes.duplicate()
+		bad[at] ^= 0x10
+		fooled += int(opens.call(bad))
+	_check(fooled == 0, "  ni con un bit cambiado (%d sitios)" % (bytes.size() / 5))
+	_check(not opens.call(PackedByteArray()) and not opens.call("no soy una obra".to_utf8_buffer()) and WorkFile.read(path + "x") == null, "  ni lo que no es una obra")
+	SafeFile.write(path, bytes.slice(0, 200))
+	var look := _final_look()
+	var calls := _audio.added
+	_check(not _canvas.open_work(path) and _final_look() == look and _audio.added == calls, "Intentarlo no toca el lienzo")
+	var extra := bytes.slice(0, 8 + 0)
+	var rest := bytes.slice(8)
+	var head_size := rest.decode_u64(4) + WorkFile.HEADER
+	extra.append_array(rest.slice(0, head_size))
+	WorkFile._append(extra, "NEWS", PackedByteArray([9, 9]))
+	extra.append_array(rest.slice(head_size))
+	_check(opens.call(extra) and (WorkFile.read(path) as WorkFile).takes == file.takes, "Un bloque desconocido se salta")
+	var later := bytes.duplicate()
+	var text := later.slice(8 + WorkFile.HEADER, 8 + head_size).get_string_from_utf8().replace('"format":1', '"format":2').to_utf8_buffer()
+	var newer := later.slice(0, 8)
+	WorkFile._append(newer, "HEAD", text)
+	newer.append_array(later.slice(8 + head_size))
+	_check(opens.call(newer, true) and (WorkFile.read(path, true) as WorkFile).is_newer() and not opens.call(newer), "De una version posterior se ve la portada, pero no se abre")
+	_remove_works()
+
+
+## Con ventana: la miniatura es lo que se ve en el lienzo, sin la barra, el cursor ni las guías.
+func _check_cover() -> void:
+	for paper: int in [Papers.HILLS, Papers.REEF]:
+		var title := "noche" if Papers.at(paper).night else "papel"
+		await _paint_a_piece()
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.5)
+		_canvas._playing = false # Quieta, para compararla
+		_audio.set_playing(false)
+		await _seconds(1.5)
+		var got := []
+		var began := Time.get_ticks_usec()
+		_keeper()._cover.ask(_painting(), func(pixels: PackedByteArray) -> void: got.append(pixels))
+		var lasted := (Time.get_ticks_usec() - began) * 0.001
+		for i in 20:
+			await _frames(1)
+		var cover := Image.new()
+		var view := WorkCover.compress(got[0], Vector2(SIZE)) if got.size() == 1 else PackedByteArray()
+		var opens := not view.is_empty() and cover.load_webp_from_buffer(view) == OK
+		_check(opens, "Miniatura (%s): llega sola, %.1f ms de pedirla, %.0f KB" % [title, lasted, view.size() / 1024.0])
+		if not opens:
+			continue
+		var screen := root.get_texture().get_image()
+		if root.use_hdr_2d:
+			screen.convert(Image.FORMAT_RGBAH)
+			screen.linear_to_srgb()
+		screen.convert(Image.FORMAT_RGB8)
+		screen.resize(cover.get_width(), cover.get_height(), Image.INTERPOLATE_LANCZOS)
+		cover.convert(Image.FORMAT_RGB8)
+		var worst := 0.0
+		for y in range(0, int(cover.get_height() * 0.8), 8): # Más abajo está la barra
+			for x in range(0, cover.get_width() - 7, 8):
+				var a := screen.get_region(Rect2i(x, y, 8, 8))
+				var b := cover.get_region(Rect2i(x, y, 8, 8))
+				a.resize(1, 1, Image.INTERPOLATE_TRILINEAR)
+				b.resize(1, 1, Image.INTERPOLATE_TRILINEAR)
+				var d := a.get_pixel(0, 0) - b.get_pixel(0, 0)
+				worst = maxf(worst, maxf(absf(d.r), maxf(absf(d.g), absf(d.b))))
+		_check(worst < 0.12, "  y es lo que se ve en el lienzo (la mayor diferencia, %.3f)" % worst)
+		if not _shots.is_empty():
+			cover.save_png(_shots.path_join("miniatura_%s.png" % title))
+			await _shot("miniatura_%s_lienzo" % title)
+		_canvas._playing = true
+		_audio.set_playing(true)
+		_canvas.clear()
+		_canvas._set_land(true)
+		_canvas.clear()
+		_canvas._set_land(false)
+
+
+# --- El cuaderno ------------------------------------------------------------------------
+
+
+func _check_days() -> void:
+	var now := int(Time.get_unix_time_from_datetime_string("2026-12-26T00:30:00"))
+	var names := []
+	for date: String in ["2026-12-26T00:01:00", "2026-12-25T23:59:00", "2026-12-24T12:00:00", "2026-12-20T09:00:00", "2026-12-19T23:00:00", "2025-12-26T10:00:00", "2026-12-27T10:00:00"]:
+		names.append(Notebook.day_name(int(Time.get_unix_time_from_datetime_string(date)), now))
+	_check(names == ["hoy", "ayer", "jueves", "domingo", "19 dic", "26 dic 2025", "hoy"], "Cada obra dice su dia (%s)" % ", ".join(names))
+
+
+## Nunca la papelera del usuario: se sustituye.
+func _check_throwing_away() -> void:
+	DirAccess.make_dir_recursive_absolute(_works())
+	var path := _works().path_join("una.chroma-obra")
+	var asked := []
+	var write := func() -> void: FileAccess.open(path, FileAccess.WRITE).store_string("x")
+	write.call()
+	Notebook.throw_away(path, true, func(where: String) -> Error:
+			asked.append(where)
+			return DirAccess.remove_absolute(where) as Error)
+	_check(asked == [path] and not FileAccess.file_exists(path), "Con papelera, lo arrancado va a la papelera")
+	write.call()
+	Notebook.throw_away(path, true, func(_where: String) -> Error: return FAILED)
+	_check(FileAccess.file_exists(path), "  y si falla no se borra: vuelve a salir en el cuaderno")
+	asked.clear()
+	Notebook.throw_away(path, false, func(where: String) -> Error:
+			asked.append(where)
+			return OK)
+	_check(asked.is_empty() and not FileAccess.file_exists(path), "Sin papelera (Android, iOS) se borra, sin mas")
+	_remove_works()
+
+
+func _book() -> Notebook:
+	return _ui("Notebook")
+
+
+func _on_picture(i: int) -> Vector2:
+	return _book()._book.transform * _book()._pictures[i].home
+
+
+func _on_page(at: Vector2) -> Vector2:
+	return _book()._book.transform * at
+
+
+func _open_book() -> void:
+	await _click(_ui("Welcome")._book)
+	await _seconds(0.8)
+
+
+func _check_notebook() -> void:
+	var usual := _canvas
+	var usual_audio := _audio
+	root.remove_child(usual)
+	var names := []
+	for genre: String in SceneLibrary.GENRES:
+		names.append("%s - Major Prog 1" % genre)
+	var folder := _make_scenes_folder(names)
+	_works_for_app = _works()
+	await _open_app(folder, true)
+	var welcome: Welcome = _ui("Welcome")
+	_check(welcome.is_waiting() and not welcome._book.visible, "La primera vez, la portada no tiene cuaderno")
+
+	# Se elige bioma, se pinta y se vuelve enseguida: la obra ya está en la tapa.
+	_tap(_seen(welcome, welcome._actors[5]))
+	await _seconds(2.0)
+	_line(Vector2(200, 200), Vector2(800, 260), 0.6)
+	_line(Vector2(300, 400), Vector2(700, 380), 0.6)
+	_canvas._on_cover_chosen()
+	await _seconds(0.5)
+	_check(welcome._book.visible and _files().size() == 1, "Al volver a la portada, lo pintado ya esta en el cuaderno")
+	var made := _final_look()
+	var thrown := []
+	var hide := func(path: String) -> void:
+			thrown.append(path)
+			DirAccess.remove_absolute(path)
+	_book().discard = hide
+	var first := _works().path_join(_files()[0])
+
+	# Muchas más, de otros días y biomas.
+	var file: WorkFile = WorkFile.read(first)
+	var keys := ["pop", "neo-soul", "folk", "techno", "clásica", "jazz", "ambient", "gospel"]
+	for i in range(22, -1, -1): # De la más antigua a la última: el orden es el de escritura
+		var image := Image.create_empty(640, 360, false, Image.FORMAT_RGB8)
+		image.fill(Color.from_hsv(i / 23.0, 0.5, 0.9))
+		file.view = image.save_webp_to_buffer(true, 0.8)
+		file.head.biome = keys[i % 8]
+		file.head.saved = int(Time.get_unix_time_from_system()) - 86400 * i
+		SafeFile.write(_works().path_join("%04d.chroma-obra" % (3000 - i)), file.to_bytes())
+	FileAccess.open(_works().path_join("3000 rota.chroma-obra"), FileAccess.WRITE).store_string("CHROBRA\nrota")
+	_canvas._on_cover_chosen()
+	await _frames(2)
+	_check(_book().front() != null and welcome._book_view.texture == _book().front(), "La tapa del boton es la ultima obra")
+	await _seconds(0.5)
+	await _shot("70_portada_cuaderno")
+	await _open_book()
+	var book := _book()
+	_check(book.is_open and book._pictures.size() == 9 and book._entries.size() == 10, "Se abre con nueve obras, y solo se ha leido una mas")
+	_check(book._pictures[0].box.size == Notebook.LARGE and book._pictures[0].entry.path.get_file() == "3000.chroma-obra", "  la ultima, en grande; la dañada no sale")
+	_check(book._pictures.all(func(p: Notebook.Picture) -> bool: return p.entry.texture != null and p.creature != null), "  cada una con su miniatura y su criatura")
+	var area := Rect2(Vector2.ZERO, Vector2(SIZE))
+	_check(area.encloses(Rect2(_on_page(Vector2.ZERO), _on_page(Notebook.BOOK) - _on_page(Vector2.ZERO))), "  y el libro entero cabe")
+	_motion(_on_picture(4), 0.0, 0)
+	await _seconds(0.4)
+	_check(book._pictures[4].creature.awake > 0.9 and book._pictures[3].creature.awake < 0.1, "Al acercar el lapiz se despierta la suya")
+	await _shot("71_cuaderno")
+
+	# Pasar páginas.
+	_line(_on_page(Vector2(800, 300)), _on_page(Vector2(500, 310)), 0.6)
+	await _seconds(0.3)
+	_check(book._page == 1 and book._pictures.size() == 12, "Arrastrar la hoja pasa la pagina")
+	_tap(_on_page(Vector2(985, 565)))
+	await _seconds(0.3)
+	_check(book._page == 2 and book._pictures.size() == 3 and not book.has_next(), "  y la esquina tambien")
+	await _shot("72_ultima_hoja")
+	_line(_on_page(Vector2(800, 300)), _on_page(Vector2(500, 310)), 0.6)
+	_line(_on_page(Vector2(300, 300)), _on_page(Vector2(600, 310)), 0.6)
+	_tap(_on_page(Vector2(15, 565)))
+	await _seconds(0.3)
+	_check(book._page == 0 and _painting().strokes.size() == 2, "  y hacia atras; nada de esto pinta")
+
+	# Arrancar y volver a pegar.
+	var hold := func(i: int) -> void:
+			_button(_on_picture(i), true)
+			_motion(_on_picture(i) + Vector2(4, 3), 0.5) # El lápiz tiembla
+			await _seconds(0.7)
+			_button(_on_picture(i) + Vector2(4, 3), false)
+			await _seconds(0.25)
+	await hold.call(1)
+	_check(book._lifted == book._pictures[1] and book._tear.visible and book.is_open, "Mantener el lapiz la despega")
+	await _shot("73_despegada")
+	_tap(_on_picture(5))
+	await _frames(2)
+	_check(book._lifted == null and not book._tear.visible and book._flight == Notebook.Flight.NONE, "  un toque fuera la deja como estaba, sin abrir otra")
+	for i: int in [1, 2]:
+		await hold.call(i)
+		await _click(book._tear)
+		await _seconds(0.5)
+	_check(not book._pictures[1].visible and not book._pictures[2].visible and book._reglue.visible and thrown.is_empty(), "Arrancar la quita de la hoja, pero aun no la borra")
+	await _shot("74_arrancadas")
+	await _click(book._reglue)
+	await _seconds(0.5)
+	_check(book._pictures[1].entry.torn and not book._pictures[2].entry.torn and book._pictures[2].visible and book._reglue.visible, "  y se vuelve a pegar, primero la ultima")
+	var gone: String = book._pictures[1].entry.path
+	_tap(Vector2(8, 300))
+	await _seconds(0.8)
+	_check(not book.is_open and not book.visible and thrown == [gone] and not FileAccess.file_exists(gone), "Tocar fuera cierra el cuaderno, y entonces se borra solo esa")
+	_check(welcome.is_waiting(), "  y se sigue en la portada")
+	await _open_book()
+	_key(KEY_ESCAPE, true)
+	_check(not book.is_open, "Escape tambien lo cierra")
+	await _seconds(0.8)
+
+	# Una que no se puede abrir: vuelve a su sitio y el lienzo no se entera.
+	var bad := _works().path_join("3000.chroma-obra")
+	var good_bytes := FileAccess.get_file_as_bytes(bad)
+	await _open_book()
+	SafeFile.write(bad, good_bytes.slice(0, good_bytes.size() - 40))
+	_tap(_on_picture(0))
+	await _seconds(1.2)
+	_check(book.is_open and book._flight == Notebook.Flight.NONE and book._pictures[0].visible and welcome.visible and _same_look(made, _final_look()), "Una obra que no se puede abrir vuelve a su hoja, y el lienzo sigue igual")
+	SafeFile.write(bad, good_bytes)
+
+	# Y una que sí.
+	_tap(_on_picture(0))
+	await _seconds(0.25)
+	await _shot("75_creciendo")
+	await _seconds(0.25)
+	_check(not welcome.visible and _ui("Toolbar").visible and not book.is_open, "Tocar una obra la extiende hasta ser el lienzo, con su barra")
+	await _seconds(0.9)
+	_check(not book.visible and book.mouse_filter == Control.MOUSE_FILTER_IGNORE and not _audio.playing and _same_look(made, _final_look()), "  y ahi esta, igual que se dejo y en silencio")
+	await _shot("76_abierta")
+	_check(_ui("Toolbar")._creature.fade == 1.0 and _keeper()._path == bad, "  con su criatura en el boton")
+	_line(Vector2(300, 100), Vector2(900, 120), 0.6)
+	_check(_painting().strokes.size() == 3 and _audio.playing, "  lista para seguir pintando")
+	await _seconds(2.2)
+	_check((WorkFile.read(bad) as WorkFile).state.strokes.size() == 3 and _files().size() == 24, "  y se guarda sola en su sitio")
+
+	# En una pantalla 4:3 también cabe.
+	_canvas._on_cover_chosen()
+	await _frames(2)
+	var before := book.size
+	book.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	book.size = Vector2(1024, 768)
+	await _open_book()
+	_check(Rect2(0, 0, 1024, 768).encloses(Rect2(_on_page(Vector2.ZERO), _on_page(Notebook.BOOK) - _on_page(Vector2.ZERO))), "En 4:3 el libro tambien cabe")
+	book.size = before
+	book.set_anchors_preset(Control.PRESET_FULL_RECT)
+	book.close()
+	_check(_audio.errors == 0, "Ninguna orden invalida al puente desde el cuaderno")
+	_canvas.free()
+	_works_for_app = ""
+	_remove_scenes_folder()
+	_remove_works()
+	root.add_child(usual)
+	_canvas = usual
+	_audio = usual_audio
+	await _frames(2)
+
+
+var _works_for_app := "" # La de _open_app; vacía, no se guarda nada

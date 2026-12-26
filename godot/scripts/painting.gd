@@ -34,6 +34,7 @@ const SWELL_BEATS := 2.0 # Lo que tarda la tinta en respirar una vez
 const PULSE_DECAY := 4.0 # Por beat
 const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantalla
 const CLOCK_TURN := 3600.0 # s: a partir de aquí el ruido de los shaders perdería precisión
+const SEE_BUDGET := 6.0 # ms por paso en dibujar los trazos de una obra recién abierta: van apareciendo
 const REPLAY_CLOCK := 100.0 # s: por dónde empieza el reloj del fondo de una repetición. Siempre el mismo
 
 signal changed ## Hay otro número de trazos, de formas o de cosas que deshacer
@@ -158,8 +159,16 @@ func advance(delta: float) -> void:
 
 ## Los trazos se rehacen con lo que les han hecho desde la última vez.
 func tidy() -> void:
+	var began := Time.get_ticks_usec()
 	for stroke: MusicalStroke in $Strokes.get_children():
+		if stroke.is_unseen() and Time.get_ticks_usec() - began < 1000.0 * SEE_BUDGET:
+			stroke.see()
 		stroke.tidy()
+
+
+## Aún quedan trazos de una obra recién abierta por dibujar.
+func is_appearing() -> bool:
+	return strokes.any(func(stroke: MusicalStroke) -> bool: return stroke.is_unseen())
 
 
 ## Lo pone todo a la vista tal como suena ahora. Devuelve el pulso del compás, en [0, 1].
@@ -258,16 +267,22 @@ func begin_stroke(brush: int, pigment: int, fold: int, pos: Vector2, pressure: f
 	if tape != null:
 		tape.begin(Tape.Kind.STROKE, is_blank(), {brush = brush, pigment = pigment, fold = fold, grain = grain, center = center})
 		tape.sample(pos, pressure)
-	drawing = MusicalStroke.new()
-	drawing.grain = grain
-	drawing.pace = pace
-	drawing.setup(materials, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
-	$Strokes.add_child(drawing)
+	drawing = _new_stroke(grain, fold, center, 2.0 * center) # Si la ventana ha cambiado desde entonces, al repetirlo sale igual
 	drawing.set_brush(brush, pigment, dressed().palette, dressed().ink)
-	drawing.set_mirror(fold, center)
-	drawing.set_fields(field_group(fold, center).span())
 	drawing.begin(pos, pressure)
 	return true
+
+
+func _new_stroke(grain: float, fold: int, center: Vector2, canvas: Vector2) -> MusicalStroke:
+	var stroke := MusicalStroke.new()
+	stroke.grain = grain
+	stroke.pace = pace
+	stroke.canvas = canvas
+	stroke.setup(materials, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
+	$Strokes.add_child(stroke)
+	stroke.set_mirror(fold, center)
+	stroke.set_fields(field_group(fold, center).span())
+	return stroke
 
 
 ## El trazo en curso empieza a sonar ya o, con `wait`, en cuanto el reloj eche a andar. Si no, sonará al terminarlo.
@@ -394,7 +409,7 @@ func ribbons() -> int:
 ## empezó, lo único que se sabe al apoyar el lápiz.
 func _start_sound(stroke: MusicalStroke) -> void:
 	var role := stroke.role
-	var reach := JOIN_DISTANCE * get_viewport_rect().size.x
+	var reach := JOIN_DISTANCE * stroke.canvas.x
 	var layer := pool.find(role, stroke.points[0], reach)
 	if layer != null:
 		stroke.start_from_rest()
@@ -480,6 +495,40 @@ func upload_fields() -> void:
 	for paint in materials:
 		paint.set_shader_parameter("field_shape", shapes)
 		paint.set_shader_parameter("field_drag", drags)
+
+
+# --- Una obra guardada (snapshot.gd) ------------------------------------------------------
+
+
+## Añade un trazo ya terminado, mudo hasta que tenga capa.
+func remake_stroke(grain: float, fold: int, center: Vector2, canvas: Vector2) -> MusicalStroke:
+	var stroke := _new_stroke(grain, fold, center, canvas)
+	strokes.append(stroke)
+	return stroke
+
+
+## Cuenta al motor todas las capas, que ya tienen sus trazos: para él son nuevas.
+func sound_all() -> void:
+	sent_shapes.clear()
+	sent_masks.clear()
+	for layer in pool.layers.duplicate():
+		layer.place()
+		if not audio.add_stroke(layer.id, layer.role, layer.pan):
+			pool.layers.erase(layer)
+	_send_gestures()
+	for layer in pool.layers:
+		_update_layer(layer, 0.0)
+	changed.emit()
+
+
+## Lo que no puede variar entre dos versiones de la misma obra: qué trazos hay, en qué capa y qué toca cada una.
+func outline() -> Array:
+	var facts := [landscape.shapes.size()]
+	for stroke in strokes:
+		facts.append([stroke.role, stroke.pigment, stroke.layer_id, stroke.mask()])
+	for layer in pool.layers:
+		facts.append([layer.id, layer.role, layer.strokes.size(), layer.tone, layer.gesture.cycle_beats, layer.gesture.register_shift, layer.gesture.voicing] if layer.gesture != null else [layer.id])
+	return facts
 
 
 # --- Deshacer -----------------------------------------------------------------------------

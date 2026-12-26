@@ -12,6 +12,7 @@ add_subdirectory(godot-cpp)
 add_library(chroma_gdextension SHARED
     src/audio_bridge.cpp
     src/register_types.cpp
+    src/safe_file.cpp
     src/score_bridge.cpp
     src/stroke_halo.cpp
 )

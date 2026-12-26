@@ -1,0 +1,97 @@
+extends RefCounted
+## Entre el lienzo y el archivo de una obra (work_file.gd). Aquí se cambia lo que solo vale mientras la app está abierta (el
+## id de una escena, el objeto de un bioma) por algo que dure: la música de la escena, escrita con sus propios acordes, y la
+## clave del bioma. Nada dice de qué archivo o de qué pack salió.
+
+const WorkFile := preload("res://scripts/work_file.gd")
+const Snapshot := preload("res://scripts/snapshot.gd")
+const Painting := preload("res://scripts/painting.gd")
+const Tape := preload("res://scripts/tape.gd")
+const SceneLibrary := preload("res://scripts/scene_library.gd")
+
+## Cómo se convierte un gesto en un trazo, una capa y una nota: se sube si repetir una cinta anterior ya no da la misma obra.
+## La del motor es kSoundVersion (dsp_core).
+const DRAWING_VERSION := 1
+
+const SAMPLES: Array[String] = ["times", "points", "pressures", "extras"]
+
+
+## Lo que hay ahora en el lienzo. Es rápido y no copia muestras: comprimirlo y escribirlo ya puede hacerlo otro hilo.
+## `biomes` da el bioma de cada escena por su id.
+static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Dictionary, scene: int, levels: PackedFloat32Array) -> WorkFile:
+	var file := WorkFile.new()
+	var places := {} # El id de una escena -> su sitio en el archivo
+	var place_of := func(id: int) -> int:
+			if not places.has(id):
+				places[id] = file.scenes.size()
+				var text: String = audio.get_scene_text(id)
+				file.scenes.append({own = id, biome = biomes[id].key} if text.is_empty() else {text = text, biome = biomes[id].key})
+			return places[id]
+	file.state = Snapshot.take(painting)
+	file.state.merge({scene = place_of.call(scene), biome = painting.dressed().key, levels = levels.duplicate()})
+	for take in tape.finished_takes():
+		var settings := take.settings
+		if settings.has("biome"):
+			settings = {biome = settings.biome.key, origin = settings.origin}
+		elif settings.has("scene"):
+			settings = {scene = place_of.call(settings.scene)}
+		var data := {kind = take.kind, settings = settings, start = take.start, end = take.end}
+		if take.from_blank:
+			data.from_blank = true
+		if take.sound_at < INF:
+			data.sound_at = take.sound_at
+		if not take.times.is_empty():
+			for part in SAMPLES:
+				data[part] = take.get(part)
+		file.takes.append(data)
+	var canvas := painting.get_viewport_rect().size
+	file.head = {
+		sound = audio.get_sound_version(), drawing = DRAWING_VERSION, cpu = Engine.get_architecture_name(), system = OS.get_name(),
+		seed = tape.seed_value, canvas = [canvas.x, canvas.y], biome = painting.dressed().key, title = painting.dressed().title,
+		strokes = painting.strokes.size(), shapes = painting.landscape.shapes.size(), saved = int(Time.get_unix_time_from_system()),
+	}
+	return file
+
+
+## Repetir su cinta aquí podría no dar exactamente lo mismo. Abrirla sí: lo que se abre es su estado final.
+static func may_differ(head: Dictionary, audio: Node) -> bool:
+	return head.sound != audio.get_sound_version() or head.drawing != DRAWING_VERSION or head.cpu != Engine.get_architecture_name()
+
+
+## Los ids que tienen aquí sus escenas; las que no estén entre las cargadas se añaden, también a `biomes`. Vacío si alguna no
+## se puede tocar.
+static func load_scenes(file: WorkFile, audio: Node, biomes: Dictionary) -> PackedInt32Array:
+	var known := {}
+	for scene: Dictionary in audio.get_scenes():
+		known[audio.get_scene_text(scene.id)] = scene.id
+	var ids := PackedInt32Array()
+	for scene: Dictionary in file.scenes:
+		if scene.has("own"):
+			ids.append(scene.own)
+			continue
+		var id: int = known.get(scene.text, -1)
+		if id < 0:
+			id = audio.load_scene(scene.text).get("id", -1)
+			var biome := SceneLibrary.wearing(scene.biome, biomes.values())
+			if id < 0 or biome == null:
+				return []
+			known[scene.text] = id
+			biomes[id] = biome
+			biome.scenes.append(id) # Desde ahora es una más de las suyas
+			biome.names[id] = ""
+		ids.append(id)
+	return ids
+
+
+static func takes_of(file: WorkFile, ids: PackedInt32Array, biomes: Dictionary) -> Array[Tape.Take]:
+	var takes: Array[Tape.Take] = []
+	for data: Dictionary in file.takes:
+		var take := Tape.Take.new()
+		for field: String in data:
+			take.set(field, data[field])
+		if data.settings.has("biome"):
+			take.settings = {biome = SceneLibrary.wearing(data.settings.biome, biomes.values()), origin = data.settings.origin}
+		elif data.settings.has("scene"):
+			take.settings = {scene = ids[data.settings.scene]}
+		takes.append(take)
+	return takes
