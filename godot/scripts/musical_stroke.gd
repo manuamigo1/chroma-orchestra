@@ -101,6 +101,7 @@ var sends := Vector3.ZERO ## Lo que manda por ello a cada bus del motor, en [0, 
 var _finished := false
 var _ribbon_due := false
 var _reshape_due := false
+var _widths_due := false # Lo que queda ha cambiado y aún no se ha vuelto a medir
 var _shades_due := false
 var _unseen := false # Viene de una obra guardada y aún no tiene malla
 var _flame := Color.WHITE
@@ -483,6 +484,7 @@ func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
 	var touches := _touches(pos, 1.2 * widest + radius)
 	if points.size() < 2 or touches.is_empty():
 		return false
+	_know_widths()
 	var left: PackedByteArray # Una copia: quien guardó la anterior para Deshacer la conserva intacta
 	for at in touches:
 		for i in points.size():
@@ -524,6 +526,7 @@ func _change_shade(kind: int, pos: Vector2, radius: float, in_ink: bool, change:
 	var touches := _touches(pos, 1.2 * widest + radius)
 	if points.size() < 2 or touches.is_empty():
 		return false
+	_know_widths()
 	var changed: PackedFloat32Array # Una copia, como en cut()
 	for i in points.size():
 		var away := INF
@@ -628,21 +631,27 @@ func show_only(left: PackedByteArray) -> void:
 		kept.append(points[i])
 	_place(kept)
 	_measure_sends()
+	_widths_due = true
 	_reshape_due = true
 
 
-## Rehace lo que han cambiado la goma y los matices. Una vez por fotograma, por muchas muestras que lleguen del lápiz. No va
-## con call_deferred: junto a un corte la cinta es más fina, y de eso depende lo que se lleve la goma en el siguiente.
+## Junto a un corte la cinta es más fina, y de eso depende lo que se lleve la goma en el siguiente toque. Se mide antes de
+## cada uno, sin esperar a tidy(): si no, borrar dependería de cuántas muestras del lápiz caen en cada fotograma.
+func _know_widths() -> void:
+	if _widths_due and not is_gone():
+		_widths_due = false
+		_measure(0)
+
+
+## Rehace lo que se ve tras la goma y los matices. Una vez por fotograma, por muchas muestras que lleguen del lápiz.
 func tidy() -> void:
 	if pace == Pace.BLIND:
-		if _reshape_due and not is_gone():
-			_measure(0)
+		_know_widths()
 		_reshape_due = false
 		_shades_due = false
 		return
 	if _unseen:
-		if _reshape_due and not is_gone(): # La goma ha pasado antes de que se viera
-			_measure(0)
+		_know_widths() # La goma ha pasado antes de que se viera
 		_reshape_due = false
 		return
 	if _reshape_due:
@@ -663,6 +672,7 @@ func _reshape() -> void:
 	_reshape_due = false
 	if is_gone():
 		return
+	_widths_due = false # Se miden al rehacer la malla
 	_vertices.clear()
 	_indices.clear()
 	_sections.clear()

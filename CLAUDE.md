@@ -358,13 +358,11 @@ Solo Godot. Donde contradiga a los Slices 10 y 11 (cinco herramientas de paisaje
 - **Archivo:** `FORMAT` 2, con `nib` y `gone`. En las de formato 1 toda punta es la normal; `DRAWING_VERSION` no cambia.
 - **Barra:** en Paisaje se esconde «Al tocar», y mide 1116 px como mucho.
 - **Repintado:** solo se pinta el fondo que se ve; el que se va, durante la transición. En el PC, borrando sin parar con 64 formas y 256 líneas: 3,2 ms de CPU por fotograma (7,3 el peor) y 2,8 de GPU.
-- **Sin arreglar (arreglo previsto, en el ROADMAP):** la goma de los trazos musicales depende un poco del ritmo de los fotogramas, porque el ancho junto a un corte se rehace en `tidy()`. Volver a ver puede llevarse un punto (8 px) más o menos: 1 de cada 60 pasadas con la punta normal y 4 con la gruesa. Ya pasaba antes; el Grafito no lo tiene. Puede hacer fallar, muy de vez en cuando, «Adelante y atras» en `repeticion`: por eso la pieza de los tests no borra ningún trazo con la gruesa.
+- **La goma de los trazos no depende de los fotogramas:** el ancho junto a un corte se mide antes de cada toque (`_know_widths()` en `musical_stroke.gd`), no en `tidy()`, que solo rehace la malla. Las cintas grabadas antes pueden repetirse con algún corte un punto distinto: por eso `DRAWING_VERSION` es 2. Lo vigila `grosor`, con las tres puntas.
 - **Tests:** grupos `grosor` y `grafito`; puntas y Grafito van también en la pieza de `cinta`, `obras` y `rehacer`.
 - **No tocar sin pedirlo:** los anchos de las tres puntas, el tacto y el tinte del Grafito y la goma sobre el paisaje están validados con la Wacom.
 
 ## Próximos slices (planificados, sin empezar)
-Antes, un arreglo pequeño en su propio commit: que la goma de los trazos sea igual en cada repetición (en el ROADMAP).
-
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
 - **Slice 17 («La gran ola»):** obra de prueba con Chopin, pintada por script a partir de eventos musicales en un formato propio y reutilizable.
 - **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.

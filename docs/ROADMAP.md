@@ -203,13 +203,10 @@ Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cer
 
 **Para más adelante:** que un trazo conserve al soltarlo la fuerza con la que se pintó. Cambia el sonido validado: iría en un slice aparte, con A/B de oído.
 
-#### Pendiente, en su propio mini-commit — La goma de los trazos, igual en cada repetición
+#### La goma de los trazos, igual en cada repetición
 
-Lo que se lleva la goma en un trazo musical depende algo del ritmo de los fotogramas: al volver a ver, un corte puede salir un punto (8 px) más largo o más corto. Medido en el Slice 16b, en 60 pasadas por punta: ninguna con la fina, 1 con la normal y 4 con la gruesa. Ya pasaba antes. El Grafito no lo tiene.
-- **Causa:** el ancho junto a un corte se rehace una vez por fotograma, en `tidy()`, y de él depende lo que toca la muestra siguiente.
-- **Arreglo por probar:** en `cut()` de `musical_stroke.gd`, si el trazo tiene un cambio pendiente (`_reshape_due`), volver a medir los anchos antes de cortar. Algún corte en vivo puede cambiar en un punto, y esa goma está validada: probarlo con la Wacom.
-- **Cintas ya grabadas:** decidir si obliga a subir `DRAWING_VERSION`.
-- **Hecho cuando:** la misma pasada, con cualquier reparto de fotogramas, borra los mismos puntos con las tres puntas, y la pieza de los tests (`_paint_a_piece`) vuelve a borrar un trazo grueso sin que `repeticion` falle.
+**Completado.** Lo que se llevaba la goma en un trazo musical dependía del ritmo de los fotogramas, porque el ancho junto a un corte se rehacía una vez por fotograma. Ahora se mide antes de cada toque.
+- **Decidido:** `DRAWING_VERSION` sube a 2. Una cinta anterior puede repetirse con algún corte un punto (8 px) distinto; abrir la obra no cambia nada.
 
 ### Slice 17 — «La gran ola», obra de prueba
 

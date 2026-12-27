@@ -88,6 +88,7 @@ func _initialize() -> void:
 		await _check_nib_widths()
 		_check_nib_sound()
 		await _check_nib_eraser()
+		await _check_eraser_pace()
 		await _check_nib_buttons()
 		await _check_nib_look()
 	if _runs("capas"):
@@ -376,6 +377,40 @@ func _check_nib_eraser() -> void:
 		cut.append(stroke.cut(at, 12.0, false))
 		_canvas.clear()
 	_check(cut == [false, true, true] and shaded == [false, true, true], "A 32 px del eje, la goma y los matices tocan un trazo ancho y no uno fino %s %s" % [cut, shaded])
+
+
+## Las mismas pasadas de goma, y un matiz después, con los fotogramas repartidos de otra manera: se llevan los mismos puntos.
+func _check_eraser_pace() -> void:
+	await _start_blank()
+	const PASSES := 60
+	var random := RandomNumberGenerator.new()
+	for ink: bool in [false, true]:
+		_painting().background.show_paper(Papers.SHEET if ink else Papers.STARS, 0, Vector2.ZERO, true)
+		var different := PackedInt32Array([0, 0, 0])
+		var cuts := 0
+		for nib in 3:
+			for i in PASSES:
+				var left := []
+				for pace: int in [1, 2, 5, 1000]: # Muestras del lápiz en cada fotograma
+					random.seed = i
+					var stroke := _stroke_with(nib, i % 4, func(t: float) -> float: return 0.3 + 0.6 * absf(sin(i + 5.0 * t)))
+					for turn in 2: # La segunda pasa junto a los cortes de la primera
+						var from := Vector2(random.randf_range(150, 990), random.randf_range(180, 260))
+						var to := Vector2(from.x + random.randf_range(-160, 160), random.randf_range(340, 420))
+						var radius := random.randf_range(9, 26)
+						_painting().begin_erase(from, radius, false)
+						for k in range(1, 25):
+							_painting().erase_to(from.lerp(to, k / 24.0), radius)
+							if k % pace == 0:
+								_painting().tidy()
+						_painting().end_erase()
+						stroke.paint_shade(turn, from.lerp(to, 0.5) + Vector2(20, 0), 24.0, 0.8, ink)
+					left.append([stroke.gone, stroke.shades])
+					cuts += int(stroke.gone.has(1))
+					_canvas.clear()
+				different[nib] += int(left.any(func(other: Array) -> bool: return other != left[0]))
+		_check(cuts > 6 * PASSES and different == PackedInt32Array([0, 0, 0]), "La goma borra lo mismo vayan como vayan los fotogramas, %s (distintas de %d: fina, normal y gruesa, %s)" % ["en papel" if ink else "de noche", PASSES, different])
+	_painting().background.show_paper(_brasas().paper, 0, Vector2.ZERO, true)
 
 
 func _check_nib_buttons() -> void:
@@ -5057,8 +5092,7 @@ func _paint_a_piece() -> void:
 		_button(to, false)
 		_audio.beat += 1.0
 		await _frames(1)
-	# La gruesa, en uno que no se borra: lo que se lleva la goma depende algo de los fotogramas, y más cuanto más ancho.
-	_canvas._nibs = [Brushes.Nib.NORMAL, Brushes.Nib.THICK, Brushes.Nib.FINE, Brushes.Nib.NORMAL] as Array[Brushes.Nib]
+	_canvas._nibs = [Brushes.Nib.THICK, Brushes.Nib.NORMAL, Brushes.Nib.FINE, Brushes.Nib.NORMAL] as Array[Brushes.Nib] # La goma corta el grueso
 	await _pick(0)
 	await draw.call(Vector2(150, 540), Vector2(900, 560), 0.8)
 	await _pick(3)
@@ -5592,7 +5626,7 @@ func _check_open_work() -> void:
 	var opened: bool = _canvas.open_work(path)
 	var lasted := (Time.get_ticks_usec() - began) * 0.001
 	_check(opened, "Una obra guardada se abre (%.0f ms)" % lasted)
-	_check(_painting().strokes.map(func(stroke: MusicalStroke) -> int: return stroke.nib) == [Brushes.Nib.NORMAL, Brushes.Nib.FINE, Brushes.Nib.FINE, Brushes.Nib.THICK], "  con la punta de cada trazo")
+	_check(_painting().strokes.map(func(stroke: MusicalStroke) -> int: return stroke.nib) == [Brushes.Nib.THICK, Brushes.Nib.FINE, Brushes.Nib.FINE, Brushes.Nib.NORMAL], "  con la punta de cada trazo")
 	_check(_same_look(made, _final_look()), "  igual, dato a dato: trazos, cortes, matices, copias, paisaje y capas (%d partes)" % made.size())
 	_check(_asked_of_engine() == asked, "  y el motor recibe las mismas capas (%d)" % asked.size())
 	_check(not _audio.playing and _canvas._waiting and _audio.variation_seed == 7 and _canvas.tape.seed_value == 7, "  en silencio, con su semilla")
