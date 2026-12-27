@@ -415,6 +415,6 @@ En una pieza con tramos (`play`), pintar a mano con arpa o celesta suelta a ese 
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Obras en ventanas de otro tamaño:** hoy una obra se abre a su tamaño, en la esquina. Detalle en `docs/ROADMAP.md`.
+- **Slice 18, obras en ventanas de otro tamaño:** el siguiente. Diseño cerrado y aprobado en `docs/ROADMAP.md`, sin empezar.
 - **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

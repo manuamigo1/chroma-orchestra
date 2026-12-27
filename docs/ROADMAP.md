@@ -265,6 +265,34 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
   - **Generativo:** otras obras, como Van Gogh con Beethoven, podrán ir sin partitura. La posición real de los trazos en el cuadro decide lo que suena sobre los acordes de la obra.
 - **Si convence, para las demás (propuesta, sin decidir):** «La noche estrellada» con el Claro de luna de Beethoven, los nenúfares de Monet con el preludio en do de Bach, y un jardín con el canon de Pachelbel. Irían en la última hoja del cuaderno, con su autor en lugar del día, sin poder arrancarse, y pintar encima guardaría una copia.
 
+### Slice 18 — Obras en ventanas de otro tamaño
+
+Diseño cerrado y aprobado (2026-12-27), sin empezar. Solo Godot. Hoy el lienzo y la ventana son lo mismo (`get_viewport_rect()`): una obra de 1152 x 648 se abre pegada arriba a la izquierda en una ventana mayor y se corta en una menor.
+
+- **Idea:** separar dos cosas.
+  - **`canvas`:** el tamaño propio de la obra. Se fija con el primer gesto y no cambia. Trazos, simetría, paisaje, goma, cinta y archivo siguen en estas unidades. Con el lienzo vacío y nada que deshacer ni rehacer, sigue a la ventana, como ahora.
+  - **`view`:** lo que se ve en la ventana, en unidades de la obra, con los márgenes: puede haber coordenadas negativas o mayores que `canvas`.
+- **Encaje:** escala uniforme `min(ventana / (canvas + room))`, centrada. Sin nada en los márgenes es `min(win_w / work_w, win_h / work_h)`. A escala 1, la transformación es la identidad exacta y todo queda como antes.
+  - Un solo `canvas_transform` en cada `Viewport` mueve a la vez trazos, cursor y guías. No afecta a los `CanvasLayer`: ni la barra ni los paneles escalan.
+  - La misma cuenta, a partir del `get_visible_rect()` de su `Viewport`, sirve para el lienzo vivo, «Volver a ver», el vídeo y la hoja de noche.
+- **Fondo:** llena toda la `view`, sin bandas, con el mecanismo que ya usa el vídeo (`_detail`, píxeles por unidad). El grano escala con la obra. Se recompone para la ventana: en Colinas, el horizonte puede correrse un poco respecto a lo pintado si cambia la proporción. El origen de las transiciones llega de la barra en píxeles de ventana, y hay que pasarlo a unidades de la obra también en la cinta.
+- **Entrada:** `stylus_input.gd` no se toca. `main_canvas.gd` convierte posición y velocidad a unidades de la obra, sin recortar: no hay muros en los márgenes.
+- **Sonido:** a `dsp_core` no llegan coordenadas, sino paneo, registro y motivo, ya acotados. Se asegura con tests en los márgenes. No se acota punto a punto: cambiaría obras ya grabadas con puntos fuera de la ventana.
+- **`room`, lo pintado en los márgenes:** cada trazo o forma que se sale de `canvas` guarda cuánto margen necesita, contando las copias que se veían y nada que no se viera. Es opcional en el archivo, como `free`. El de la obra es el mayor de los que siguen vivos, e **igual a ambos lados**.
+  - Al ser simétrico, el centro no se mueve, la vista no salta mientras se pinta y los ejes de la simetría siguen en su sitio.
+  - Al reabrir en otra pantalla se encaja `canvas + room`: nada se recorta, y la obra se ve algo más pequeña. Si se deshace o se borra entero, el margen desaparece.
+  - No vale deducirlo de los puntos: las obras antiguas pueden tener puntos o copias a 8x fuera de la ventana que nunca se vieron.
+- **Goma, puntas, matices y empuje:** miden en unidades de la obra. Crecen o encogen en pantalla con ella, y el cursor marca justo lo que borra.
+- **Simetría:** el centro es siempre el de `canvas`, que coincide con el de la ventana. Las guías llegan hasta los márgenes.
+- **Paisaje y Grafito:** la geometría no depende de la ventana; si no, la goma no se llevaría lo mismo en cada repetición. Solo `area()` se recorta a la `view`. Las colinas ganan un faldón aparte, siempre el mismo, para llegar al borde de la ventana: el contorno dentro de `canvas` no cambia. Las máscaras se rehacen al redimensionar, como ahora.
+- **«Volver a ver»:** la cinta no cambia. La repetición usa el `canvas` y el encaje del lienzo vivo, y se ajusta si la ventana cambia mientras se ve.
+- **Vídeo y miniatura:** la salida conserva siempre su formato, el que da `canvas` (el de hoy). Dentro se encaja `canvas + room` con escala uniforme y centrada, sin deformar, y el fondo llena lo que sobre. El margen pintado nunca cambia las medidas del vídeo. Sin `room`, igual que hoy.
+- **Cuaderno:** la miniatura vuela hasta el encaje real, en vez de recortarse para llenar la pantalla.
+- **Versiones:** no suben `FORMAT`, `DRAWING_VERSION` ni `kSoundVersion`. La cabecera guarda `canvas` desde el Slice 15. `gran_ola.chroma-obra` no se rehace. Una obra que ya se volvió a guardar pegada a la esquina de una ventana mayor se abrirá así: es el tamaño que quedó escrito.
+- **Riesgo:** en ventanas mucho menores que la obra, los trazos finos podrían verse rotos. Mirarlo con capturas.
+- **Archivos:** `painting.gd`, `canvas_background.gd`, `landscape.gd`, `land_shape.gd`, `musical_stroke.gd`, `mirror_guides.gd`, `main_canvas.gd`, `work.gd`, `snapshot.gd`, `work_keeper.gd`, `work_cover.gd`, `replay.gd`, `film.gd` y `notebook.gd`. No cambian `reel.gd`, `dsp_core` ni el puente.
+- **Tests:** grupo nuevo `ventana`, con ventanas mayor, menor, 4:3 y ultrapanorámica: márgenes, guardar y reabrir, goma, 8x, colinas, repetición, medidas del vídeo y redimensionado en vivo. Después, todos los grupos, con GPU los de siempre, y `video_check.gd`. En `rehacer`, la comprobación de la colina en otra ventana (`land.resize`) hay que adaptarla.
+
 ## Futuro, a discutir
 
 Nada de esto está decidido. Se habla antes de planificarlo.
@@ -275,7 +303,6 @@ Nada de esto está decidido. Se habla antes de planificarlo.
 
 ## Ideas sin slice asignado
 
-- **Obras en ventanas de otro tamaño:** el lienzo mide lo que la ventana, y una obra se abre a su tamaño, pegada arriba a la izquierda. La ola (1152 x 648) ocupa dos tercios de una ventana de 1728 x 972; en una menor, se corta. Hay que decidir si todo lienzo pasa a tener un tamaño propio que se ajusta a la pantalla, o si solo se escala al abrir una obra. Conviene antes del hito móvil, donde cada pantalla es distinta.
 - **Otras herramientas:** mover trazos ya pintados.
 - **Romper simetrías con la goma (prioridad baja):** hoy, borrar en una copia borra lo mismo en todas, también con la simetría apagada. Visto con la Wacom.
   - **Por qué:** las copias son un solo trazo, con unos solos puntos y una sola marca de borrado (`gone`).
