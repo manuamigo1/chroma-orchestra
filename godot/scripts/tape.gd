@@ -5,7 +5,8 @@ extends RefCounted
 ## El tiempo se cuenta en beats, y también corre en pausa, al paso de la escena. Con la música en marcha va siempre al
 ## mismo punto del compás que ella; así reel() puede quitar los ratos muertos por compases enteros.
 ##
-## Deshacer retira la toma de lo que se deshace. Lo que no se dibuja (niveles, fondos y escenas) no se deshace: se queda.
+## Deshacer retira la toma de lo que se deshace, y Rehacer la devuelve a su sitio con sus beats. Lo que no se dibuja
+## (niveles, fondos y escenas) no se deshace: se queda.
 
 const Reel := preload("res://scripts/reel.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
@@ -52,6 +53,7 @@ var _last := 0.0 # El reloj de la música en el paso anterior
 var _playing := false
 var _open: Take # El contacto en curso
 var _pushing: Take
+var _undone := [] # [toma, la que iba justo delante o null], por orden de deshacer
 
 
 # --- El reloj ---------------------------------------------------------------------------
@@ -110,9 +112,28 @@ func close(made: Object) -> void:
 func undo(made: Object) -> void:
 	for i in range(takes.size() - 1, -1, -1):
 		if takes[i].has_ink() and takes[i].made == made.get_instance_id():
+			_undone.append([takes[i], takes[i - 1] if i > 0 else null])
 			takes.remove_at(i)
 			changes += 1
 			return
+
+
+## Lo último que se deshizo vuelve a estar donde estaba, delante de lo que se haya cambiado entretanto.
+func redo(made: Object) -> void:
+	if _undone.is_empty() or _undone[-1][0].made != made.get_instance_id():
+		return
+	var back: Array = _undone.pop_back()
+	takes.insert(takes.find(back[1]) + 1, back[0])
+	changes += 1
+
+
+func forget_undone() -> void:
+	_undone.clear()
+
+
+## Lo próximo que devuelve Rehacer es la papelera.
+func redoes_wipe() -> bool:
+	return not _undone.is_empty() and _undone[-1][0].kind == Kind.WIPE
 
 
 ## En cada paso, mientras el lápiz empuja.
@@ -192,6 +213,7 @@ func finished_takes() -> Array[Take]:
 func resume(recorded: Array[Take], seed_: int, scene_bpm: float) -> void:
 	_open = null
 	_pushing = null
+	forget_undone()
 	takes = recorded
 	seed_value = seed_
 	bpm = scene_bpm
@@ -205,6 +227,7 @@ func resume(recorded: Array[Take], seed_: int, scene_bpm: float) -> void:
 func forget_drawing() -> void:
 	_open = null
 	_pushing = null
+	forget_undone()
 	takes = takes.filter(func(take: Take) -> bool: return take.is_setting())
 
 
@@ -232,11 +255,13 @@ func _keep(take: Take, pos: Vector2, pressure: float, extra: float) -> void:
 	take.extras.append(extra)
 
 
-## Un arrastre son docenas de cambios: se queda el último. Lo que haya antes de un gesto no se toca.
+## Un arrastre son docenas de cambios: se queda el último. Lo que haya antes de un gesto no se toca, tampoco si está deshecho:
+## puede volver.
 func _replace(kind: Kind, same: Callable) -> void:
 	for i in range(takes.size() - 1, -1, -1):
 		var take := takes[i]
-		if not take.is_setting() or beat - take.start > SAME_DRAG:
+		if (not take.is_setting() or beat - take.start > SAME_DRAG
+				or _undone.any(func(back: Array) -> bool: return back[1] == take)):
 			return
 		if take.kind == kind and same.call(take.settings):
 			takes.remove_at(i)

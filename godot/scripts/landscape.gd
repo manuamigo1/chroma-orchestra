@@ -75,7 +75,7 @@ func resize(size: Vector2, detail := 1.0) -> void:
 		stage.size_2d_override_stretch = true
 	_live_mask.size = (size * detail * MASK_DETAIL).ceil()
 	_live_node.scale = Vector2.ONE * detail * MASK_DETAIL
-	for shape in shapes:
+	for shape: LandShape in _masks.keys(): # También las borradas, que pueden volver
 		shape.fit(size)
 		_make_mask(shape)
 	_repaint_in = 2

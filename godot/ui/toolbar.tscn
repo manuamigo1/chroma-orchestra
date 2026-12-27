@@ -42,21 +42,21 @@ icon_kind = 16
 
 [node name="PlayButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 script = ExtResource("2")
 icon_kind = 0
 
 [node name="ReplayButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 script = ExtResource("2")
 icon_kind = 30
 
 [node name="SoundButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -64,22 +64,22 @@ icon_kind = 17
 
 [node name="BalanceButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
 icon_kind = 27
 
 [node name="Separator1" type="Control" parent="Row"]
-custom_minimum_size = Vector2(13, 26)
+custom_minimum_size = Vector2(9, 26)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 
 [node name="Line" type="ColorRect" parent="Row/Separator1" groups=["pencil"]]
 layout_mode = 0
-offset_left = 6.0
-offset_right = 8.0
+offset_left = 4.0
+offset_right = 6.0
 offset_bottom = 26.0
 mouse_filter = 2
 
@@ -117,21 +117,21 @@ theme_override_fonts/font = SubResource("Bold")
 theme_override_font_sizes/font_size = 13
 
 [node name="Separator2" type="Control" parent="Row"]
-custom_minimum_size = Vector2(13, 26)
+custom_minimum_size = Vector2(9, 26)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 
 [node name="Line" type="ColorRect" parent="Row/Separator2" groups=["pencil"]]
 layout_mode = 0
-offset_left = 6.0
-offset_right = 8.0
+offset_left = 4.0
+offset_right = 6.0
 offset_bottom = 26.0
 mouse_filter = 2
 
 [node name="LandButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -139,7 +139,7 @@ icon_kind = 2
 
 [node name="PaperButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -147,28 +147,28 @@ icon_kind = 3
 
 [node name="MirrorButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
 icon_kind = 22
 
 [node name="Separator3" type="Control" parent="Row"]
-custom_minimum_size = Vector2(13, 26)
+custom_minimum_size = Vector2(9, 26)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 
 [node name="Line" type="ColorRect" parent="Row/Separator3" groups=["pencil"]]
 layout_mode = 0
-offset_left = 6.0
-offset_right = 8.0
+offset_left = 4.0
+offset_right = 6.0
 offset_bottom = 26.0
 mouse_filter = 2
 
 [node name="ModeButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -176,7 +176,7 @@ icon_kind = 13
 
 [node name="ShadesButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -184,7 +184,7 @@ icon_kind = 14
 
 [node name="TouchButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -192,21 +192,21 @@ icon_kind = 15
 button_pressed = true
 
 [node name="Separator4" type="Control" parent="Row"]
-custom_minimum_size = Vector2(13, 26)
+custom_minimum_size = Vector2(9, 26)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 
 [node name="Line" type="ColorRect" parent="Row/Separator4" groups=["pencil"]]
 layout_mode = 0
-offset_left = 6.0
-offset_right = 8.0
+offset_left = 4.0
+offset_right = 6.0
 offset_bottom = 26.0
 mouse_filter = 2
 
 [node name="EraseButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 toggle_mode = true
 script = ExtResource("2")
@@ -214,28 +214,35 @@ icon_kind = 4
 
 [node name="UndoButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 script = ExtResource("2")
 icon_kind = 5
 
+[node name="RedoButton" type="Button" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 42)
+layout_mode = 2
+script = ExtResource("2")
+icon_kind = 33
+
 [node name="ClearButton" type="Button" parent="Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(42, 42)
+custom_minimum_size = Vector2(40, 42)
 layout_mode = 2
 script = ExtResource("2")
 icon_kind = 6
 
 [node name="Separator5" type="Control" parent="Row"]
-custom_minimum_size = Vector2(13, 26)
+custom_minimum_size = Vector2(9, 26)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 
 [node name="Line" type="ColorRect" parent="Row/Separator5" groups=["pencil"]]
 layout_mode = 0
-offset_left = 6.0
-offset_right = 8.0
+offset_left = 4.0
+offset_right = 6.0
 offset_bottom = 26.0
 mouse_filter = 2
 

@@ -127,6 +127,7 @@ func _ready() -> void:
 	_toolbar.erase_pressed.connect(func() -> void:
 			_set_mode(Mode.PAINT if _mode == Mode.ERASE else Mode.ERASE))
 	_toolbar.undo_pressed.connect(undo)
+	_toolbar.redo_pressed.connect(redo)
 	_toolbar.clear_pressed.connect(wipe)
 	_toolbar.play_pressed.connect(toggle_playing)
 	_toolbar.replay_pressed.connect(_open_replay)
@@ -492,7 +493,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_space_held = event.pressed
 		_mode_changed()
 	elif event.keycode == KEY_Z and event.pressed and event.is_command_or_control_pressed():
-		undo()
+		if event.shift_pressed:
+			redo()
+		else:
+			undo()
+	elif event.keycode == KEY_Y and event.pressed and event.is_command_or_control_pressed():
+		redo()
 	elif event.keycode == KEY_M and event.pressed:
 		_next_mirror()
 
@@ -732,6 +738,12 @@ func undo() -> void:
 	_painting.undo()
 
 
+func redo() -> void:
+	if tape.redoes_wipe():
+		_keeper.flush(false) # Como en wipe()
+	_painting.redo()
+
+
 ## La papelera: deja limpia la capa en la que se está o, si ya lo está, la otra. Es una pasada de goma que se lo lleva
 ## todo, así que Deshacer lo devuelve de una vez.
 func wipe() -> void:
@@ -768,7 +780,7 @@ func _show_count() -> void:
 	else:
 		_toolbar.show_stroke_count(_painting.strokes.size(), Painting.MAX_STROKES,
 				_painting.pool.layers.size(), Painting.LayerPool.MAX_LAYERS)
-	_toolbar.show_can_undo(not _painting.history.is_empty(), not _painting.is_blank())
+	_toolbar.show_can_undo(not _painting.history.is_empty(), not _painting.undone.is_empty(), not _painting.is_blank())
 
 
 # --- Escenas ----------------------------------------------------------------------

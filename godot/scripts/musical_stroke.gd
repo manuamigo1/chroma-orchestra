@@ -359,9 +359,9 @@ func fade_out() -> void:
 	_fade.tween_callback(queue_free)
 
 
-## Se apaga, pero se guarda por si Deshacer lo recupera.
-func erase() -> void:
-	_fade_to(0.0, ERASE_TIME)
+## Se apaga, pero se guarda por si Deshacer o Rehacer lo recuperan.
+func erase(time := ERASE_TIME) -> void:
+	_fade_to(0.0, time)
 	_fade.tween_callback(hide)
 
 

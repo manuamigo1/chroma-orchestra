@@ -16,6 +16,7 @@ signal shades_pressed
 signal shade_selected(kind: int)
 signal erase_pressed
 signal undo_pressed
+signal redo_pressed
 signal clear_pressed
 signal play_pressed
 signal replay_pressed
@@ -69,6 +70,7 @@ const RECOLOR_TIME := 0.5
 @onready var _shades_button: IconButton = %ShadesButton
 @onready var _erase_button: IconButton = %EraseButton
 @onready var _undo_button: IconButton = %UndoButton
+@onready var _redo_button: IconButton = %RedoButton
 @onready var _clear_button: IconButton = %ClearButton
 @onready var _play_button: IconButton = %PlayButton
 @onready var _replay_button: IconButton = %ReplayButton
@@ -118,6 +120,7 @@ func _ready() -> void:
 	_shades_button.pressed.connect(shades_pressed.emit)
 	_erase_button.pressed.connect(erase_pressed.emit)
 	_undo_button.pressed.connect(undo_pressed.emit)
+	_redo_button.pressed.connect(redo_pressed.emit)
 	_clear_button.pressed.connect(clear_pressed.emit)
 	_play_button.pressed.connect(play_pressed.emit)
 	_replay_button.pressed.connect(replay_pressed.emit)
@@ -131,6 +134,7 @@ func _ready() -> void:
 	_explain(_balance_button, "Equilibrio", "da más o menos voz a cada instrumento, o guarda tu música")
 	_explain(_replay_button, "Volver a ver", "tu pieza se pinta sola, con su música; ahí se guarda en vídeo")
 	_explain(_undo_button, "Deshacer", "vuelve un paso atrás, también después de Limpiar")
+	_explain(_redo_button, "Rehacer", "devuelve lo que acabas de deshacer")
 	_explain(_scenes_button, "Biomas", "toca la criatura activa para otra melodía")
 	_explain_touch(true)
 	show_mode(Mode.PAINT)
@@ -418,8 +422,9 @@ func show_shape_count(count: int, maximum: int) -> void:
 	_explain(_count_label, "Paisaje", "las formas no suenan. Caben %d" % maximum)
 
 
-func show_can_undo(can_undo: bool, can_clear: bool) -> void:
+func show_can_undo(can_undo: bool, can_redo: bool, can_clear: bool) -> void:
 	_undo_button.disabled = not can_undo
+	_redo_button.disabled = not can_redo
 	_clear_button.disabled = not can_clear
 
 

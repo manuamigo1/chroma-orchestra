@@ -39,7 +39,7 @@ const Work := preload("res://scripts/work.gd")
 const Notebook := preload("res://ui/notebook.gd")
 
 const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "arranque", "equilibrio", "cinta", "repeticion", "obras", "cuaderno", "coste"]
+		"fondos", "papel", "paisaje", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -155,12 +155,20 @@ func _initialize() -> void:
 		await _check_replay()
 		await _check_film()
 	if _runs("obras"):
+		await _start_blank()
 		await _check_autosave()
 		await _check_open_work()
 		await _check_pages()
 		if DisplayServer.get_name() != "headless":
 			await _check_cover()
 		_check_broken_works()
+	if _runs("rehacer"):
+		await _check_redo_steps()
+		await _check_redo_sound()
+		await _check_redo_forgets()
+		await _check_redo_tape()
+		await _check_redo_works()
+		await _check_redo_buttons()
 	if _runs("cuaderno"):
 		_check_days()
 		_check_throwing_away()
@@ -1815,7 +1823,10 @@ func _check_eraser() -> void:
 		_key(KEY_Z, true, true)
 	_check(_painting().strokes.is_empty() and _audio.layers.is_empty() and _ui("UndoButton").disabled, "  y por ultimo quita los tres, sin restos")
 	await _seconds(0.5)
-	_check(_painting().get_node("Strokes").get_child_count() == 0 and _painting().sent_shapes.is_empty() and _painting().sent_masks.is_empty(), "  ni en memoria")
+	_check(_hidden() == _nodes() and _painting().sent_shapes.is_empty() and _painting().sent_masks.is_empty(), "  ni a la vista ni en el motor: solo los que esperan a Rehacer (%d)" % _nodes())
+	_painting().forget_undone()
+	await _seconds(0.5)
+	_check(_nodes() == 0, "  y al soltarlos, ni en memoria")
 
 	# Limpiar es una pasada más.
 	for i in 3:
@@ -3650,7 +3661,7 @@ func _check_hints() -> void:
 			plain = plain and word not in bar.hint_of(control)[1]
 		plain = plain and control.tooltip_text.is_empty()
 	_canvas._set_land(false)
-	_check(told == bar._hints.size() and told == 28 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
+	_check(told == bar._hints.size() and told == 29 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
 	_check(short and plain, "  breves y sin tecnicismos")
 	_hover(_ui("EraseButton"))
 	await _seconds(0.5)
@@ -4060,8 +4071,9 @@ func _motion(pos: Vector2, pressure: float, mask := MOUSE_BUTTON_MASK_LEFT, inve
 	root.push_input(event, true)
 
 
-func _key(code: Key, pressed: bool, ctrl := false) -> void:
+func _key(code: Key, pressed: bool, ctrl := false, shift := false) -> void:
 	var event := InputEventKey.new()
+	event.shift_pressed = shift
 	event.keycode = code
 	event.pressed = pressed
 	event.ctrl_pressed = ctrl
@@ -4093,6 +4105,373 @@ func _check(ok: bool, label: String) -> void:
 	print("[%s] %s" % [" OK " if ok else "FALLO", label])
 	if not ok:
 		_failures += 1
+
+
+# --- Rehacer ---------------------------------------------------------------------------
+
+
+## Lienzo en blanco, sin nada que deshacer ni rehacer ni restos de otros grupos: la semilla de siempre, y el fondo del bioma
+## puesto como lo haría la app, para que la cinta lo sepa.
+func _start_blank() -> void:
+	_canvas._set_land(false)
+	_canvas._fold = 1
+	_painting().clear(false)
+	_painting().clear(true)
+	_canvas._show_biome(_brasas(), Vector2.ZERO, true)
+	_audio.set_variation_seed(7)
+	_canvas.tape.seed_value = 7
+	_canvas._playing = true
+	_canvas._waiting = false
+	_audio.set_playing(true)
+	await _seconds(0.4)
+	_canvas._show_count()
+	_check(_nodes() == 0 and _painting().history.is_empty() and _painting().undone.is_empty(), "En blanco")
+
+
+## La obra y lo que tiene pedido el motor. Las capas no tienen orden: aquí van por su sitio en el motor.
+func _state() -> Array:
+	var pool := _painting().pool
+	pool.layers.sort_custom(func(a: AudioLayer, b: AudioLayer) -> bool: return a.id < b.id)
+	return bytes_to_var(var_to_bytes([_look_of(_painting(), false), _asked_of_engine()]))
+
+
+## Los trazos que hay en el árbol, a la vista o no.
+func _nodes() -> int:
+	return _painting().get_node("Strokes").get_child_count()
+
+
+func _hidden() -> int:
+	return _painting().get_node("Strokes").get_children().filter(func(stroke: MusicalStroke) -> bool: return not stroke.visible).size()
+
+
+## Deshace todo paso a paso y lo rehace: en cada paso, lo mismo que había al bajar.
+func _down_and_up(label: String) -> void:
+	var depth := _painting().history.size()
+	var states := []
+	for i in depth:
+		states.append(_state())
+		_canvas.undo()
+		if i % 3 == 0: # Unas veces da tiempo a que se rehaga la malla y otras no
+			await _frames(1)
+	_check(_painting().is_blank() and _painting().undone.size() == depth and _audio.layers.is_empty() and _painting().pool.layers.is_empty(),
+			"%s: deshecho del todo no queda nada, ni una capa en el motor (%d pasos)" % [label, depth])
+	var wrong := 0
+	for i in range(depth - 1, -1, -1):
+		_canvas.redo()
+		if i % 4 == 0:
+			await _frames(1)
+		var now := _state()
+		if now[1] != states[i][1] or not _same_look(states[i][0], now[0]):
+			wrong += 1
+	_check(wrong == 0 and _painting().undone.is_empty(), "  y rehecho, cada paso es identico, tambien para el motor (%d distintos)" % wrong)
+
+
+func _check_redo_steps() -> void:
+	await _start_blank()
+	_audio.beat = 0.0
+	await _frames(2)
+	await _paint_a_piece()
+	await _frames(2)
+	_check(_painting().undone.is_empty(), "Lo deshecho antes de seguir pintando ya no se puede rehacer")
+	var kinds := {}
+	for entry: Object in _painting().history:
+		kinds["trazo" if entry is MusicalStroke else "forma" if entry is LandShape else "goma" if entry is Painting.Erasure else "matiz"] = true
+	_check(kinds.size() == 4, "Una pieza con trazos, paisaje, goma y matices")
+	await _down_and_up("La pieza")
+	var takes: Array = _canvas.tape.takes.duplicate()
+	var made := _look_of(_painting(), false)
+	while not _painting().history.is_empty():
+		_canvas.undo()
+	while not _painting().undone.is_empty():
+		_canvas.redo()
+	_check(_canvas.tape.takes == takes, "La cinta queda igual, toma a toma y en su orden")
+	_check(_same_look(made, _replay(_canvas.tape.reel({0: 64.0}))[-1]), "  y volver a verla da el mismo dibujo")
+
+	# Un trazo borrado entero, la papelera de las dos capas y algo encima.
+	await _pick(4)
+	_line(Vector2(700, 80), Vector2(760, 90), 0.4, 6)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(690, 80), Vector2(780, 90), 0.99, 10)
+	await _click(_ui("EraseButton"))
+	_check(_painting().history[-1] is Painting.Erasure and _painting().history[-1].strokes.size() == 1, "Un trazo borrado entero")
+	_canvas.wipe()
+	_canvas.wipe()
+	_line(Vector2(200, 300), Vector2(800, 330), 0.6)
+	await _down_and_up("Con la papelera")
+	await _seconds(0.5)
+	_check(_painting().strokes.size() == 1 and _painting().strokes[0].visible and _painting().strokes[0]._brightness == 1.0 and _hidden() == _nodes() - 1,
+			"  y al final solo se ve lo ultimo")
+
+
+## Lo deshecho espera callado, sin capa.
+func _check_redo_sound() -> void:
+	await _start_blank()
+	var errors := _audio.errors
+	await _pick(0)
+	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+	var stroke: MusicalStroke = _painting().strokes[0]
+	var removed := _audio.removed
+	_canvas.undo()
+	_check(_audio.layers.is_empty() and _audio.removed == removed + 1 and _painting().pool.layers.is_empty(), "Deshacer un trazo apaga su capa en el motor y libera su sitio")
+	var calls := [_audio.added, _audio.touched]
+	await _seconds(0.5)
+	_check(_audio.errors == errors and _audio.layers.is_empty() and [_audio.added, _audio.touched] == calls, "  mientras espera, nadie habla de ella con el motor")
+	_check(not stroke.visible and _nodes() == 1, "  y el trazo solo es un nodo oculto")
+	_canvas.redo()
+	_check(_painting().strokes == [stroke] and _audio.layers.size() == 1 and _audio.added == calls[0] + 1, "Rehacer lo devuelve con su capa")
+	await _seconds(0.5)
+	_check(stroke.visible and stroke._brightness == 1.0, "  y vuelve a verse")
+
+	# Dos en la misma capa: se va solo uno.
+	_line(Vector2(210, 230), Vector2(690, 250), 0.6)
+	var full: float = _audio.layers.values()[0].density
+	_canvas.undo()
+	_check(_audio.layers.size() == 1 and _audio.layers.values()[0].density < full, "Si compartia capa, sigue el otro, con menos densidad")
+	_canvas.redo()
+	_check(_audio.layers.size() == 1 and _audio.layers.values()[0].density == full, "  y al rehacerlo vuelve a florecer")
+
+	# Con todo ocupado y luego deshecho, las doce capas quedan libres.
+	for role in 5:
+		await _pick(role)
+		for x: float in [120.0, 560.0, 1000.0]:
+			_line(Vector2(x, 60 + 110 * role), Vector2(x + 90, 70 + 110 * role), 0.6, 8)
+	var busy := _audio.layers.size()
+	while not _painting().history.is_empty():
+		_canvas.undo()
+	_check(busy == 12 and _audio.layers.is_empty(), "Doce capas deshechas dejan las doce libres")
+	for i in 2: # El orden de siempre, tambien tras otra vuelta
+		while not _painting().undone.is_empty():
+			_canvas.redo()
+		_check(_audio.layers.size() == 12 and _painting().strokes.size() == 17, "  y vuelven las doce")
+		while i == 0 and not _painting().history.is_empty():
+			_canvas.undo()
+
+	# Los colores, los de ahora.
+	_canvas.undo()
+	stroke = _painting().undone[-1].entry
+	var other: SceneLibrary.Biome = _canvas._biomes.values().filter(func(biome: SceneLibrary.Biome) -> bool: return biome != _brasas())[0]
+	_canvas._dress(other, Vector2.ZERO)
+	_canvas.redo()
+	_check(stroke._flame == other.palette[stroke.pigment] and stroke._pigment == other.ink[stroke.pigment], "Rehecho tras cambiar de bioma, lleva los colores nuevos")
+	_check(_audio.errors == errors, "  y ninguna orden invalida")
+
+
+## Cuándo se suelta lo deshecho, y que no quede nada.
+func _check_redo_forgets() -> void:
+	await _start_blank()
+	var land: CanvasBackground.Landscape = _painting().landscape
+	var paint := func() -> void:
+			await _pick(1)
+			_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+			_line(Vector2(200, 420), Vector2(700, 440), 0.6)
+			_canvas._set_land(true)
+			_line(Vector2(300, 320), Vector2(700, 330), 0.6)
+			_line(Vector2(300, 520), Vector2(700, 530), 0.6)
+			_canvas._set_land(false)
+	await paint.call()
+	_canvas.undo()
+	_canvas.undo()
+	_canvas.undo()
+	_check(_painting().undone.size() == 3 and _painting().strokes.size() == 1 and land.shapes.is_empty() and land._masks.size() == 2, "Tres pasos deshechos, a la espera")
+
+	_button(Vector2(900, 300), true)
+	_motion(Vector2(906, 300), 0.5)
+	_button(Vector2(906, 300), false)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(900, 100), Vector2(1000, 120), 0.4, 10)
+	await _click(_ui("EraseButton"))
+	await _click(_ui("ModeButton"))
+	_line(Vector2(300, 205), Vector2(340, 240), 0.8, 10)
+	await _frames(2)
+	await _click(_ui("ModeButton"))
+	_balance().level_changed.emit(1, 0.7)
+	_balance().level_changed.emit(1, 1.0)
+	_canvas._change_paper(Papers.GARDEN, 0, Vector2.ZERO)
+	await _click(_ui("MirrorButton"))
+	_canvas._fold = 1
+	_check(_painting().undone.size() == 3, "Ni un roce, ni la goma en vacio, ni empujar, ni niveles, fondo o simetria se lo llevan")
+
+	_button(Vector2(800, 300), true)
+	for x in range(810, 900, 10):
+		_motion(Vector2(x, 300), 0.6)
+	_canvas.redo()
+	_check(_painting().undone.size() == 3 and _painting().drawing != null, "Con un trazo a medias, Rehacer no hace nada")
+	_canvas.undo()
+	_button(Vector2(900, 300), false)
+	_check(_painting().undone.size() == 3 and _painting().drawing == null and _painting().strokes.size() == 1, "  y Deshacer retira solo ese, que no cuenta")
+
+	var news := {
+		"un trazo": func() -> void: _line(Vector2(800, 100), Vector2(1000, 120), 0.6),
+		"una forma": func() -> void:
+			_canvas._set_land(true)
+			_line(Vector2(800, 100), Vector2(1000, 120), 0.6)
+			_canvas._set_land(false),
+		"la goma": func() -> void:
+			await _click(_ui("EraseButton"))
+			_line(Vector2(440, 150), Vector2(440, 270), 0.4, 10)
+			await _click(_ui("EraseButton")),
+		"un matiz": func() -> void:
+			_canvas._set_shades(true)
+			_line(Vector2(300, 205), Vector2(500, 210), 0.8, 10)
+			_canvas._set_shades(false),
+		"la papelera": func() -> void: _canvas.wipe(),
+	}
+	for what: String in news:
+		await _start_blank()
+		await paint.call()
+		_canvas.undo()
+		_canvas.undo()
+		_canvas.undo()
+		await news[what].call()
+		var kept := _painting().strokes.size() + (1 if what == "la papelera" else 0) # Los borrados, que aún puede devolver Deshacer
+		await _seconds(0.4)
+		_check(_painting().undone.is_empty() and _nodes() == kept and land._masks.size() == land.shapes.size() and _canvas.tape._undone.is_empty(),
+				"Con %s se vacia la pila y se liberan sus nodos y mascaras (%d y %d)" % [what, _nodes(), land._masks.size()])
+		var state := _state()
+		_canvas.redo()
+		_check(_state() == state, "  y Rehacer ya no hace nada")
+
+	# Una forma deshecha cuando cambia el tamaño de la ventana.
+	await _start_blank()
+	_canvas._set_land(true)
+	await _click(_ui("Tools").get_child(LandShape.Tool.HILL))
+	_line(Vector2(300, 320), Vector2(700, 330), 0.6)
+	_canvas.undo()
+	land.resize(Vector2(1300, 900))
+	_canvas.redo()
+	_check(land.shapes.size() == 1 and land.shapes[0]._screen == Vector2(1300, 900), "Una colina rehecha en otra ventana llega hasta el suelo")
+	land.resize(Vector2(SIZE))
+
+
+func _check_redo_tape() -> void:
+	# Un cambio de nivel posterior no puede llevarse el que había antes de un gesto que aún puede volver.
+	var tape := _new_tape()
+	tape.advance(0.0, 1.0, true)
+	tape.set_level(1, 0.5)
+	var first := _record(tape, 1.0, 1.0, true)
+	tape.set_level(1, 0.6)
+	var second := _record(tape, 2.2, 0.5)
+	var recorded := tape.takes.duplicate()
+	tape.undo(second)
+	tape.undo(first)
+	tape.set_level(1, 0.7)
+	tape.set_level(1, 0.8)
+	var after: Tape.Take = tape.takes[-1]
+	tape.redo(first)
+	tape.redo(second)
+	_check(recorded.size() == 4 and tape.takes == recorded + [after], "Una toma rehecha vuelve a su sitio, entre los mismos niveles")
+	tape.undo(second)
+	tape.redo(first)
+	_check(tape.takes == recorded.slice(0, 3) + [after], "  y solo si es la ultima deshecha")
+	tape.forget_undone()
+	tape.redo(second)
+	_check(tape.takes.size() == 4, "  y no se ha soltado")
+
+	# Con otro fondo entre medias: la goma se repite con el que tenía.
+	await _start_blank()
+	_audio.beat = 0.0
+	await _frames(2)
+	await _pick(1)
+	_line(Vector2(200, 300), Vector2(700, 340), 0.6)
+	_audio.beat += 1.0
+	await _frames(1)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(440, 250), Vector2(440, 390), 0.4, 10)
+	await _click(_ui("EraseButton"))
+	_canvas.undo()
+	_audio.beat += 1.0
+	await _frames(1)
+	_canvas._change_paper(Papers.GARDEN, 0, Vector2(300, 300))
+	_canvas.redo()
+	_audio.beat += 1.0
+	await _frames(1)
+	_check(_same_look(_look_of(_painting(), false), _replay(_canvas.tape.reel({0: 64.0}))[-1]), "Rehecho con otro fondo, volver a verla da lo mismo")
+
+
+func _check_redo_works() -> void:
+	await _start_blank()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	await _pick(0)
+	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+	_keeper().flush(true)
+	var first := _keeper()._path
+	_canvas.wipe()
+	_line(Vector2(200, 500), Vector2(700, 520), 0.6)
+	_line(Vector2(200, 100), Vector2(700, 120), 0.6)
+	_keeper().flush(true)
+	var second := _keeper()._path
+	for i in 3:
+		_canvas.undo()
+	_keeper().flush(true)
+	_check(_keeper()._path == first and _painting().undone.size() == 3, "Deshecha la papelera, vuelve la primera obra")
+	_line_level(0.6)
+	_canvas.redo()
+	_keeper().flush(true)
+	_check(_painting().is_blank() and (WorkFile.read(first) as WorkFile).state.strokes.size() == 1 and is_equal_approx((WorkFile.read(first) as WorkFile).state.levels[0], 0.6),
+			"Rehacer la papelera no toca la obra guardada, que conserva lo ultimo que se le hizo")
+	_canvas.redo()
+	_canvas.redo()
+	_keeper().flush(true)
+	_check(_files().size() == 2 and _keeper()._path == second and (WorkFile.read(second) as WorkFile).state.strokes.size() == 2, "  y lo de despues sigue en su archivo")
+
+	# Cambiar de obra.
+	_canvas.undo()
+	_keeper().flush(true)
+	_check(_painting().undone.size() == 1 and _canvas.open_work(first) and _painting().undone.is_empty() and _canvas.tape._undone.is_empty(), "Abrir otra obra vacia la pila")
+	await _seconds(0.4)
+	_check(_nodes() == 1 and _painting().strokes.size() == 1, "  sin dejar nodos ocultos (%d)" % _nodes())
+	_line(Vector2(300, 400), Vector2(800, 420), 0.6)
+	_canvas.undo()
+	_check(_painting().undone.size() == 1 and _canvas._start_anew() and _painting().undone.is_empty(), "Un lienzo nuevo desde la portada, tambien")
+	await _seconds(0.4)
+	_check(_nodes() == 0 and _painting().is_blank() and _audio.layers.is_empty(), "  y no queda nada")
+	_keeper().folder = ""
+	_remove_works()
+	_balance().even()
+
+
+## Un cambio en Equilibrio, como si se arrastrara la mancha del cello.
+func _line_level(level: float) -> void:
+	var levels := _balance().levels.duplicate()
+	levels[0] = level
+	_balance().levels = levels
+	_balance().level_changed.emit(0, level)
+
+
+func _check_redo_buttons() -> void:
+	await _start_blank()
+	var button: IconButton = _ui("RedoButton")
+	_check(button.disabled and button.icon_kind == IconButton.Icon.REDO, "Sin nada que rehacer, el boton esta apagado")
+	await _pick(1)
+	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+	_check(button.disabled, "  tambien tras pintar")
+	await _click(_ui("UndoButton"))
+	_check(not button.disabled and _painting().strokes.is_empty(), "Tras Deshacer se enciende")
+	await _shot("80_rehacer")
+	await _click(button)
+	_check(button.disabled and _painting().strokes.size() == 1 and not _ui("UndoButton").disabled, "  y devuelve el trazo, sin pintar debajo")
+	_key(KEY_Z, true, true)
+	_check(_painting().strokes.is_empty(), "Ctrl+Z deshace")
+	_key(KEY_Z, true, true, true)
+	_check(_painting().strokes.size() == 1, "  Ctrl+Mayus+Z rehace")
+	_key(KEY_Z, true, true)
+	_key(KEY_Y, true, true)
+	_check(_painting().strokes.size() == 1 and _painting().undone.is_empty(), "  y Ctrl+Y tambien")
+	_key(KEY_Z, true, true)
+	_key(KEY_Y, true)
+	_check(_painting().strokes.is_empty(), "  pero no la Y sola")
+	var bar: Control = _canvas.get_node("%Toolbar")
+	var widest := 0.0
+	for mode in 3:
+		_canvas._set_land(mode == 1)
+		if mode == 2:
+			_canvas._set_shades(true)
+		await _frames(2)
+		widest = maxf(widest, bar.size.x)
+	_check(widest <= SIZE.x - 24, "La barra cabe en la pantalla en sus tres modos (%.0f px)" % widest)
+	_canvas._set_shades(false)
+	await _start_blank()
 
 
 # --- La cinta ------------------------------------------------------------------------

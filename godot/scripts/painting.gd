@@ -38,7 +38,7 @@ const SEE_BUDGET := 6.0 # ms por paso en dibujar los trazos de una obra recién 
 const REPLAY_CLOCK := 100.0 # s: por dónde empieza el reloj del fondo de una repetición. Siempre el mismo
 
 signal changed ## Hay otro número de trazos, de formas o de cosas que deshacer
-signal discarded(stroke: MusicalStroke) ## Se ha descartado o deshecho
+signal discarded(stroke: MusicalStroke) ## Era un roce
 signal erased_whole(at: Vector2) ## La goma se ha llevado algo entero
 
 ## Una pasada de la goma. Deshacer la revierte entera.
@@ -54,10 +54,25 @@ class Erasure:
 	func has_music() -> bool:
 		return not strokes.is_empty() or not cuts.is_empty()
 
+	## Sin nada que devolver, salvo los cortes.
+	func empty() -> void:
+		strokes.clear()
+		layers.clear()
+		places.clear()
+		turns.clear()
+		shapes.clear()
+		shape_places.clear()
+
 
 ## Una pasada de un matiz, puesto o quitado: cómo estaba antes cada trazo que toca (MusicalStroke.shades).
 class Shading:
 	var before := {}
+
+## Algo que Deshacer ha retirado. Mientras espera a Rehacer no suena ni ocupa capa: solo es un nodo oculto.
+class Undone:
+	var entry: Object ## Lo que había en el historial
+	var taken: Erasure ## Si era un trazo o una forma, con qué capa y en qué sitio devolverlo
+	var after := {} ## Si era una pasada: trazo -> cómo lo había dejado (MusicalStroke.gone o .shades)
 
 @export var stroke_material: ShaderMaterial ## De noche
 @export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela
@@ -79,6 +94,7 @@ var drawing: MusicalStroke ## El que se está pintando
 # Lo que puede revertir Deshacer: trazos, formas, y pasadas de la goma y de los matices. Un trazo borrado
 # conserva su sitio, porque la pasada que lo recupera está siempre después.
 var history := []
+var undone: Array[Undone] = [] ## Lo que puede devolver Rehacer; al final, lo primero que vuelve
 var pool := LayerPool.new()
 var sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
 var sent_masks := {} # Y de su máscara; las que faltan están enteras
@@ -329,7 +345,7 @@ func finish_drawing() -> void:
 	if landscape.sketch != null:
 		var shape := landscape.finish()
 		if shape != null:
-			history.append(shape)
+			_remember(shape)
 		_close_take(shape)
 		changed.emit()
 	if drawing == null:
@@ -344,7 +360,7 @@ func finish_drawing() -> void:
 		changed.emit()
 		return
 	strokes.append(stroke)
-	history.append(stroke)
+	_remember(stroke)
 	if stroke.layer_id < 0:
 		if tape != null:
 			tape.mark_sound()
@@ -531,7 +547,7 @@ func outline() -> Array:
 	return facts
 
 
-# --- Deshacer -----------------------------------------------------------------------------
+# --- Deshacer y rehacer ---------------------------------------------------------------------
 
 
 func undo() -> void:
@@ -539,23 +555,83 @@ func undo() -> void:
 	if is_drawing():
 		cancel_drawing()
 	elif not history.is_empty():
-		var last: Object = history.back()
+		var back := Undone.new()
+		back.entry = history.pop_back()
 		if tape != null:
-			tape.undo(last)
-		if last is Erasure:
-			history.pop_back()
-			_restore(last)
-		elif last is Shading:
-			history.pop_back()
-			_unshade(last)
-		elif last is LandShape:
-			history.pop_back()
-			landscape.remove(last)
-			landscape.forget(last)
+			tape.undo(back.entry)
+		if back.entry is Erasure:
+			for stroke: MusicalStroke in back.entry.cuts:
+				back.after[stroke] = stroke.gone
+			_restore(back.entry)
+		elif back.entry is Shading:
+			for stroke: MusicalStroke in back.entry.before:
+				back.after[stroke] = stroke.shades
+			_unshade(back.entry)
 		else:
-			strokes.erase(last)
-			discard(last)
+			back.taken = Erasure.new()
+			if back.entry is LandShape:
+				_take_shape(back.entry, back.taken)
+			else:
+				_take_stroke(back.entry, back.taken)
+				back.entry.erase(MusicalStroke.FADE_OUT_TIME)
+				_send_gestures()
+		undone.append(back)
+		if pace != MusicalStroke.Pace.LIVE: # Una repetición lo vuelve a pintar desde la cinta
+			forget_undone()
 	changed.emit()
+
+
+## Devuelve lo último que se ha deshecho, tal como estaba. Con algo a medias bajo el lápiz, nada.
+func redo() -> void:
+	if undone.is_empty() or is_drawing() or erasing or shading != null:
+		return
+	var back: Undone = undone.pop_back()
+	if tape != null:
+		tape.redo(back.entry)
+	history.append(back.entry)
+	if back.entry is Erasure:
+		_erase_again(back.entry, back.after)
+	elif back.entry is Shading:
+		for stroke: MusicalStroke in back.after:
+			stroke.show_shades(back.after[stroke])
+	else:
+		_restore(back.taken)
+	changed.emit()
+
+
+## Repite una pasada de la goma, o la papelera, que se había deshecho.
+func _erase_again(again: Erasure, after: Dictionary) -> void:
+	for stroke: MusicalStroke in after:
+		stroke.show_only(after[stroke])
+	var gone := again.strokes.duplicate()
+	var shapes := again.shapes.duplicate()
+	again.empty()
+	for stroke: MusicalStroke in gone:
+		_take_stroke(stroke, again)
+		stroke.erase()
+	for shape: LandShape in shapes:
+		_take_shape(shape, again)
+	_send_gestures()
+	_forget_oldest()
+
+
+## Lo que se hace de nuevo entra en el historial, y lo deshecho hasta ahora ya no vuelve.
+func _remember(entry: Object) -> void:
+	forget_undone()
+	history.append(entry)
+
+
+## Suelta para siempre lo que esperaba a Rehacer.
+func forget_undone() -> void:
+	for back in undone:
+		if back.taken != null:
+			for stroke in back.taken.strokes:
+				stroke.fade_out()
+			for shape in back.taken.shapes:
+				landscape.forget(shape)
+	undone.clear()
+	if tape != null:
+		tape.forget_undone()
 
 
 ## Vuelve a cuando el historial tenía `depth` cosas, sin rehacer nada: es deshacer hasta ahí.
@@ -586,8 +662,7 @@ func wipe(land: bool) -> bool:
 	if land:
 		for shape: LandShape in landscape.shapes.duplicate():
 			open_erasure()
-			erasure.shapes.append(shape)
-			erasure.shape_places.append(landscape.remove(shape))
+			_take_shape(shape, erasure)
 	else:
 		for stroke: MusicalStroke in strokes.duplicate():
 			erase_stroke(stroke)
@@ -603,6 +678,7 @@ func wipe(land: bool) -> bool:
 ## los tests para empezar de cero.
 func clear(land: bool) -> void:
 	_let_go()
+	forget_undone()
 	if land:
 		_clear_land()
 	else:
@@ -721,8 +797,7 @@ func _erase_shape(at: Vector2) -> bool:
 		return false
 	_since_shape = 0.0
 	open_erasure()
-	erasure.shapes.append(shape)
-	erasure.shape_places.append(landscape.remove(shape))
+	_take_shape(shape, erasure)
 	erased_whole.emit(at)
 	return true
 
@@ -736,19 +811,29 @@ func _erased_something() -> void:
 func open_erasure() -> void:
 	if erasure == null:
 		erasure = Erasure.new()
-		history.append(erasure)
+		_remember(erasure)
 
 
 func erase_stroke(stroke: MusicalStroke) -> void:
 	open_erasure()
+	_take_stroke(stroke, erasure)
+	stroke.erase()
+
+
+## Quita el trazo del lienzo y de su capa, que se apaga si era el último, y apunta en `into` cómo devolverlo (_restore).
+func _take_stroke(stroke: MusicalStroke, into: Erasure) -> void:
 	var layer := pool.by_id(stroke.layer_id)
-	erasure.strokes.append(stroke)
-	erasure.layers.append(layer)
-	erasure.places.append(strokes.find(stroke))
-	erasure.turns.append(layer.strokes.find(stroke) if layer != null else 0)
+	into.strokes.append(stroke)
+	into.layers.append(layer)
+	into.places.append(strokes.find(stroke))
+	into.turns.append(layer.strokes.find(stroke) if layer != null else 0)
 	strokes.erase(stroke)
 	_silence(stroke)
-	stroke.erase()
+
+
+func _take_shape(shape: LandShape, into: Erasure) -> void:
+	into.shapes.append(shape)
+	into.shape_places.append(landscape.remove(shape))
 
 
 ## Devuelve lo que borró una pasada a su sitio; los trazos, con la capa que tenían.
@@ -839,7 +924,7 @@ func shade_to(pos: Vector2, pressure: float, radius: float) -> void:
 				shading.before[stroke] = before
 	_shade_pos = pos
 	if not shading.before.is_empty() and not history.has(shading):
-		history.append(shading)
+		_remember(shading)
 		changed.emit()
 
 

@@ -158,17 +158,46 @@ Que lo pintado siga ahí mañana, sin que nadie tenga que guardarlo.
 - **Decidido:** tocar una criatura en la portada abre siempre un lienzo nuevo en blanco, sin pisar la obra anterior, que se queda guardada en el cuaderno.
 - **Decidido:** las etiquetas van todas debajo de su criatura, a la misma distancia.
 
-### Slice 16 — Dibujo (próxima sesión)
+### Slice 16 — Dibujo
 
-Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay.
+Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cerrado; solo Godot: ni `dsp_core` ni el puente cambian. Va en dos tandas.
 
-- **Rehacer:** simétrico a Deshacer, para todo lo que Deshacer devuelve: trazos, goma, matices, paisaje y papelera.
-- **Lápiz sencillo mudo:** una herramienta más en la sección sin sonido (paisaje). Un trazo limpio, sin partículas ni audio.
-- **Grosor base por trazo:** se elige antes de pintar y es independiente de la expresión. La presión y la velocidad de la Wacom siguen modulando el audio igual, con cualquier grosor.
-- **A resolver al planificarlo:**
-  - Deshacer retira la toma de la cinta; Rehacer tiene que devolverla a su sitio, para que «Volver a ver» y lo guardado sigan cuadrando.
-  - El lápiz mudo y el grosor van en el archivo de obra: al final de sus listas, sin reordenar nada, y las obras ya guardadas se tienen que abrir igual.
-  - El grosor máximo del trazo y la curva de presión están validados: el grosor de hoy es el de partida.
+#### Slice 16a — Rehacer
+
+**Implementado, pendiente de probar con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
+
+- **Decidido:** simétrico a Deshacer, para trazos, goma, matices, paisaje y papelera. Botón junto a Deshacer, Ctrl+Y y Ctrl+Mayús+Z.
+- **Decidido:** la pila se vacía cuando algo nuevo entra en el historial o al cambiar de obra; no con un roce descartado, una goma que no encuentra nada, empujar, los niveles, el fondo o el bioma.
+- **Decidido:** lo deshecho no suena ni ocupa capa mientras espera, y al vaciarse la pila se liberan sus nodos.
+
+#### Slice 16b — Grosor base y «Grafito» (próxima sesión)
+
+**Grosor base: tres puntas (fina, normal y gruesa).** La punta fija entre qué anchos se mueve la presión, y cada herramienta recuerda la suya.
+- **Decidido:** el máximo no pasa del de hoy, que está validado, y la normal es idéntica a la de hoy, bit a bit. Ancho del trazo de noche, en px, con presión 0,2, 0,5 y a fondo: fina, 7, 13 y 20; normal, 23, 53 y 88; gruesa, 55, 70 y 88. Son dos fracciones del recorrido de cada material (fina, de 0 a 0,2; normal, de 0 a 1; gruesa, de 0,5 a 1).
+- **Decidido:** la punta solo entra en `_measure()` de `musical_stroke.gd`. El audio sigue leyendo la presión sin tocar (`update_sound()`), y la carga, cuánto cubre, depende solo de ella: fina y apretada, densa y con fuerza; gruesa y suave, ancha y pálida. La goma y los matices siguen el ancho que se ve.
+- **Decidido:** la presión solo se oye mientras se pinta, como hoy; al levantar el lápiz, todos los trazos vuelven a la expresión de reposo.
+- **Interfaz:** una fila con tres muestras en la caja que abre la gota (`paint_box.gd`), cuyo tamaño en la barra dice qué punta lleva. Solo para las cuatro herramientas musicales y el Grafito.
+
+**«Grafito», el lápiz mudo:** la sexta herramienta de Paisaje, al final de `LandShape.Tool`.
+- **Decidido:** se llama «Grafito» («Lápiz» es el clarinete, y «Línea» sugiere una recta).
+- **Decidido:** escala de grosores propia y fina, para bocetar y perfilar, no la de los pinceles musicales. De partida, ancho en px del roce a fondo: fina, de 1 a 3; normal, de 1,5 a 7; gruesa, de 4 a 14. A ajustar con la Wacom.
+- Trazo seco con grano fijo, sin aguada, Bloom ni partículas. La presión decide el ancho y lo oscuro que queda; la velocidad, nada. Un toque deja un punto.
+- **Decidido:** la goma se lo lleva entero. Queda debajo de la música y admite simetría.
+- Límite propio (unas 256 líneas, por medir), aparte de las 64 formas. Se pinta como malla directa: hoy cada forma gasta su propia textura.
+- Ojo: varias cosas dan por hecho que hay cinco herramientas, o que lo que no es mancha, cielo ni hierba es un contorno relleno (`_grow()`, `_draw_one()`, `_touches_one()`, el shader y `Icon.BLOT + id` en `toolbar.gd`).
+
+**Archivo de obra:** se guardan la punta de cada trazo y la del Grafito, en el estado final y en la cinta. `FORMAT` pasa a 2; en las obras de formato 1 falta el dato y se lee como punta normal. `DRAWING_VERSION` no cambia.
+
+**Barra:** con el Rehacer del 16a, en Paisaje ocupa unos 1117 px de 1152, y el Grafito añade 40. Se oculta «Al tocar» en Paisaje, donde no hace nada.
+
+**Tests sin ventana:**
+- `grosor` (grupo nuevo): las mismas muestras con las tres puntas dan al motor las mismas órdenes, fotograma a fotograma; la normal mide lo mismo que hoy.
+- `paisaje`: el Grafito no hace ninguna llamada al puente; presión, punto suelto, goma, simetría y límite.
+- `obras` y `cinta`: guardar, abrir y repetir con puntas y Grafito, y abrir una obra de formato 1.
+- `trazos`: la barra cabe en 1152 px en sus tres modos.
+- Al final, una pasada con ventana: las puntas nuevas y el grano, en papel y de noche.
+
+**Para más adelante:** que un trazo conserve al soltarlo la fuerza con la que se pintó. Cambia el sonido validado: iría en un slice aparte, con A/B de oído.
 
 ### Slice 17 — «La gran ola», obra de prueba
 
