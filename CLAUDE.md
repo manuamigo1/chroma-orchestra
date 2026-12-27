@@ -386,12 +386,26 @@ La ola de Hokusai, pintada por script a partir de las notas del 17a: una obra co
 - **Una capa por papel escrito (`written` en `layer_pool.gd`):** el trazo se une a ella esté donde esté. Lo ponen `_follow_score()` en el lienzo vivo y `reel.gd`, que recibe las piezas en `tape.reel(beats, piezas)`.
 - **Fuera de la tira:** al abrir una obra con partitura, la pieza viste a su bioma pero no se suma a sus progresiones (`load_scenes()`).
 - **Pintor (`score_painter.gd`):** de notas y curvas guía a gestos de un solo lápiz. La altura ondula la guía y la velocidad da la presión. Sin azar: mismas notas, mismos gestos.
-- **Cuadro (`great_wave.gd`):** guías, colores, orden y niveles: 60 trazos, 8 formas y 5 capas, del beat 3 al 88. Un gesto posterior al 88 haría que la repetición durase dos vueltas.
-- **Hacerlo (`tests/great_wave_make.gd -- --out=<carpeta>`), en dos pasadas:** con `--headless`, la obra y el `.wav` (7 s); después, con ventana, la miniatura y el `.mp4` (40 s). Con ventana y `--look`, solo capturas. La obra está en `.gitignore`.
+- **Cuadro (`great_wave.gd`):** guías, colores, orden y niveles: 71 trazos, 19 formas y 5 capas, del beat 3 al 88. Un gesto posterior al 88 haría que la repetición durase dos vueltas.
+- **Hacerlo (`tests/great_wave_make.gd -- --out=<carpeta>`), en dos pasadas:** con `--headless`, la obra y el `.wav` (7 s); después, con ventana, la miniatura y el `.mp4` (40 s). Con ventana y `--look`, solo capturas. La de `out/` no se versiona; `--install` deja la buena en `godot/works/` (Slice 17c).
 - **Tests:** grupo `pieza` de `dsp_test`, `audio_bridge_check.gd`, y `pieza` y `ola` del lienzo.
+
+## Slice 17c, completado («La gran ola» en el cuaderno), probado con la Wacom
+Solo Godot. Donde contradiga al Slice 15 (sin obras, el botón del cuaderno no está), vale esto.
+- **Retoques del cuadro:** los remeros son toques sueltos de Grafito y cada garra, un trazo de lápiz; ninguno mide lo mismo (`UNEVEN`). La celesta baja de 0,6 a 0,48 en su segunda entrada (`LATER`), con un cambio de nivel que queda en la cinta (`ScorePainter.levels`).
+- **Obras de la app (`Notebook.CLASSICS`, `godot/works/`):** en la última hoja del cuaderno, detrás de las propias, con cantoneras y su título y autor en lugar del día (`title` y `author` en la cabecera). Mantener el lápiz no las despega. Se versionan: solo pueden llevar música libre de derechos.
+- **Botón del cuaderno:** está siempre; sin obras propias, con la ola en la tapa.
+- **Al abrirla (`_admire` en `main_canvas.gd`):** se ve terminada 0,9 s y empieza «Volver a ver». Si antes se apoya el lápiz o se da a Play, se queda en el lienzo. Al cerrar la tira queda el cuadro terminado, en silencio.
+- **Copia (`WorkKeeper.follow`):** una ruta `res://` no se escribe nunca. Lo primero que se pinte, borre o matice encima empieza otro archivo; empujarla o cambiarle el fondo o los niveles, no (`_lent`).
+- **Si cambia el cuadro, `kSoundVersion` o `DRAWING_VERSION`:** hay que rehacerla con las dos pasadas de `great_wave_make.gd` e `--install`. El grupo `ola` avisa si no es la que sale del código, y `cuaderno`, si es de otra versión del dibujo.
+- **Orden del paisaje (`_due` en `landscape.gd`):** una forma recién añadida se pinta un fotograma después. En el mismo salía debajo de las anteriores hasta el siguiente repintado; pasaba también con las hechas a mano. Lo vigila `paisaje`, con ventana.
+- **Al exportar la app:** `*.chroma-obra` y `*.chroma-piece` tienen que ir en el filtro de archivos incluidos; Godot no los toma por recursos.
+- **Tests:** `cuaderno`, `ola` y `paisaje`.
+- **No tocar sin pedirlo:** las garras, los remeros, el sonido de la ola, la hoja protegida y la copia están validados con la Wacom.
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 17c:** «La gran ola» en la última hoja del cuaderno, protegida. Antes, tres retoques en `great_wave.gd` (remeros, garras y segunda entrada de la celesta), anotados en `docs/ROADMAP.md`.
+- **Ajuste rápido, lo primero:** que las gotas de arpa y celesta suenen al momento al pintar sobre una copia de «La gran ola». Detalle en `docs/ROADMAP.md`.
+- **Obras en ventanas de otro tamaño:** hoy una obra se abre a su tamaño, en la esquina. Detalle en `docs/ROADMAP.md`.
 - **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

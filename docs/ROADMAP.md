@@ -251,11 +251,16 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
     - `audio_bridge_check.gd`: las 213 notas en su beat, guardar y reabrir sin perder notas ni tramos, y exportar desde la cinta.
     - Lienzo, grupo `pieza`: una sola capa por papel escrito con trazos lejanos, tras goma, Deshacer, Rehacer y reabrir; sin pieza, el reparto de siempre.
     - Lienzo, grupo `ola`: mismas notas, mismos gestos; ninguno se solapa, se sale del lienzo ni pasa del beat 88; límites de trazos y formas; y la repetición da la misma obra.
-- **17c, lo primero: tres retoques en `great_wave.gd`,** antes de meter la obra en la hoja protegida. Después, rehacer la obra, el `.wav` y el `.mp4` con `great_wave_make.gd`.
+- **17c, completado y probado con la Wacom (2026-12-27).** El resumen está en `CLAUDE.md`. Primero, tres retoques en `great_wave.gd`:
   - **Remeros (`_rowers`):** quitar la línea ondulada continua de las barcas. Dejarlas limpias o con toques sueltos.
   - **Garras (`_claws`):** suavizar el zigzag continuo, para que no parezca una sola línea mecánica antes de la espuma.
   - **Celesta:** revisar o bajar ligeramente su presencia en la segunda entrada (~1:32 a 1:38, beats 76 a 81), donde queda un poco expuesta.
-- **17c, después de los retoques:** la última hoja del cuaderno, protegida: con su autor en lugar del día, sin poder arrancarse, y pintar encima guarda una copia. **Propuesta:** que se abra en «Volver a ver», para verla pintarse.
+- **17c, después de los retoques:** la última hoja del cuaderno, protegida: con su autor en lugar del día, sin poder arrancarse, y pintar encima guarda una copia. **Decidido:** se abre pintándose sola, en «Volver a ver».
+  - **Lo que cambia en el sonido:** cada garra es ahora un trazo que se une al clarinete y le da su acento, así que en la B queda como mucho 0,6 dB más fuerte.
+- **Ajuste rápido tras el 17c, sin empezar: que las gotas suenen al momento.** Al pintar con Gotas (arpa o celesta) encima de «La gran ola», fuera de sus tramos `play` no suena nada hasta que la pieza llega a ellos, y parece un fallo de respuesta. Visto con la Wacom.
+  - **Qué hacer:** en cuanto se pinte con arpa o celesta sobre una copia, dejar de aplicar los tramos: con `Engine::set_cues(false)`, que ya existe y está probado, o con un desbloqueo por instrumento.
+  - **A decidir:** `set_cues(false)` libera a los dos a la vez y en toda la pieza, también a las gotas originales de la ola. Por instrumento, pintar con uno no cambia al otro.
+  - **Lo que falta:** `set_cues` no está en el puente. El cambio tiene que ir también en la cinta, la partitura, la obra guardada y «Guardar»; si no, repetida, reabierta o exportada sonaría distinta. La obra protegida conserva sus tramos.
 - **Decidido, dos modelos para el cuaderno histórico:**
   - **Partitura literal:** «La gran ola» con Chopin. Las notas están escritas y modulan las curvas guía del dibujo.
   - **Generativo:** otras obras, como Van Gogh con Beethoven, podrán ir sin partitura. La posición real de los trazos en el cuadro decide lo que suena sobre los acordes de la obra.
@@ -271,6 +276,7 @@ Nada de esto está decidido. Se habla antes de planificarlo.
 
 ## Ideas sin slice asignado
 
+- **Obras en ventanas de otro tamaño:** el lienzo mide lo que la ventana, y una obra se abre a su tamaño, pegada arriba a la izquierda. La ola (1152 x 648) ocupa dos tercios de una ventana de 1728 x 972; en una menor, se corta. Hay que decidir si todo lienzo pasa a tener un tamaño propio que se ajusta a la pantalla, o si solo se escala al abrir una obra. Conviene antes del hito móvil, donde cada pantalla es distinta.
 - **Otras herramientas:** mover trazos ya pintados.
 - **Borrado parcial en Paisaje:** hoy la goma se lleva la forma entera. Que borre solo por donde pasa, como en los trazos, en el césped y en las formas con textura (mancha, cielo, colina y silueta). Visto con la Wacom.
   - El césped es lo más sencillo: ya guarda el pie y la punta de cada brizna, y bastaría con quitar las que toca.

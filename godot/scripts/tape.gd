@@ -183,6 +183,11 @@ func is_empty() -> bool:
 	return not takes.any(func(take: Take) -> bool: return take.has_ink())
 
 
+## Los gestos que se ven.
+func count_ink() -> int:
+	return takes.filter(func(take: Take) -> bool: return take.has_ink()).size()
+
+
 ## La toma con la que empezó lo que hay en el lienzo: la última que lo encontró en blanco. null si no hay nada.
 func first_take() -> Take:
 	for i in range(takes.size() - 1, -1, -1):

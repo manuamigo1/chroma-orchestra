@@ -28,12 +28,14 @@ const BIOME := "ambient" ## De quién son las tintas
 const PAPER := Papers.SHEET
 const TINT := 4 # Pergamino
 const LEVELS := {2: 0.5, 4: 0.6} ## Papel -> nivel en Equilibrio: el arpa tapaba al clarinete
+const LATER := [[75.85, 4, 0.48]] ## Beat, papel y nivel: en su segunda entrada, la celesta queda más al descubierto
 const LAST_BEAT := 88.0 ## Después, 16 beats de obra terminada: los acordes del final
 
 const DARK := 0 # Los tres azules, en la caja de la música
 const BLUE := 5
 const PALE := 10
 const TEAL := 2
+const UNEVEN: Array[float] = [0.10, -0.16, 0.04, -0.08, 0.16, -0.04] # Parte del tamaño o de la distancia que varía cada uno
 const FOAM := 10 # En papel no hay blanco: azul muy claro y papel sin pintar
 
 const FINE := Brushes.Nib.FINE
@@ -48,6 +50,13 @@ func _init() -> void:
 	_storm()
 
 
+## Quien la pinta, con las notas de la pieza (AudioBridge.get_scene_notes()).
+static func painter(notes: Array) -> ScorePainter:
+	var made := ScorePainter.new(notes, new().guides, CANVAS)
+	made.levels = LATER.duplicate()
+	return made
+
+
 ## Deja una obra vacía, y ya en el árbol, lista para que la pinte score_painter.gd: con su cinta, su escena parada en la primera
 ## nota, sus niveles y su papel. `piece` es la escena, tal como la da el puente en el que se ha cargado.
 static func prepare(painting: Painting, tape: Tape, piece: Dictionary) -> void:
@@ -58,9 +67,7 @@ static func prepare(painting: Painting, tape: Tape, piece: Dictionary) -> void:
 	tape.opening = piece.opening
 	tape.enter_scene(piece.id, piece.bpm)
 	for role: int in LEVELS:
-		tape.set_level(role, LEVELS[role])
-		painting.audio.set_instrument_level(role, LEVELS[role])
-		painting.levels[role] = LEVELS[role]
+		ScorePainter.set_level(painting, role, LEVELS[role])
 	painting.show_biome(biome, Vector2.ZERO, true)
 	painting.show_paper(PAPER, TINT, Vector2.ZERO, true)
 	painting.advance(0.0) # La cinta se pone en el beat en el que espera el reloj
@@ -95,7 +102,7 @@ func _calm() -> void:
 
 	_line(24.1, 1.3, DARK, FINE, [0.5, 1.0, 0.6], 6, "4,584 90,540 168,488 226,446 280,486 356,548 470,590 600,618")
 	_wash(25.6, 1.1, BLUE, NORMAL, [0.3, 0.55, 0.3], 5, "40,606 130,560 224,506 310,564 420,612")
-	_rowers(26.9, 0.9, "904,484 950,492 1000,492 1052,478", 9)
+	_rowers(26.9, 0.9, "904,484 950,492 1000,492 1052,478", 7)
 
 	# El arpa entra: las primeras gotas saltan de la cresta.
 	_drops(28.05, 1.3, BLUE, NORMAL, [0.07, 0.20, 0.10], "400,38 476,24 552,38 622,88 660,150")
@@ -115,7 +122,7 @@ func _calm() -> void:
 
 	_coal(44.1, 1.2, DARK, NORMAL, [0.3, 0.55, 0.35], 6, "520,640 680,632 860,634 1020,614 1146,570")
 	_wash(45.6, 1.2, BLUE, FINE, [0.6, 1.0, 0.9, 0.4], 6, "440,560 372,492 336,414 330,330 362,254 420,196")
-	_rowers(46.9, 0.9, "616,508 660,516 708,515 754,503", 9)
+	_rowers(46.9, 0.9, "616,508 660,516 708,515 754,503", 6)
 
 	_line(48.1, 1.5, DARK, NORMAL, [0.2, 0.4, 0.45, 0.3], 18, "10,356 96,276 196,158 304,92 412,64 504,82 580,150")
 	_wash(49.9, 1.5, DARK, FINE, [0.4, 0.8, 0.8, 0.3], 8, "20,540 110,404 184,300 266,206 356,146 450,118")
@@ -187,34 +194,31 @@ func _foam(at: float, beats: float, pressures: Array, points: String) -> void:
 	_music(Brushes.DROPS, at, beats, FOAM, NORMAL, pressures, 0.0, _read(points))
 
 
-## Una fila de garras: el borde avanza y, a cada paso, un dedo cae encorvado y vuelve. Todas de un trazo.
+## Una fila de garras: del borde salen dedos sueltos, cada uno de un trazo, que caen y se encorvan hacia dentro. Ni miden lo
+## mismo ni están a la misma distancia, para que no parezcan hechos a máquina.
 func _claws(at: float, beats: float, edge: String, count: int, size: float) -> void:
 	var curve := ScorePainter._curve(_read(edge))
 	var length := curve.get_baked_length()
-	var points := PackedVector2Array()
 	for i in count:
-		var from := curve.sample_baked(length * i / count, true)
-		var to := curve.sample_baked(length * (i + 1) / count, true)
-		var along := to - from
-		var down := (Vector2(-0.15, 0.8) - 0.5 * along.normalized().orthogonal()).normalized() * size # Hacia dentro, y cayendo
-		points.append(from)
-		points.append(from + 0.02 * along + 0.50 * down)
-		points.append(from + 0.22 * along + 1.05 * down) # La punta mira hacia atrás
-		points.append(from + 0.62 * along + 0.58 * down)
-	points.append(curve.sample_baked(length, true))
-	_music(Brushes.PENCIL, at, beats, DARK, FINE, [0.35, 0.6, 0.35], 3.0, points)
+		var place := length * (i + 0.5 + UNEVEN[(i + 1) % UNEVEN.size()]) / count
+		var from := curve.sample_baked(place, true)
+		var ahead := (curve.sample_baked(place + 4.0, true) - curve.sample_baked(place - 4.0, true)).normalized()
+		var reach := size * (0.95 + UNEVEN[i % UNEVEN.size()])
+		var down := (Vector2(-0.15, 0.8) - 0.5 * ahead.orthogonal()).normalized() * reach # Hacia dentro, y cayendo
+		var out := ahead * reach
+		_music(Brushes.PENCIL, at + beats * i / count, 0.72 * beats / count, DARK, FINE, [0.75, 0.85, 0.55, 0.2], 1.0, PackedVector2Array([
+				from, from + 0.30 * out + 0.28 * down, from + 0.36 * out + 0.68 * down, from + 0.12 * out + 1.02 * down, from - 0.16 * out + 1.05 * down]))
 
 
-## Los remeros, encorvados uno detrás de otro: una línea que no se levanta.
+## Los remeros, encorvados uno detrás de otro: un toque de Grafito cada uno.
 func _rowers(at: float, beats: float, deck: String, count: int) -> void:
 	var curve := ScorePainter._curve(_read(deck))
-	var step := curve.get_baked_length() / count
-	var points := PackedVector2Array()
 	for i in count:
-		var seat := curve.sample_baked(step * i, true)
-		points.append_array([seat - Vector2(0.5, 0.0), seat, seat + Vector2(0.10 * step, -8.0), seat + Vector2(0.45 * step, -13.0), seat + Vector2(0.85 * step, -7.0)])
-	points.append(curve.sample_baked(step * count, true))
-	_add(at, beats, 3, [0.6, 0.8, 0.6], points).tool = LandShape.Tool.GRAPHITE
+		var seat := curve.sample_baked(curve.get_baked_length() * (i + 0.5 + 0.6 * UNEVEN[i % UNEVEN.size()]) / count, true)
+		var tall := 10.0 + 8.0 * UNEVEN[(i + 2) % UNEVEN.size()]
+		var guide := _add(at + beats * i / count, 0.6 * beats / count, 3, [0.5, 0.8, 0.9], PackedVector2Array([
+				seat, seat + Vector2(1.0, -0.6 * tall), seat + Vector2(5.0, -tall)]))
+		guide.tool = LandShape.Tool.GRAPHITE
 
 
 func _music(brush: int, at: float, beats: float, color: int, nib: Brushes.Nib, pressures: Array, sway: float, points: PackedVector2Array) -> void:

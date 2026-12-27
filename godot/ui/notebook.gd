@@ -5,6 +5,8 @@ extends Control
 ## Un toque la abre: la miniatura crece hasta ser el lienzo. Mantener el lápiz la despega y deja arrancarla; se puede volver
 ## a pegar hasta que se cierra el cuaderno, y solo entonces se borra. Arrastrar pasa la página; tocar fuera lo cierra.
 ##
+## Detrás de todas, en su propia hoja, van las que trae la app (CLASSICS): con su autor en lugar del día, y no se arrancan.
+##
 ## Todo se dibuja en `_book`, a 1000 x 580, y se escala para que quepa.
 
 signal work_chosen(path: String) ## Su miniatura ya tapa la pantalla. Se contesta con arrive()
@@ -15,6 +17,8 @@ const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Creature := preload("res://ui/creature.gd")
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 
+const CLASSICS := "res://works" ## Vienen con la app y nunca se escriben: lo que se pinte encima es otra obra (work_keeper.gd)
+
 const BOOK := Vector2(1000.0, 580.0)
 const PAGE := 497.0
 const MARGIN := Vector2(40.0, 30.0) # px alrededor
@@ -24,6 +28,7 @@ const TAPES: Array[Color] = [Color("ffb3a0"), Color("a9d3e6"), Color("ffd978"), 
 const SMALL := Vector2(186.0, 105.0)
 const LARGE := Vector2(404.0, 227.0)
 const FRAME := 5.0
+const MOUNT := 26.0 # px de cada cantonera, en las que trae la app
 const FOLD := 54.0 # La esquina que pasa la página
 const WEEKDAYS: Array[String] = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
 const MONTHS: Array[String] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
@@ -47,6 +52,7 @@ class Entry:
 	var view := PackedByteArray()
 	var texture: Texture2D
 	var torn := false
+	var is_classic := false ## La trae la app
 
 class Picture:
 	extends Node2D
@@ -58,7 +64,7 @@ class Picture:
 	var creature: Creature
 	var lift := 0.0
 	var gone := 0.0 # Arrancada: cae y se desvanece
-	var no := 0.0 # Se niega: no se puede abrir
+	var no := 0.0 # Se niega: no se puede abrir, o no se puede arrancar
 
 enum Flight { NONE, GOING, WAITING, FADING, BACK }
 
@@ -70,6 +76,7 @@ var _folder := ""
 var _biomes := {}
 var _entries: Array[Entry] = []
 var _unread := PackedStringArray() # Lo que aún no ha hecho falta leer, de la última a la más antigua
+var _classics: Array[Entry] = []
 var _torn: Array[Entry] = [] # Lo arrancado, en su orden: se vuelve a pegar lo último
 var _page := 0
 var _pictures: Array[Picture] = []
@@ -139,18 +146,29 @@ func look_in(folder: String, biomes: Dictionary) -> void:
 	paths.sort_custom(func(a: String, b: String) -> bool: return times[a] > times[b] or times[a] == times[b] and a > b)
 	_unread = PackedStringArray(paths)
 	_read_up_to(1)
+	_classics.clear()
+	if not folder.is_empty():
+		for file in DirAccess.get_files_at(CLASSICS):
+			var entry: Entry = _read(CLASSICS.path_join(file)) if file.get_extension() == WorkFile.EXTENSION else null
+			if entry != null:
+				entry.is_classic = true
+				_classics.append(entry)
 	if has_works():
-		_picture_of(_entries[0])
+		_picture_of(_first())
 	changed.emit()
 
 
 func has_works() -> bool:
-	return not _entries.is_empty()
+	return not _entries.is_empty() or not _classics.is_empty()
 
 
-## La última, para la tapa. null si no tiene miniatura.
+## La última, para la tapa; si no hay ninguna propia, la que trae la app. null si no tiene miniatura.
 func front() -> Texture2D:
-	return _entries[0].texture if has_works() else null
+	return _first().texture if has_works() else null
+
+
+func _first() -> Entry:
+	return _classics[0] if _entries.is_empty() else _entries[0]
 
 
 ## Esa obra se acaba de guardar otra vez.
@@ -220,7 +238,10 @@ func update(delta: float, is_drawing: bool) -> void:
 		_held += delta
 		if _held >= HOLD:
 			_spent = true
-			_lift(_pressed)
+			if _pressed.entry.is_classic:
+				_pressed.no = 1.0
+			else:
+				_lift(_pressed)
 	for picture in _pictures:
 		_animate(picture, delta)
 	if _flight != Flight.NONE:
@@ -265,15 +286,23 @@ static func day_name(saved: int, now: int) -> String:
 func _read_up_to(count: int) -> void:
 	var at := 0
 	while _entries.size() < count and at < _unread.size():
-		var file: WorkFile = WorkFile.read(_unread[at], true)
-		if file != null:
-			var entry := Entry.new()
-			entry.path = _unread[at]
-			entry.head = file.head
-			entry.view = file.view
+		var entry := _read(_unread[at])
+		if entry != null:
 			_entries.append(entry)
 		at += 1
 	_unread = _unread.slice(at)
+
+
+## null si está dañada.
+static func _read(path: String) -> Entry:
+	var file: WorkFile = WorkFile.read(path, true)
+	if file == null:
+		return null
+	var entry := Entry.new()
+	entry.path = path
+	entry.head = file.head
+	entry.view = file.view
+	return entry
 
 
 static func _picture_of(entry: Entry) -> void:
@@ -312,8 +341,20 @@ static func first_of(page: int) -> int:
 	return 0 if page == 0 else 9 + 12 * (page - 1)
 
 
+## Los de la hoja de las que trae la app: de arriba abajo y de izquierda a derecha. Una sola va centrada en la suya.
+static func classic_slots(count: int) -> Array:
+	if count == 1:
+		return [[Vector2(46, 158), LARGE, 0.0]]
+	return [[Vector2(46, 34), LARGE, 0.0], [Vector2(46, 306), LARGE, 0.0], [Vector2(550, 34), LARGE, 0.0], [Vector2(550, 306), LARGE, 0.0]]
+
+
 func has_next() -> bool:
-	return _entries.size() > first_of(_page + 1)
+	return not _on_classics() and (_entries.size() > first_of(_page + 1) or not _classics.is_empty())
+
+
+## Es la última hoja, la que va detrás de las propias.
+func _on_classics() -> bool:
+	return _entries.size() <= first_of(_page)
 
 
 func _show_page(page: int, way: float) -> void:
@@ -327,22 +368,27 @@ func _show_page(page: int, way: float) -> void:
 	for picture in _pictures:
 		picture.queue_free()
 	_pictures.clear()
-	var places := slots(page)
+	var classics := _on_classics()
+	var places := classic_slots(_classics.size()) if classics else slots(page)
+	var first := 0 if classics else first_of(page)
+	var entries := _classics if classics else _entries
 	var bias: int = Time.get_time_zone_from_system().bias * 60
 	for i in places.size():
-		var at := first_of(page) + i
-		if at >= _entries.size():
+		var at := first + i
+		if at >= entries.size():
 			break
 		var picture := Picture.new()
-		picture.entry = _entries[at]
+		picture.entry = entries[at]
 		picture.box = Rect2(-0.5 * places[i][1], places[i][1])
 		picture.home = places[i][0] + 0.5 * places[i][1]
 		picture.tilt = deg_to_rad(places[i][2])
 		picture.tape = TAPES[at % TAPES.size()]
 		picture.gone = 1.0 if picture.entry.torn else 0.0
 		picture.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		var day := day_name(int(picture.entry.head.get("saved", 0)) + bias, int(Time.get_unix_time_from_system()) + bias)
-		picture.draw.connect(_draw_picture.bind(picture, day))
+		var label := "%s · %s" % [picture.entry.head.get("title", ""), picture.entry.head.get("author", "")]
+		if not classics:
+			label = day_name(int(picture.entry.head.get("saved", 0)) + bias, int(Time.get_unix_time_from_system()) + bias)
+		picture.draw.connect(_draw_picture.bind(picture, label))
 		var biome := SceneLibrary.wearing(str(picture.entry.head.get("biome", "")), _biomes.values())
 		if biome != null:
 			var unit := 15.0 if places[i][1] == SMALL else 21.0
@@ -451,16 +497,19 @@ func _sticker_of(picture: Picture) -> Vector2:
 	return picture.box.end + (Vector2(-10.0, -8.0) if picture.box.size == SMALL else Vector2(-16.0, -14.0))
 
 
-func _draw_picture(picture: Picture, day: String) -> void:
+func _draw_picture(picture: Picture, label: String) -> void:
 	var box := picture.box
 	for i in 4:
 		picture.draw_rect(Rect2(box.position + Vector2(-3.0 + i, 1.0 + i), box.size + Vector2(6.0 - 2.0 * i, 6.0 - 2.0 * i)), Color(0.36, 0.24, 0.20, 0.07))
 	picture.draw_rect(box, Color.WHITE)
 	_draw_view(picture, picture.entry.texture, box.grow(-FRAME), picture.creature)
 	picture.draw_rect(box, Color(INK, 0.55), false, 1.3, true)
-	picture.draw_set_transform(Vector2(0.0, box.position.y), -0.05)
-	picture.draw_rect(Rect2(-29.0, -9.0, 58.0, 17.0), Color(picture.tape, 0.75))
-	picture.draw_set_transform(Vector2.ZERO)
+	if picture.entry.is_classic:
+		_draw_mounts(picture, box.grow(3.0))
+	else:
+		picture.draw_set_transform(Vector2(0.0, box.position.y), -0.05)
+		picture.draw_rect(Rect2(-29.0, -9.0, 58.0, 17.0), Color(picture.tape, 0.75))
+		picture.draw_set_transform(Vector2.ZERO)
 	if picture.creature != null:
 		var radius := 1.34 * picture.creature.unit
 		var at := _sticker_of(picture)
@@ -468,7 +517,18 @@ func _draw_picture(picture: Picture, day: String) -> void:
 		picture.draw_circle(at, radius + 1.4, Color.WHITE, true, -1.0, true)
 		var body := picture.creature.biome.body
 		picture.draw_circle(at, radius - 1.0, body.lerp(Color("2a2150"), 0.72) if picture.creature.night else body.lerp(Color.WHITE, 0.72), true, -1.0, true)
-	picture.draw_string(font, Vector2(box.position.x + 4.0, box.end.y + 17.0), day, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(INK, 0.74))
+	picture.draw_string(font, Vector2(box.position.x + 4.0, box.end.y + 17.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(INK, 0.74))
+
+
+## Cantoneras de cartulina: no es un recorte pegado con cinta, está montada para quedarse.
+static func _draw_mounts(picture: Picture, box: Rect2) -> void:
+	for corner: Vector2 in [Vector2.ZERO, Vector2(1, 0), Vector2.ONE, Vector2(0, 1)]:
+		var tip := box.position + corner * box.size
+		var way := Vector2.ONE - 2.0 * corner
+		var mount := PackedVector2Array([tip, tip + Vector2(way.x * MOUNT, 0.0), tip + Vector2(0.0, way.y * MOUNT)])
+		picture.draw_colored_polygon(mount, Color("e4d3b2"))
+		mount.append(tip)
+		picture.draw_polyline(mount, Color(INK, 0.7), 1.3, true)
 
 
 ## La miniatura llena la caja, recortada si es de una ventana con otra forma.

@@ -5,6 +5,8 @@ extends Node
 ## Cada lienzo en blanco empieza un archivo nuevo, desde la portada o tras la papelera: lo de antes se queda como estaba. Deshacerla
 ## vuelve al suyo. Un lienzo vacío no se guarda, ni lo que deja la papelera hasta que se pinte algo más: vaciar música y
 ## paisaje son dos toques, y entre uno y otro se perdería la obra guardada.
+##
+## Las que trae la app no se tocan: lo que se pinte encima de una va a un archivo nuevo, y hasta entonces no se guarda nada.
 
 const Work := preload("res://scripts/work.gd")
 const WorkFile := preload("res://scripts/work_file.gd")
@@ -37,6 +39,7 @@ var _still := 0.0
 var _waiting := 0.0 # Desde el primer cambio sin guardar
 var _cover_due := -1.0 # Lo que lleva esperando la miniatura; -1 si no la espera
 var _asked := 0 # Para no hacer caso de una que llegue tarde
+var _lent := -1 # Si el lienzo es una obra de la app, los gestos que trae; -1 si no
 var _view_late := false # Se guardó con prisa, y la miniatura es de antes o no hay
 
 
@@ -87,7 +90,8 @@ func is_due() -> bool:
 
 func _has_work() -> bool:
 	return (not folder.is_empty() and not _tape.ends_in_wipe()
-			and not (_painting.strokes.is_empty() and _painting.landscape.shapes.is_empty()) and _tape.first_take() != null)
+			and not (_painting.strokes.is_empty() and _painting.landscape.shapes.is_empty()) and _tape.first_take() != null
+			and not (_path.is_empty() and _tape.count_ink() == _lent)) # Empujar una obra de la app o cambiarle el fondo no es pintarla
 
 
 ## Guarda ya lo que falte, con la última miniatura. Con `wait` no vuelve hasta que esté en el disco: después puede no haber
@@ -103,8 +107,18 @@ func flush(wait: bool) -> void:
 		_finish_writing(true)
 
 
+## Es de las que trae la app: en `res://` no se escribe.
+static func is_classic(path: String) -> bool:
+	return path.begins_with("res://")
+
+
 ## Lo que hay en el lienzo es esta obra, recién abierta.
 func follow(path: String, file: WorkFile) -> void:
+	if is_classic(path):
+		turn_over()
+		_lent = _tape.count_ink()
+		return
+	_lent = -1
 	_path = path
 	_owner = _tape.first_take()
 	if _owner != null:
@@ -117,6 +131,7 @@ func follow(path: String, file: WorkFile) -> void:
 
 ## Lo siguiente que se pinte es otra obra, con su propio archivo.
 func turn_over() -> void:
+	_lent = -1
 	_path = ""
 	_owner = null
 	_view = []

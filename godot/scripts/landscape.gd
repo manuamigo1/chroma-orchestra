@@ -30,6 +30,7 @@ var _live_line := Node2D.new() # Si es de Grafito, directamente
 var _views: Array[Dictionary] = [{}, {}] # Por fondo: LandShape -> lo que la pinta
 var _soft := GradientTexture2D.new()
 var _repaint_in := -1 # Fotogramas hasta repintar: una máscara nueva tarda uno en estar lista
+var _due: Array[bool] = [false, false] # Por fondo: se pinta en el fotograma siguiente
 var _live_shown := false
 
 
@@ -115,13 +116,17 @@ func dress(paper: int) -> void:
 
 ## `both`: se ven a la vez el fondo que entra y el que se va. Si no, el otro no hace falta pintarlo: dress() lo hará.
 func update(both: bool) -> void:
+	for slot in 2:
+		if _due[slot]:
+			_due[slot] = false
+			_stages[slot].render_target_update_mode = SubViewport.UPDATE_ONCE
+			if slot == _front and sketch == null and _repaint_in < 0:
+				_live_shown = false # La forma terminada ya está en su sitio
 	if _repaint_in >= 0:
 		_repaint_in -= 1
 		if _repaint_in < 0:
 			_rebuild(_front)
 			_rebuild(1 - _front, both)
-			if sketch == null and _live_shown:
-				_live_shown = false
 
 
 # --- Dibujar -------------------------------------------------------------------------
@@ -257,6 +262,7 @@ func _make_mask(shape: LandShape) -> void:
 	_masks[shape] = stage
 
 
+## Pone lo que hay en su orden. Se pinta un fotograma después: en este, lo recién añadido saldría por debajo de lo demás.
 func _rebuild(slot: int, seen := true) -> void:
 	var stage := _stages[slot]
 	var views := _views[slot]
@@ -280,8 +286,7 @@ func _rebuild(slot: int, seen := true) -> void:
 				_dress_view(view, shape, _papers[slot], _masks[shape].get_texture(), shape.area())
 		if views[shape].get_index() != i:
 			stage.move_child(views[shape], i)
-	if seen:
-		stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_due[slot] = _due[slot] or seen
 
 
 func _undress(slot: int) -> void:

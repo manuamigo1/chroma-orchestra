@@ -3,6 +3,7 @@ extends SceneTree
 ##   godot --headless --path godot --script res://tests/great_wave_make.gd -- --out=<carpeta>      la obra y el .wav
 ##   godot --path godot --script res://tests/great_wave_make.gd -- --out=<carpeta>                 la miniatura y el .mp4
 ## La segunda necesita ventana y la obra de la primera. Con --look no guarda nada: solo deja capturas en la carpeta.
+## Con --install, la segunda deja además la obra, ya con su miniatura, en la última hoja del cuaderno (Notebook.CLASSICS).
 ## Siempre en silencio y sin tocar las obras del usuario.
 
 const Quiet := preload("res://tests/quiet.gd")
@@ -15,6 +16,7 @@ const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Tape := preload("res://scripts/tape.gd")
 const Work := preload("res://scripts/work.gd")
 const WorkFile := preload("res://scripts/work_file.gd")
+const Notebook := preload("res://ui/notebook.gd")
 const WorkCover := preload("res://scripts/work_cover.gd")
 
 const STEP := 1.0 / 60.0 # s: el paso de la mano
@@ -24,6 +26,7 @@ const VARIATION := 1831 # La semilla con la que improvisan el arpa y la celesta
 var _failures := 0
 var _out := ""
 var _look := false
+var _install := false
 
 
 func _initialize() -> void:
@@ -31,6 +34,7 @@ func _initialize() -> void:
 		if argument.begins_with("--out="):
 			_out = argument.trim_prefix("--out=").path_join("gran_ola")
 		_look = _look or argument == "--look"
+		_install = _install or argument == "--install"
 	if _out.is_empty():
 		push_error("Hace falta --out=<carpeta>")
 		quit(1)
@@ -57,7 +61,7 @@ func _paint() -> void:
 	var tape := Tape.new()
 	tape.seed_value = VARIATION
 	GreatWave.prepare(painting, tape, piece)
-	var painter := ScorePainter.new(audio.get_scene_notes(piece.id), GreatWave.new().guides, GreatWave.CANVAS)
+	var painter := GreatWave.painter(audio.get_scene_notes(piece.id))
 	while not painter.paint_to(painting, score.get_clock_beat()) and score.get_clock_beat() < piece.beats:
 		painting.advance(STEP)
 		score.advance(STEP)
@@ -69,7 +73,8 @@ func _paint() -> void:
 	var levels := painting.levels
 	var file := Work.capture(painting, tape, audio, {piece.id: biome}, piece.id, levels)
 	file.head.born = file.head.saved
-	file.head.title = "La gran ola"
+	file.head.title = "La gran ola de Kanagawa"
+	file.head.author = "Hokusai, con música de Chopin"
 	_check(_write(file), "Obra guardada")
 	await _record(audio, piece, biome, painting)
 
@@ -129,6 +134,9 @@ func _show() -> void:
 	await _wait(func() -> bool: return not pixels[0].is_empty(), 5.0)
 	file.view = WorkCover.compress(pixels[0], Vector2(GreatWave.CANVAS))
 	_check(not file.view.is_empty() and _write(file), "Miniatura guardada (%d kB)" % (file.view.size() / 1024))
+	if _install:
+		DirAccess.make_dir_absolute(Notebook.CLASSICS)
+		_check(DirAccess.copy_absolute(path, Notebook.CLASSICS.path_join("gran_ola." + WorkFile.EXTENSION)) == OK, "  y puesta en el cuaderno")
 
 	var replay := await _replay(canvas)
 	_check(replay.is_ready and not replay.has_diverged, "La repeticion da la misma obra")

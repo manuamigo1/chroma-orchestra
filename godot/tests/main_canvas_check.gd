@@ -148,6 +148,8 @@ func _initialize() -> void:
 		await _check_land()
 		await _check_land_eraser()
 		await _check_clear()
+		if DisplayServer.get_name() != "headless":
+			await _check_land_order()
 	if _runs("grafito"):
 		await _check_graphite()
 		await _check_graphite_eraser()
@@ -191,6 +193,7 @@ func _initialize() -> void:
 		_check_days()
 		_check_throwing_away()
 		await _check_notebook()
+		await _check_classics()
 	if _runs("pieza"):
 		await _check_piece_layers()
 		await _check_piece_work()
@@ -3523,6 +3526,34 @@ func _calls() -> Array:
 	return [_audio.added, _audio.removed, _audio.touched, _audio.layers.size(), _audio.scene_requests, _audio.playing, _audio.errors]
 
 
+## Con ventana: una forma nueva queda encima de las anteriores desde el primer momento, no cuando algo la repinte.
+func _check_land_order() -> void:
+	await _start_blank()
+	_canvas._change_paper(Papers.SHEET, 0, Vector2.ZERO)
+	await _seconds(2.2)
+	var land: CanvasBackground.Landscape = _painting().landscape
+	var wrong := 0
+	for i in 8: # Cada una, dentro de la anterior
+		var box := Rect2(200, 60, 700, 480).grow(-24.0 * i)
+		_painting().begin_shape(LandShape.Tool.FIGURE, [3, 13, 1][i % 3], Brushes.Nib.NORMAL, 1, box.position, 0.5, 0.3)
+		for corner: Vector2 in [Vector2(1, 0), Vector2(1, 1), Vector2(0, 1), Vector2.ZERO]:
+			var from := land.sketch.points[-1]
+			for k in 20:
+				_painting().extend_to(from.lerp(box.position + corner * box.size, (k + 1) / 20.0), 0.5)
+		_painting().finish_drawing()
+		await _frames(6)
+		await RenderingServer.frame_post_draw
+		var seen: PackedByteArray = land.texture(true).get_image().get_data()
+		if land.is_live():
+			_check(false, "La forma %d ya esta en el paisaje" % (i + 1))
+		land._repaint_in = 0
+		await _frames(6)
+		await RenderingServer.frame_post_draw
+		wrong += int(land.texture(true).get_image().get_data() != seen)
+	_check(wrong == 0, "Cada forma nueva se pinta encima de las que ya habia (%d mal)" % wrong)
+	await _start_blank()
+
+
 func _check_land() -> void:
 	_canvas.clear()
 	await _seconds(0.3)
@@ -5940,7 +5971,7 @@ func _check_notebook() -> void:
 	_works_for_app = _works()
 	await _open_app(folder, true)
 	var welcome: Welcome = _ui("Welcome")
-	_check(welcome.is_waiting() and not welcome._book.visible, "La primera vez, la portada no tiene cuaderno")
+	_check(welcome.is_waiting() and welcome._book.visible and _book()._entries.is_empty() and _book().front() != null, "La primera vez, el cuaderno solo tiene la obra que trae la app")
 
 	# Se elige bioma, se pinta y se vuelve enseguida: la obra ya está en la tapa.
 	_tap(_seen(welcome, welcome._actors[5]))
@@ -6021,9 +6052,14 @@ func _check_notebook() -> void:
 	_check(book._page == 1 and book._pictures.size() == 12, "Arrastrar la hoja pasa la pagina")
 	_tap(_on_page(Vector2(985, 565)))
 	await _seconds(0.3)
-	_check(book._page == 2 and book._pictures.size() == 3 and not book.has_next(), "  y la esquina tambien")
-	await _shot("72_ultima_hoja")
+	_check(book._page == 2 and book._pictures.size() == 3 and book.has_next(), "  y la esquina tambien")
+	await _shot("72_ultima_hoja_propia")
+	_tap(_on_page(Vector2(985, 565)))
+	await _seconds(0.3)
+	_check(book._page == 3 and book._pictures.size() == 1 and book._pictures[0].entry.is_classic and not book.has_next(), "  detras de todas, la que trae la app")
+	await _shot("77_hoja_protegida")
 	_line(_on_page(Vector2(800, 300)), _on_page(Vector2(500, 310)), 0.6)
+	_line(_on_page(Vector2(300, 300)), _on_page(Vector2(600, 310)), 0.6)
 	_line(_on_page(Vector2(300, 300)), _on_page(Vector2(600, 310)), 0.6)
 	_tap(_on_page(Vector2(15, 565)))
 	await _seconds(0.3)
@@ -6106,6 +6142,102 @@ func _check_notebook() -> void:
 	_canvas = usual
 	_audio = usual_audio
 	await _frames(2)
+
+
+## «La gran ola», en la última hoja: se abre pintándose sola, no se arranca, y pintar encima hace otra obra.
+func _check_classics() -> void:
+	var usual := _canvas
+	var usual_audio := _audio
+	root.remove_child(usual)
+	_works_for_app = _works()
+	await _open_app(_make_scenes_folder(["Ambient - Major Prog 1", "Jazz - Major Prog 1"]), true)
+	var path := Notebook.CLASSICS.path_join("gran_ola.chroma-obra")
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var file: WorkFile = WorkFile.read(path)
+	_check(file != null and not file.view.is_empty() and file.head.drawing == Work.DRAWING_VERSION and file.scenes.size() == 1
+			and file.scenes[0].text.count("\nnote ") == 213, "La gran ola viene con la app, con su miniatura, de esta version del dibujo y solo con Chopin")
+	var book := _book()
+	var thrown := []
+	book.discard = func(where: String) -> void: thrown.append(where)
+	await _open_book()
+	_check(book._page == 0 and book._pictures.size() == 1 and book._pictures[0].entry.is_classic and not book.has_next(), "Sin obras propias, el cuaderno se abre por su hoja")
+	await _shot("78_solo_la_ola")
+	_button(_on_picture(0), true)
+	await _seconds(0.7)
+	_button(_on_picture(0), false)
+	await _seconds(0.6)
+	_check(book._lifted == null and not book._tear.visible and book.is_open and book._flight == Notebook.Flight.NONE, "Mantener el lapiz no la despega, ni la abre")
+	book.close()
+	await _seconds(0.6)
+	_check(thrown.is_empty() and FileAccess.get_file_as_bytes(path) == bytes, "  ni la borra")
+
+	# Se abre terminada y, al momento, empieza a pintarse.
+	var replay: Replay = _canvas.get_node("Replay")
+	await _open_book()
+	_tap(_on_picture(0))
+	await _seconds(1.1)
+	_check(not _ui("Welcome").visible and _painting().strokes.size() == file.state.strokes.size() and not replay.is_open, "Al tocarla se ve terminada")
+	await _wait_until(func() -> bool: return replay.is_open and replay.is_ready, 12.0)
+	_check(replay.is_open and replay.is_ready and replay.playing and _ui("TimelineStrip").visible and not replay.has_diverged, "  y enseguida se pinta sola, y es la misma obra")
+	await _seconds(0.5)
+	await _shot("79_pintandose")
+	_key(KEY_ESCAPE, true)
+	await _seconds(0.6)
+	_check(not replay.is_open and _painting().strokes.size() == file.state.strokes.size() and _canvas._waiting and not _audio.playing, "Al cerrarla queda el cuadro terminado, en silencio")
+	await _seconds(2.0)
+	_check(not replay.is_open, "  y no vuelve a empezar")
+
+	# Mirarla, cambiarle el fondo o empujarla no hace una copia. Pintar encima, sí.
+	_canvas._change_paper(Papers.NIGHT, 0, Vector2.ZERO)
+	_canvas.tape.push(Vector2(300, 300), 0.5, 100.0)
+	_canvas.tape.end_push()
+	await _seconds(2.4)
+	_keeper().flush(true)
+	_check(_files().is_empty(), "Cambiarle el fondo o empujarla no guarda nada")
+	await _pick(1)
+	_line(Vector2(700, 120), Vector2(1000, 150), 0.6)
+	await _seconds(2.4)
+	_keeper().flush(true)
+	_check(_files().size() == 1 and FileAccess.get_file_as_bytes(path) == bytes, "Pintar encima guarda una copia, y la suya no cambia")
+	var made := _final_look()
+	var copy := _works().path_join(_files()[0])
+	var kept: WorkFile = WorkFile.read(copy)
+	_check(kept.state.strokes.size() == file.state.strokes.size() + 1 and not kept.head.has("author") and kept.head.born >= file.head.born, "  con lo de las dos, y como una obra propia")
+	_line(Vector2(700, 60), Vector2(1000, 70), 0.6)
+	_keeper().flush(true)
+	_canvas.undo()
+	_keeper().flush(true)
+	_check(_files().size() == 1 and (WorkFile.read(copy) as WorkFile).state.strokes.size() == file.state.strokes.size() + 1, "  que sigue en el mismo archivo")
+	_canvas._on_cover_chosen()
+	await _frames(2)
+	_check(book._entries.size() == 1 and book._entries[0].path == copy, "En el cuaderno esta delante, con su dia")
+	_check(_canvas.open_work(path) and _painting().strokes.size() == file.state.strokes.size() and _canvas.open_work(copy) and _same_look(made, _final_look()), "  y las dos se vuelven a abrir, cada una como es")
+
+	# Con prisa: apoyar el lápiz antes de que empiece la deja en el lienzo.
+	_canvas._on_cover_chosen()
+	await _open_book()
+	_tap(_on_page(Vector2(985, 565)))
+	await _seconds(0.3)
+	_tap(_on_picture(0))
+	await _wait_until(func() -> bool: return not book.visible, 4.0)
+	_line(Vector2(700, 90), Vector2(1000, 100), 0.6)
+	await _seconds(1.6)
+	_check(not replay.is_open and _audio.playing and _painting().strokes.size() == file.state.strokes.size() + 1, "Si se pinta antes de que empiece, se queda en el lienzo")
+	_check(_audio.errors == 0, "Ninguna orden invalida al puente desde la hoja protegida")
+	_canvas.free()
+	_works_for_app = ""
+	_remove_scenes_folder()
+	_remove_works()
+	root.add_child(usual)
+	_canvas = usual
+	_audio = usual_audio
+	await _frames(2)
+
+
+func _wait_until(ready_now: Callable, limit: float) -> void:
+	var began := Time.get_ticks_msec()
+	while not ready_now.call() and Time.get_ticks_msec() - began < 1000.0 * limit:
+		await process_frame
 
 
 var _works_for_app := "" # La de _open_app; vacía, no se guarda nada
@@ -6277,13 +6409,13 @@ func _wave_piece() -> Dictionary:
 func _check_wave_gestures() -> void:
 	var notes: Array = _audio.get_scene_notes(_wave_piece().id)
 	var data := func(from: Array) -> Array:
-			return ScorePainter.new(from, GreatWave.new().guides, GreatWave.CANVAS).gestures.map(
+			return GreatWave.painter(from).gestures.map(
 					func(gesture: ScorePainter.Gesture) -> Array: return [gesture.times, gesture.points, gesture.pressures, gesture.grain])
 	var made: Array = data.call(notes)
 	_check(notes.size() == 213 and made == data.call(notes), "Las mismas notas dan los mismos gestos (%d)" % made.size())
 	var others := notes.map(func(note: Dictionary) -> Dictionary: return note.merged({midi = 140 - note.midi}, true) if note.role == 3 else note)
 	var changed := range(made.size()).filter(func(i: int) -> bool: return data.call(others)[i][1] != made[i][1])
-	var gestures := ScorePainter.new(notes, GreatWave.new().guides, GreatWave.CANVAS).gestures
+	var gestures := GreatWave.painter(notes).gestures
 	_check(not changed.is_empty() and changed.all(func(i: int) -> bool: return gestures[i].guide.brush == Brushes.PENCIL),
 			"  y otra melodia, otros trazos de lapiz, y solo de lapiz (%d)" % changed.size())
 
@@ -6328,7 +6460,7 @@ func _check_wave_painted() -> void:
 		paintings.append(painting)
 		if turn == 0:
 			GreatWave.prepare(painting, tape, piece)
-			var painter := ScorePainter.new(_audio.get_scene_notes(piece.id), GreatWave.new().guides, GreatWave.CANVAS)
+			var painter := GreatWave.painter(_audio.get_scene_notes(piece.id))
 			while not painter.paint_to(painting, score.beat) and score.beat < piece.beats:
 				painting.advance(1.0 / 60.0)
 				score.advance(1.0 / 60.0)
@@ -6345,6 +6477,12 @@ func _check_wave_painted() -> void:
 	_check(roles == [0, 1, 2, 3, 4], "Una sola capa por instrumento")
 	_check(paintings[0].pool.layers.all(func(layer: AudioLayer) -> bool: return not layer.gesture.held or layer.role < 2), "  y ni arpa ni celesta en nota pedal")
 	_check(reel.beats == piece.beats and is_equal_approx(reel.takes[0].start, 3.0), "La repeticion dura una vuelta de la pieza y empieza en la primera nota")
+	var shipped: WorkFile = WorkFile.read(Notebook.CLASSICS.path_join("gran_ola.chroma-obra"))
+	var inks := func(takes: Array) -> Array: return takes.filter(func(take: Tape.Take) -> bool: return take.has_ink()).map(func(take: Tape.Take) -> Array: return [take.points, take.pressures])
+	_check(inks.call(Work.takes_of(shipped, [piece.id], {piece.id: SceneLibrary.wearing(GreatWave.BIOME, [])})) == inks.call(tape.takes),
+			"La que trae la app es esta misma: si no, hay que rehacerla (great_wave_make.gd --install)")
+	var levels := paintings[1].levels
+	_check(is_equal_approx(levels[4], GreatWave.LATER[-1][2]) and levels[4] < GreatWave.LEVELS[4] and levels[2] == GreatWave.LEVELS[2], "La celesta baja en su segunda entrada, tambien repetida")
 	var looks := paintings.map(func(painting: Painting) -> Array: return _look_of(painting, false))
 	_check(_same_look(looks[0], looks[1]) and looks[0].size() > 70, "  y da la misma obra, dato a dato (%d partes)" % looks[0].size())
 	for painting in paintings:

@@ -14,3 +14,5 @@ tools/tmp_samples/
 __pycache__/
 # Obras guardadas: llevan dentro los acordes de su escena
 *.chroma-obra
+# Las que trae la app, que solo llevan música libre de derechos
+!godot/works/*.chroma-obra

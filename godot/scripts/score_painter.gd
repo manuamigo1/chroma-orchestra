@@ -36,6 +36,7 @@ class Gesture:
 	var grain := 0.0
 
 var gestures: Array[Gesture] = [] ## Por orden
+var levels := [] ## Cambios en Equilibrio, [beat, papel, nivel], por orden y entre dos gestos
 
 var _notes := {} # Papel -> sus notas, en orden
 var _next := 0 # El primero que no ha terminado
@@ -53,6 +54,9 @@ func _init(notes: Array, guides: Array[Guide], canvas: Vector2) -> void:
 
 ## Pinta en la obra lo que toca hasta `beat`. Va antes de cada paso (Painting.advance). Devuelve si ya no queda nada.
 func paint_to(painting: Painting, beat: float) -> bool:
+	while not levels.is_empty() and levels[0][0] <= beat and not painting.is_drawing():
+		var change: Array = levels.pop_front()
+		set_level(painting, change[1], change[2])
 	while _next < gestures.size():
 		var gesture := gestures[_next]
 		while _sample < gesture.times.size() and gesture.times[_sample] <= beat + 1.0e-6:
@@ -67,6 +71,13 @@ func paint_to(painting: Painting, beat: float) -> bool:
 		_next += 1
 		_sample = 0
 	return true
+
+
+## Como mover la mancha en Equilibrio, y queda en la cinta.
+static func set_level(painting: Painting, role: int, level: float) -> void:
+	painting.tape.set_level(role, level)
+	painting.audio.set_instrument_level(role, level)
+	painting.levels[role] = level
 
 
 func _begin(painting: Painting, gesture: Gesture) -> void:

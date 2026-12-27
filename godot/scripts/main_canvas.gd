@@ -36,6 +36,7 @@ const Mode := Toolbar.Mode
 const SHADE_EASE := 0.4 # Por muestra: la presión no da saltos dentro de una pasada
 const EXPORT_RUNNING := 1 # AudioBridge.get_export_state()
 const EXPORT_DONE := 2
+const ADMIRE_TIME := 0.9 # s que se ve terminada una obra de la app antes de pintarse sola
 
 ## Carpeta de escenas importadas; vacía, la de los documentos del usuario.
 @export var scenes_folder := ""
@@ -83,6 +84,7 @@ var _biomes := {} # id de cada escena en el puente -> SceneLibrary.Biome
 var _scene := 0 # La que suena
 var _section := 0 # Y su sección: 0 = A, 1 = B
 var _keeper := WorkKeeper.new()
+var _admiring := -1.0 # Lo que falta para que se pinte sola la obra de la app que se acaba de abrir; -1 si no toca
 var _opening_scene := false # El motor aún no ha dicho que ya está en la escena de la obra que se ha abierto
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
@@ -227,6 +229,7 @@ func _process(delta: float) -> void:
 	_update_visuals(delta)
 	_keeper.update(delta, pen.is_down)
 	_notebook.update(delta, _painting.is_appearing() and not pen.is_down)
+	_admire(delta, pen.is_down)
 
 
 func is_deforming() -> bool:
@@ -341,7 +344,21 @@ func _on_work_chosen(path: String) -> void:
 	if opened:
 		_welcome.close()
 		_toolbar.visible = true
+		_admiring = ADMIRE_TIME if WorkKeeper.is_classic(path) else -1.0
 	_notebook.arrive(opened)
+
+
+## Las que trae la app son para verlas pintarse: un momento con el cuadro terminado y empieza sola. Si se apoya antes el lápiz
+## o se le da a Play, se queda en el lienzo.
+func _admire(delta: float, is_touched: bool) -> void:
+	if _admiring < 0.0:
+		return
+	if is_touched or _playing or _welcome.is_waiting():
+		_admiring = -1.0
+	elif not _notebook.visible:
+		_admiring -= delta
+		if _admiring < 0.0:
+			_open_replay()
 
 
 ## Deja la que hay, ya guardada, y sigue con esa: en silencio, como al elegir un bioma, hasta Play o el primer trazo. False,
