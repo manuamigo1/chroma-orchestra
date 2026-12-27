@@ -151,11 +151,46 @@ Que lo pintado siga ahí mañana, sin que nadie tenga que guardarlo.
 **Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
 - **A revisar en el hito móvil:** en una tablet, los trazos de una obra larga tardarían de 4 a 6 s en aparecer del todo (estimado, sin medir en ninguna). Lo más caro son los matices, que siguen en GDScript.
 
-### Próxima sesión — Portada y obras de ejemplo
+### Slice 15b — Lienzo nuevo desde la portada
 
-- **Decidido:** tocar una criatura en la portada abre siempre un lienzo nuevo en blanco, sin pisar la obra anterior, que se queda guardada en el cuaderno. Hoy el dibujo sigue, cambia de bioma y ese cambio se guarda en su obra; para empezar otra hay que pasar por la papelera. Sustituye a lo de volver a la portada «con el dibujo a medias» (Slice 10), y habrá que cambiar los tests de `portada` que lo comprueban.
-- **Etiquetas de la portada:** recolocarlas.
-- **Obras históricas de ejemplo en el cuaderno:** por plantear. No pueden llevar progresiones del pack.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
+
+- **Decidido:** tocar una criatura en la portada abre siempre un lienzo nuevo en blanco, sin pisar la obra anterior, que se queda guardada en el cuaderno.
+- **Decidido:** las etiquetas van todas debajo de su criatura, a la misma distancia.
+
+### Slice 16 — Dibujo (próxima sesión)
+
+Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay.
+
+- **Rehacer:** simétrico a Deshacer, para todo lo que Deshacer devuelve: trazos, goma, matices, paisaje y papelera.
+- **Lápiz sencillo mudo:** una herramienta más en la sección sin sonido (paisaje). Un trazo limpio, sin partículas ni audio.
+- **Grosor base por trazo:** se elige antes de pintar y es independiente de la expresión. La presión y la velocidad de la Wacom siguen modulando el audio igual, con cualquier grosor.
+- **A resolver al planificarlo:**
+  - Deshacer retira la toma de la cinta; Rehacer tiene que devolverla a su sitio, para que «Volver a ver» y lo guardado sigan cuadrando.
+  - El lápiz mudo y el grosor van en el archivo de obra: al final de sus listas, sin reordenar nada, y las obras ya guardadas se tienen que abrir igual.
+  - El grosor máximo del trazo y la curva de presión están validados: el grosor de hoy es el de partida.
+
+### Slice 17 — «La gran ola», obra de prueba
+
+La primera de las obras históricas de ejemplo: la estampa de Hokusai con el preludio en mi menor de Chopin (op. 28 n.º 4), ambos de dominio público. No puede llevar progresiones del pack.
+
+- **Decidido:** la pinta un script.
+- **Decidido:** dos piezas separadas.
+  - **Datos musicales:** una lista de eventos tipo MIDI, con tiempo, nota, duración, velocidad y acorde activo. No saben nada del dibujo.
+  - **Traductor:** convierte esos eventos en trazos. El mismo formato servirá después para dibujar con MIDI.
+- **A resolver al planificarlo:**
+  - Los patrones de capa nunca guardan notas MIDI absolutas (`CLAUDE.md`). Las notas de estos datos lo son, así que hay que decidir dónde se convierten en relativas al acorde.
+  - Hoy la orquesta improvisa sobre los acordes: la armonía sería la de Chopin, pero no su melodía nota a nota.
+  - El motor va en 4/4 y admite dos secciones de 16 acordes.
+- **Si convence, para las demás (propuesta, sin decidir):** «La noche estrellada» con el Claro de luna de Beethoven, los nenúfares de Monet con el preludio en do de Bach, y un jardín con el canon de Pachelbel. Irían en la última hoja del cuaderno, con su autor en lugar del día, sin poder arrancarse, y pintar encima guardaría una copia.
+
+## Futuro, a discutir
+
+Nada de esto está decidido. Se habla antes de planificarlo.
+
+- **Respuesta continua, tipo arco de cello:** el sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un trazo es una voz, para construir acordes nota a nota. Hoy un trazo pone en marcha un patrón, y los cercanos comparten capa.
+- **Dibujar con MIDI:** el eje vertical, filtrado a las notas de la tonalidad o del acorde activo (*Scale/Chord Fold*). Usaría los eventos del Slice 17.
+- **Dos modos de lienzo:** Modo Libre, de bucles y texturas, como hoy; y Modo Pieza, lineal, con MIDI.
 
 ## Ideas sin slice asignado
 

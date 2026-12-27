@@ -2,7 +2,7 @@ extends Node
 ## Guarda la obra sola, sin preguntar ni avisar, un rato después de levantar el lápiz. El hilo principal solo reúne los datos
 ## (work.gd); comprimirlos y escribirlos es cosa de otro, de baja prioridad.
 ##
-## Cada lienzo en blanco empieza un archivo nuevo, también tras la papelera: lo de antes se queda como estaba. Deshacerla
+## Cada lienzo en blanco empieza un archivo nuevo, desde la portada o tras la papelera: lo de antes se queda como estaba. Deshacerla
 ## vuelve al suyo. Un lienzo vacío no se guarda, ni lo que deja la papelera hasta que se pinte algo más: vaciar música y
 ## paisaje son dos toques, y entre uno y otro se perdería la obra guardada.
 
@@ -112,6 +112,16 @@ func follow(path: String, file: WorkFile) -> void:
 		_owner.born = int(file.head.get("born", 0))
 	_view = file.view
 	_view_late = _view.is_empty()
+	_kept = _tape.changes
+
+
+## Lo siguiente que se pinte es otra obra, con su propio archivo.
+func turn_over() -> void:
+	_path = ""
+	_owner = null
+	_view = []
+	_view_late = false
+	_cover_due = -1.0
 	_kept = _tape.changes
 
 

@@ -2332,6 +2332,7 @@ func _check_welcome_layout() -> void:
 	var inside := true
 	var apart := true
 	var clear := true
+	var readable := true
 	var air := INF
 	for count: int in [1, 8, 14]:
 		var welcome: Welcome = load("res://ui/welcome.tscn").instantiate()
@@ -2351,6 +2352,9 @@ func _check_welcome_layout() -> void:
 				var gap := (ink.position - book.end).max(Vector2.ZERO)
 				air = minf(air, gap.length())
 			var taken: Array[Rect2] = []
+			for woken in 9: # Las ocho dormidas y, después, con cada una despierta
+				if count == 8 and area.x >= 1000.0:
+					readable = readable and _tags_are_clear(welcome, woken - 1)
 			for i in welcome._actors.size():
 				var actor: Welcome.Actor = welcome._actors[i]
 				var unit: float = actor.spot[2] * welcome._scale
@@ -2365,12 +2369,40 @@ func _check_welcome_layout() -> void:
 		welcome.free()
 	_check(inside and apart, "De 1 a 14 biomas caben en la portada, y las ocho criaturas no se pisan, en cinco pantallas")
 	_check(clear, "  y ninguna tapa el titulo")
+	_check(readable, "  cada nombre va debajo de la suya, sin tocar a ninguna ni a otro nombre, dormida o despierta")
 	_check(air >= 24.0, "  ni el boton del cuaderno, tampoco en 4:3 (al menos %.0f px de aire)" % air)
 
 	# Cada pastilla sale del tamaño de sus letras: el mismo aire a los lados, y arriba sitio para la tilde.
 	var tags: Dictionary = (load("res://art/cover/tags.json") as JSON).data
 	_check(["Ambient", "Clásica", "Neo-Soul", "Folk", "Gospel", "Jazz", "Pop", "Techno"].all(func(title: String) -> bool: return title in str(tags)),
 			"Los ocho nombres estan dibujados a mano")
+
+
+## Los nombres, con esa criatura despierta (-1, ninguna).
+func _tags_are_clear(welcome: Welcome, woken: int) -> bool:
+	for i in welcome._actors.size():
+		welcome._actors[i].awake = 1.0 if i == woken else 0.0
+		welcome._hovered = welcome._actors[woken] if woken >= 0 else null
+	welcome.update(0.0, Vector2.ZERO)
+	var tags: Array[Rect2] = []
+	var bodies: Array[Rect2] = []
+	for actor in welcome._actors:
+		var size: float = actor.tag.scale.x
+		var width: float = welcome._tags.tags[actor.biome.title].size[0] * size
+		tags.append(Rect2(actor.tag.position - Vector2(0.5 * width, Welcome.TAG_RISE * size), Vector2(width, (Welcome.TAG_RISE + Welcome.TAG_DROP) * size)))
+		var unit: float = actor.creature.unit
+		var top := actor.place + Vector2(-0.6, -0.6) * unit
+		bodies.append(Rect2(top, actor.place + Welcome.FEET[actor.biome.creature] * unit + Vector2(0.6 * unit, 0.0) - top))
+	var ok := true
+	for i in tags.size():
+		ok = ok and tags[i].end.y < Welcome.HEIGHT and tags[i].position.y >= bodies[i].end.y
+		for j in tags.size():
+			ok = ok and not tags[i].intersects(bodies[j]) and (i == j or not tags[i].intersects(tags[j]))
+	for actor in welcome._actors:
+		actor.awake = 0.0
+	welcome._hovered = null
+	welcome.update(0.0, Vector2.ZERO)
+	return ok
 
 
 func _check_welcome() -> void:
@@ -2437,27 +2469,43 @@ func _check_welcome() -> void:
 
 	var heard := _audio.active_scene
 
-	# Volver a la portada con el dibujo a medias.
-	await _click(_ui("ScenesButton"))
-	await _seconds(0.8)
-	await _click(_strip()._cover)
+	# Volver a la portada, con la goma en la mano, un trazo, paisaje y un instrumento callado.
+	var painting := _painting()
+	_canvas._set_land(true)
+	_line(Vector2(200, 560), Vector2(900, 560), 0.6)
+	_balance()._set_level(0, 0.0)
+	_canvas._set_mode(Toolbar.Mode.ERASE)
+	var seed_before: int = _canvas.tape.seed_value
+	_back_to_cover()
 	await _seconds(0.6)
-	_check(welcome.is_waiting() and not bar.visible and _painting().strokes.size() == 1 and _audio.playing,
-			"Se puede volver a la portada: el dibujo se queda y la musica sigue")
+	_check(welcome.is_waiting() and not bar.visible and painting.strokes.size() == 1 and painting.landscape.shapes.size() == 1 and _audio.playing,
+			"Se puede volver a la portada: hasta que se elija, el dibujo y la musica siguen")
 	var requests := _audio.scene_requests
+	_audio.section = 1
 	_tap(_seen(welcome, jazz))
+	_check(painting.is_blank() and _audio.layers.is_empty() and not _audio.playing and _canvas._waiting, "Tocar una criatura, aunque sea la misma, abre un lienzo en blanco y en silencio")
+	_check(_audio.scene_requests == requests + 1 and jazz.biome.scenes.has(_audio.active_scene) and _audio.active_scene != heard, "  con otra de sus progresiones")
+	heard = _audio.active_scene # La última de Jazz, para otro día
+	_check(_canvas.tape.is_empty() and painting.history.is_empty() and _canvas.tape.seed_value != seed_before and _audio.variation_seed == _canvas.tape.seed_value,
+			"  sin nada que deshacer ni que volver a ver, y con otra semilla")
+	_check(_balance().levels.count(1.0) == 5 and _audio.instrument_levels[0] == 1.0, "  con los cinco instrumentos en su nivel")
+	_check(_canvas._mode == Toolbar.Mode.PAINT and not _canvas._on_land, "  y con el pincel en la mano")
 	await _seconds(2.0)
-	_check(_audio.scene_requests == requests and not welcome.visible and bar.visible, "  elegir la misma no cambia nada")
-	await _click(_ui("ScenesButton"))
-	await _seconds(0.8)
-	await _click(_strip()._cover)
+	_check(not welcome.visible and bar.visible and painting.is_blank() and _count_strokes() == 0, "  Del anterior no queda ni rastro")
+	_canvas.undo()
+	_check(painting.is_blank(), "  y Deshacer no lo devuelve")
+	_line(Vector2(150, 90), Vector2(900, 130), 0.6)
+	_check(_audio.playing and painting.strokes.size() == 1, "  El primer trazo pone en marcha la musica")
+	var opener: Tape.Take = _canvas.tape.first_take()
+	_check(opener != null and opener.kind == Tape.Kind.STROKE and _canvas.tape.reel({}).opening.scene == _audio.active_scene, "  y con el empieza su cinta, en su escena")
+
+	_back_to_cover()
 	await _seconds(0.6)
 	var folk: Welcome.Actor = welcome._actors[3]
 	_tap(_seen(welcome, folk))
 	await _seconds(2.0)
-	_check(folk.biome.scenes.has(_audio.pending_scene) and _audio.playing and _painting().strokes.size() == 1,
-			"  y otra viste el lienzo ya, pero su musica espera al compas")
-	_check(not _painting().background.is_night() and _painting().strokes[0]._pigment.is_equal_approx(folk.biome.ink[0]), "  de la noche al papel, con sus pigmentos")
+	_check(folk.biome.scenes.has(_audio.active_scene) and not _audio.playing and painting.is_blank(), "Otra criatura, lo mismo con su bioma")
+	_check(not painting.background.is_night() and painting.background.paper == folk.biome.paper, "  de la noche al papel")
 	_audio.beat = 8.0
 	await _seconds(0.2)
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente desde la bienvenida")
@@ -2500,6 +2548,15 @@ func _check_welcome() -> void:
 	_canvas = usual
 	_audio = usual_audio
 	root.add_child(usual)
+
+
+func _back_to_cover() -> void:
+	_canvas._on_cover_chosen()
+
+
+## Los que aún se dibujan, también los que se están yendo.
+func _count_strokes() -> int:
+	return _painting().get_node("Strokes").get_child_count()
 
 
 func _seen(welcome: Welcome, actor: Welcome.Actor) -> Vector2:
@@ -4983,6 +5040,14 @@ func _open_book() -> void:
 	await _seconds(0.8)
 
 
+## Un trazo sin pasar por el lápiz, con la portada delante.
+func _line_on_canvas(from: Vector2, to: Vector2) -> void:
+	_painting().begin_stroke(0, 0, 1, from, 0.6)
+	for i in range(1, 21):
+		_painting().extend_to(from.lerp(to, i / 20.0), 0.6)
+	_painting().finish_drawing()
+
+
 func _check_notebook() -> void:
 	var usual := _canvas
 	var usual_audio := _audio
@@ -5011,6 +5076,35 @@ func _check_notebook() -> void:
 			DirAccess.remove_absolute(path)
 	_book().discard = hide
 	var first := _works().path_join(_files()[0])
+
+	# Tocar una criatura empieza otra obra, aunque sea la misma, y la de antes se queda como estaba.
+	var bytes := FileAccess.get_file_as_bytes(first)
+	_tap(_seen(welcome, welcome._actors[5]))
+	await _seconds(2.0)
+	_check(_painting().is_blank() and _files().size() == 1, "Al empezar otra, el lienzo esta en blanco y no se guarda nada")
+	_line(Vector2(300, 300), Vector2(900, 330), 0.6)
+	_canvas._on_cover_chosen()
+	await _seconds(0.5)
+	_check(_files().size() == 2 and (WorkFile.read(first) as WorkFile).state.strokes.size() == 2, "  pintar en el hace otro archivo, y el primero conserva lo suyo")
+	var second := _keeper()._path
+	var other: WorkFile = WorkFile.read(second)
+	_check(second != first and other.state.strokes.size() == 1 and other.scenes.size() == 1 and other.takes.filter(func(data: Dictionary) -> bool: return data.has("points")).size() == 1,
+			"  sin nada de la anterior dentro, tampoco su escena")
+	_check(not bytes.is_empty() and other.head.seed != (WorkFile.read(first) as WorkFile).head.seed, "  ni su semilla")
+
+	# Si no se puede guardar, no se vacía.
+	_keeper()._path = first.path_join("obra.chroma-obra") # Dentro de un archivo no cabe una carpeta
+	_line_on_canvas(Vector2(300, 500), Vector2(900, 530))
+	_tap(_seen(welcome, welcome._actors[3]))
+	await _seconds(2.0)
+	_check(_painting().strokes.size() == 2 and _painting().dressed().title == "Folk", "Con el disco lleno, el dibujo no se pierde: sigue, en el bioma elegido")
+	_keeper()._finish_writing(true) # Un intento a medias aún iría a la ruta mala
+	_keeper()._path = second
+	_canvas._on_cover_chosen()
+	await _seconds(0.5)
+	_check((WorkFile.read(second) as WorkFile).state.strokes.size() == 2, "  y se guarda en cuanto se puede")
+	_check(_canvas.open_work(first) and _same_look(made, _final_look()), "La primera se abre igual que se dejo")
+	DirAccess.remove_absolute(second)
 
 	# Muchas más, de otros días y biomas.
 	var file: WorkFile = WorkFile.read(first)

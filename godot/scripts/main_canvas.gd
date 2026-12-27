@@ -352,11 +352,7 @@ func open_work(path: String) -> bool:
 	if ids.is_empty():
 		return false
 	_open_only(null)
-	_painting.tape = null # Nada de esto es un gesto
-	_painting.clear(false)
-	_painting.clear(true)
-	_painting.history.clear()
-	_hold_music()
+	_put_away()
 	_audio.set_variation_seed(int(file.head.seed))
 	_audio.set_scene(ids[file.state.scene])
 	_scene = ids[file.state.scene]
@@ -377,6 +373,34 @@ func open_work(path: String) -> bool:
 	_keeper.follow(path, file)
 	_show_count()
 	return true
+
+
+## Otra obra, en un lienzo en blanco y en silencio: con su propia cinta, su semilla, su archivo y los niveles en su sitio. La
+## que había se queda en el cuaderno. False, sin tocar nada, si no se ha podido guardar.
+func _start_anew() -> bool:
+	_set_land(false)
+	_keeper.flush(true)
+	if _keeper.is_due():
+		return false
+	_put_away()
+	_balance.even()
+	var fresh := randi()
+	_audio.set_variation_seed(fresh)
+	tape.resume([], fresh, _audio.get_scenes()[_scene].bpm)
+	_painting.tape = tape
+	_keeper.turn_over()
+	_show_count()
+	return true
+
+
+## Vacía el lienzo sin que quede nada que deshacer. Nada de esto es un gesto: hay que volver a darle su cinta.
+func _put_away() -> void:
+	_painting.tape = null
+	_painting.clear(false)
+	_painting.clear(true)
+	_painting.history.clear()
+	_background.hour = 0.0 # Toda pieza empieza por la A
+	_hold_music()
 
 
 # --- Equilibrio y exportación ----------------------------------------------------
@@ -764,16 +788,20 @@ func _load_scenes() -> void:
 		_welcome.setup(SceneLibrary.choices(biomes))
 
 
-## Con el reloj parado la escena entra en el acto, así que lo primero que se pinte ya es suyo.
-## La música, en cambio, espera a ese primer trazo o a Play. Al volver de la portada con un dibujo a medias,
-## la escena entra en su compás, como desde la tira, pero el lienzo se viste ya.
+## Tocar una criatura es siempre empezar una obra. Con el reloj parado la escena entra en el acto, así que lo primero que se
+## pinte ya es suyo; la música, en cambio, espera a ese primer trazo o a Play.
 func _on_welcome_chosen(biome: SceneLibrary.Biome) -> void:
-	if _background.biome == null:
-		_ask_scene(biome.next_scene())
-		_show_biome(biome, _welcome.takeoff())
-	elif biome != _painting.dressed():
-		_on_biome_chosen(biome)
-		_dress(biome, _welcome.takeoff())
+	if _background.biome != null and not _start_anew():
+		# Con el disco lleno, antes que perder el dibujo, sigue en este bioma.
+		if biome != _painting.dressed():
+			_on_biome_chosen(biome)
+			_dress(biome, _welcome.takeoff())
+		return
+	var id := biome.next_scene()
+	_ask_scene(id)
+	if id == _scene: # Es la que ya había: no se la verá entrar
+		tape.enter_scene(id, _audio.get_scenes()[id].bpm)
+	_show_biome(biome, _welcome.takeoff(), true)
 
 
 func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
@@ -784,7 +812,7 @@ func _on_welcome_departed(biome: SceneLibrary.Biome) -> void:
 	create_tween().tween_property(_toolbar, "modulate:a", 1.0, 0.4)
 
 
-## Vuelve al panorama. El dibujo se queda y la música sigue.
+## Vuelve al panorama. El dibujo queda guardado, y la música sigue hasta que se elija otra cosa.
 func _on_cover_chosen() -> void:
 	_finish_drawing()
 	_open_only(null)

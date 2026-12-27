@@ -192,7 +192,7 @@ El fondo decide la piel: de día, papel y pigmento; de noche, la luz del Slice 9
 - **Nota pedal (`LayerGesture::held`):** un trazo largo (45 % del ancho), en el tercio de abajo y sin rizos es una sola nota grave que no se mueve en 4 vueltas de la progresión (`kHeldCycles`). La elige `pedal_score()`: la que mejor aguanta bajo todos los acordes. Las ventanas van con la escena, no con el trazo; con dos secciones, dura mientras no cambie la que suena (Slice 13). Arpa y celesta no sostienen: la repiten cada 8 beats. Un detalle que se une a la capa la pone en marcha, y al quitarlo vuelve a quedarse quieta. El robo de voces la deja para el final. Test: grupo `pedal` de `dsp_test`, que escribe `test_held_build_60s.wav`.
 - **Goma y capas:** cada pasada borra solo la capa en la que se está (música o paisaje) o, si está vacía, la otra. Se decide al apoyarla. Limpiar vacía la capa en la que se está; otro toque, la otra. Deshacer las devuelve.
 - **Ilustraciones (`godot/art/`):** salen de `python tools/bake_art.py` (Canvas 2D de Chrome sin ventana, fuentes en `tools/art/`). No se editan a mano. El ruido de los shaders es una textura horneada (`noise.gdshaderinc`); nada de `fbm` por píxel y fotograma.
-- **Portada (`ui/welcome.gd`):** un paisaje del día a la noche con las ocho criaturas. Cada etiqueta se mide con el contorno real de su texto. Se vuelve a ella desde la tira.
+- **Portada (`ui/welcome.gd`):** un paisaje del día a la noche con las ocho criaturas. Cada etiqueta se mide con el contorno real de su texto. Se vuelve a ella desde la tira; elegir allí empieza siempre otra obra (Slice 15b).
 - **Barra e interfaz (`ui/paper_sheet.gd`):** hoja de papel de día y de noche; la tinta cambia de golpe a mitad de la transición para que siempre se lea.
 - **Coste en el PC (1152 x 648, 128 trazos y 11 remolinos):** 1,4 ms de CPU por fotograma; en la GPU, 4,0 ms de noche y 2,3 ms en papel.
 - **No tocar sin pedirlo:** el grosor máximo del trazo, la goma por trozos y las 4 vueltas de la nota pedal están validados con la Wacom.
@@ -274,7 +274,7 @@ Solo `dsp_core`: la orquesta suena en un sitio, más ancha, con ataques más viv
 Cada instrumento tiene su nivel y lo pintado se puede guardar como música, sin que el audio en vivo se entere.
 - **Nivel (`LevelSmoother`):** va por instrumento, no por capa ni herramienta: arpa y celesta, aparte. Se aplica antes de repartir la señal a seco, sala y matices, así que a 0 no queda cola fantasma. Con 1 exacto, idéntico bit a bit al Slice 13b. El tope es `kMaxLevel` (1,35), que se repite en `balance_sheet.gd`.
 - **Callado:** la capa sigue decidiendo sus notas, para volver al momento, pero sus voces son las primeras en ceder el sitio. Sus trazos quedan tenues (`show_volume` en `musical_stroke.gd`), y la luz y la acuarela bajan más que el resto (`DEEP_HUSH`), porque si no apenas se nota.
-- **Hoja (`ui/balance_sheet.gd`):** botón «Equilibrio», junto al altavoz. Arrastrar una mancha la agranda o la encoge; un toque la devuelve a su anillo, e «Igualar», todas. Los niveles duran la sesión.
+- **Hoja (`ui/balance_sheet.gd`):** botón «Equilibrio», junto al altavoz. Arrastrar una mancha la agranda o la encoge; un toque la devuelve a su anillo, e «Igualar», todas. Los niveles son de la obra: un lienzo nuevo empieza con todos en su sitio (Slice 15b).
 - **Partitura (`offline_render.h`):** `OfflineRenderer` toca una `Score` (semilla, duración y eventos con su beat) con su propio `Engine`. Una foto del lienzo es una `Score` con todo en el beat 0. Los eventos en marcha entran en su muestra, también tras un cambio de tempo, y el resultado no depende del bloque.
 - **Cierre:** `Engine::let_ring()` para el reloj; lo sostenido se suelta y lo pulsado resuena. Son 4 s de cola con un fundido en los últimos 150 ms, hasta el cero exacto.
 - **Duración (`piece_beats`):** la pieza entera, desde su principio; los bucles se repiten hasta 16 compases. El mismo lienzo da los mismos bytes, pero no la misma improvisación que se oía.
@@ -323,7 +323,19 @@ Lo pintado se guarda solo y se vuelve a abrir desde un cuaderno, en la portada. 
 - **Guardado con prisa:** al cerrar o ir al cuaderno no hay tiempo para la miniatura; si la app sigue, se guarda otra vez con ella (`_view_late`).
 - **Test de paneo, sin aclarar:** «Al dibujar, el paneo sigue al lapiz» falló una vez con ventana (acabó en 0,12 en vez de 0,58) y no se ha repetido. No es el ancho del viewport, porque el primer valor salía bien, ni un movimiento ajeno del ratón, que da otro fallo.
 
+## Slice 15b, completado («Lienzo nuevo desde la portada»), probado con la Wacom
+Solo Godot. Donde contradiga a los Slices 10 y 14a (volver con el dibujo a medias, niveles de la sesión), vale esto.
+- **Lienzo nuevo (`_start_anew` en `main_canvas.gd`):** tocar una criatura en la portada, también la misma, empieza otra obra: en blanco, en silencio, sin nada que deshacer, con otra semilla, otra progresión, los niveles en su sitio y el pincel de la música en la mano. Herramienta, colores y simetría se recuerdan. La tira sigue cambiando de bioma sin tocar el dibujo.
+- **La anterior:** ya está en el cuaderno. Si no se ha podido guardar (disco lleno), no se vacía: el dibujo sigue, en el bioma elegido.
+- **Pasar página (`WorkKeeper.turn_over`):** obligatorio al vaciar la cinta. Sin ello, el autoguardado cree que la obra nueva sustituye a una deshecha y pisa el archivo anterior.
+- **Etiquetas (`FEET` en `ui/welcome.gd`):** siempre debajo de su criatura y a la misma distancia (`TAG_GAP`), también al despertarse y crecer. Van en su propia capa, por delante de las colinas. `portada` vigila que ninguna toque a una criatura ni a otra etiqueta, tampoco en 4:3.
+- **Con ventana:** en 2 de 9 pasadas de `portada` falló una comprobación de criaturas dormidas, cada vez una distinta. Sin ventana no ha pasado. Encaja con el ratón real sobre la ventana, pero no está demostrado.
+- **Tests en silencio (`tests/quiet.gd`):** el puente de verdad sale siempre de ahí, callado desde antes de abrir el dispositivo; nunca crearlo a mano ni devolverle el sonido. `audio_bridge_check.gd` falla si algún test de la carpeta se lo salta. Vale también para los scripts de usar y tirar.
+- **No tocar sin pedirlo:** el lienzo nuevo desde la portada y el sitio de las etiquetas están validados con la Wacom.
+
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Próxima sesión:** que tocar una criatura en la portada abra siempre un lienzo nuevo en blanco, sin pisar la obra anterior; recolocar las etiquetas de la portada, y plantear las obras históricas de ejemplo en el cuaderno.
+- **Slice 16, la próxima sesión («Dibujo»):** Rehacer, un lápiz sencillo mudo y el grosor base de cada trazo.
+- **Slice 17 («La gran ola»):** obra de prueba con Chopin, pintada por script a partir de eventos musicales en un formato propio y reutilizable.
+- **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

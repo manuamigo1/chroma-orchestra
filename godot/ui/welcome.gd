@@ -25,17 +25,27 @@ const CENTER_X := 0.487 # Del título
 # Con quién se mueve cada lámina: paralaje.
 const DEPTH := {"sky": 0.15, "far": 0.35, "mid": 0.6, "near": 1.0, "front": 1.6}
 const PARALLAX := Vector2(12.0, 6.0)
-# Sitio de cada criatura: x (del ancho), y (o distancia al suelo, si es negativa), tamaño, profundidad y nombre.
+# Sitio de cada criatura: x (del ancho), y (o distancia al suelo, si es negativa), tamaño y profundidad.
 const CAST := {
-	"cloud": [0.100, 372.0, 82.0, 0.35, 86.0],
-	"sun": [0.278, 566.0, 86.0, 0.45, -76.0],
-	"snail": [0.150, -28.0, 76.0, 1.0, 88.0],
-	"popcorn": [0.362, -38.0, 74.0, 1.0, 106.0],
-	"star": [0.604, 452.0, 62.0, 1.0, 76.0],
-	"jelly": [0.662, 690.0, 72.0, 1.0, 122.0],
-	"flame": [0.790, -28.0, 72.0, 1.0, 92.0],
-	"cat": [0.906, 462.0, 64.0, 1.0, 96.0],
+	"cloud": [0.100, 372.0, 82.0, 0.35],
+	"sun": [0.278, 566.0, 86.0, 0.45],
+	"snail": [0.150, -28.0, 76.0, 1.0],
+	"popcorn": [0.362, -38.0, 74.0, 1.0],
+	"star": [0.604, 452.0, 62.0, 1.0],
+	"jelly": [0.662, 690.0, 72.0, 1.0],
+	"flame": [0.790, -28.0, 72.0, 1.0],
+	"cat": [0.906, 462.0, 64.0, 1.0],
 }
+# Dónde acaba por abajo cada dibujo, y su centro, en su tamaño: el nombre va siempre justo debajo, sin tocarlo. El del sol,
+# en la colina que lo tapa; el del gato, bajo el cuerpo y no bajo la cola.
+const FEET := {
+	"cloud": Vector2(0.02, 0.55), "sun": Vector2(0.02, 0.56), "snail": Vector2(0.12, 0.74), "popcorn": Vector2(0.0, 0.99),
+	"star": Vector2(0.0, 0.74), "jelly": Vector2(0.0, 0.94), "flame": Vector2(0.0, 0.87), "cat": Vector2(0.03, 0.97),
+	"flower": Vector2(0.0, 0.98),
+}
+const TAG_GAP := 7.0
+const TAG_RISE := 44.0 # De la línea del nombre al borde de arriba de su papelito, y al de abajo
+const TAG_DROP := 14.0
 const MEADOW: Array[float] = [0.485, 0.045, 0.555, 0.965, 0.245, 0.725, 0.425, 0.855] # Las flores, por el prado
 const STRINGS := [["c8325a", "ff8fb0"], ["e8622f", "ffb27a"], ["d99a1c", "ffe08a"], ["4f9a4a", "8df0c4"], ["3f6fb8", "8fc8ff"]]
 const NOTES := 12
@@ -103,6 +113,7 @@ var _view := Node2D.new()
 var _sheets := {}
 var _staff := Node2D.new()
 var _thread := Node2D.new()
+var _signs := Node2D.new() # Los nombres, por delante de colinas y criaturas
 var _motes := Node2D.new()
 var _title := Node2D.new()
 var _letters: Array[Sprite2D] = []
@@ -148,7 +159,7 @@ func setup(biomes: Array[SceneLibrary.Biome]) -> void:
 		_sheets[sheet] = node
 	var far_cast := Node2D.new()
 	var near_cast := Node2D.new()
-	for node: Node2D in [_sheets.sky, _staff, _sheets.far, far_cast, _sheets.mid, _sheets.near, _thread, near_cast,
+	for node: Node2D in [_sheets.sky, _staff, _sheets.far, far_cast, _sheets.mid, _sheets.near, _thread, near_cast, _signs,
 			_motes, _sheets.front, _title]:
 		_view.add_child(node)
 	var free := 0
@@ -160,7 +171,7 @@ func setup(biomes: Array[SceneLibrary.Biome]) -> void:
 			actor.spot = CAST[biome.creature]
 		else:
 			var x := MEADOW[free] if free < MEADOW.size() else fposmod(0.09 + 0.618 * free, 1.0) * 0.9 + 0.05
-			actor.spot = [x, 42.0 if free % 2 else 6.0, 54.0, 1.0, 92.0]
+			actor.spot = [x, 42.0 if free % 2 else 6.0, 54.0, 1.0]
 			free += 1
 		_cast(actor, far_cast if actor.spot[3] < 1.0 else near_cast)
 	_build_title()
@@ -193,7 +204,7 @@ func takeoff() -> Vector2:
 	return global_position + _to_screen(_leaving.at)
 
 
-## Vuelve la portada, sobre el dibujo a medias.
+## Vuelve la portada, sobre el dibujo, que ya está guardado.
 func open() -> void:
 	_leaving = null
 	_hovered = null
@@ -263,8 +274,9 @@ func _cast(actor: Actor, layer: Node2D) -> void:
 		actor.glow.material = CanvasItemMaterial.new()
 		actor.glow.material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	actor.tag.draw.connect(_draw_tag.bind(actor))
-	for node: Node2D in [actor.glow, actor.creature] + actor.snores + [actor.tag]:
+	for node: Node2D in [actor.glow, actor.creature] + actor.snores:
 		layer.add_child(node)
+	_signs.add_child(actor.tag)
 	for snore in actor.snores:
 		snore.texture = load(ART + "z.png")
 
@@ -458,10 +470,11 @@ func _act(actor: Actor, delta: float) -> void:
 		snore.position = at + Vector2(spot[2] * (0.62 + 0.30 * u) + 5.0 * sin(7.0 * u), -spot[2] * (0.50 + 0.75 * u))
 		snore.scale = Vector2.ONE * (9.0 + 8.0 * u) / 40.0
 		snore.modulate = Color(Color("e8e0ff"), 0.75 * sin(PI * u)) if creature.night else Color(Color("3a2f45"), 0.62 * sin(PI * u))
-	var tag_y: float = y + spot[4] - 76.0 * actor.awake if kind == "sun" else actor.place.y + spot[4]
-	actor.tag.position = Vector2(at.x, minf(tag_y, HEIGHT - 30.0))
+	var tag_size := (15.5 + 4.5 * actor.awake) / 20.0
+	var feet: Vector2 = FEET[kind] * creature.unit
+	actor.tag.position = Vector2(at.x + feet.x, minf(actor.place.y + feet.y + TAG_GAP + TAG_RISE * tag_size, HEIGHT - 30.0))
 	actor.tag.rotation = 0.03 * sin(9.0 * actor.seed_value)
-	actor.tag.scale = Vector2.ONE * (15.5 + 4.5 * actor.awake) / 20.0
+	actor.tag.scale = Vector2.ONE * tag_size
 	actor.tag.modulate.a = calm
 
 
