@@ -1,7 +1,9 @@
 #include "audio_bridge.h"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/error_macros.hpp>
@@ -23,6 +25,38 @@ constexpr std::uint32_t kIdMask = (1u << kIdBits) - 1;
 std::filesystem::path to_path(const String& path) {
     const CharString utf8 = path.utf8();
     return reinterpret_cast<const char8_t*>(utf8.get_data());
+}
+
+// Las notas de la pieza entera, sección a sección en el orden en que suenan.
+Array list_notes(const chroma::SceneSpec& spec, const chroma::Scene& scene) {
+    struct Placed {
+        double beat;
+        const chroma::PieceNote* note;
+    };
+    std::vector<Placed> placed;
+    for (std::size_t i = 0; i < scene.harmony.order_size(); ++i) {
+        const chroma::HarmonyEngine::Span span = scene.harmony.span(i);
+        for (const chroma::PieceNote& note : span.section == 0 ? spec.notes : spec.notes_b) placed.push_back({span.start + note.beat, &note});
+    }
+    std::sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) {
+        return std::tie(a.beat, a.note->role, a.note->midi) < std::tie(b.beat, b.note->role, b.note->midi);
+    });
+    Array list;
+    for (const Placed& at : placed) {
+        const chroma::Chord& chord = scene.harmony.chord_at(at.beat);
+        Dictionary note;
+        note["role"] = at.note->role;
+        note["beat"] = at.beat;
+        note["beats"] = at.note->beats;
+        note["midi"] = at.note->midi;
+        note["velocity"] = at.note->velocity;
+        note["root"] = chord.root_pc;
+        note["in_chord"] = chroma::relate_note(at.note->midi, chord, 0).ref == chroma::NoteRef::ChordTone;
+        note.make_read_only();
+        list.push_back(note);
+    }
+    list.make_read_only();
+    return list;
 }
 } // namespace
 
@@ -147,8 +181,16 @@ const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const c
     PackedInt32Array form;
     for (std::size_t i = 0; i < scene.harmony.order_size(); ++i) form.push_back(scene.harmony.span(i).section);
     info["form"] = form;
+    if (chroma::has_written_parts(scene)) {
+        PackedInt32Array written;
+        for (int role = 0; role < chroma::kRoleCount; ++role) {
+            if (scene.written[static_cast<std::size_t>(role)]) written.push_back(role);
+        }
+        info["written"] = written;
+        info["opening"] = chroma::opening_beat(scene);
+    }
     const bool own = scenes_->size() < static_cast<std::size_t>(chroma::kOwnSceneCount);
-    scenes_->push_back({scene, info, own ? String() : String::utf8(chroma::write_scene(spec).c_str())});
+    scenes_->push_back({scene, info, own ? String() : String::utf8(chroma::write_scene(spec).c_str()), list_notes(spec, scene)});
     return scenes_->back().info;
 }
 
@@ -172,6 +214,11 @@ Dictionary AudioBridge::load_scene(const String& text) {
 String AudioBridge::get_scene_text(int id) const {
     ERR_FAIL_INDEX_V_MSG(id, static_cast<int>(scenes_->size()), String(), "La escena no existe.");
     return (*scenes_)[static_cast<std::size_t>(id)].text;
+}
+
+Array AudioBridge::get_scene_notes(int id) const {
+    ERR_FAIL_INDEX_V_MSG(id, static_cast<int>(scenes_->size()), Array(), "La escena no existe.");
+    return (*scenes_)[static_cast<std::size_t>(id)].notes;
 }
 
 bool AudioBridge::set_scene(int id) {
@@ -202,6 +249,12 @@ bool AudioBridge::start_export(const String& path) {
     chroma::Score score = audio_->snapshot((*scenes_)[static_cast<std::size_t>(get_active_scene())].scene);
     if (score.layers.empty()) return false;
     return export_.start(std::move(score), to_path(path));
+}
+
+bool AudioBridge::start_score_export(const ScoreBridge* score, const String& path) {
+    ERR_FAIL_NULL_V(score, false);
+    if (score->score().layers.empty()) return false;
+    return export_.start(score->score(), to_path(path));
 }
 
 void AudioBridge::cancel_export() { export_.cancel(); }
@@ -290,6 +343,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &AudioBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("set_instrument_level", "role", "level"), &AudioBridge::set_instrument_level);
     ClassDB::bind_method(D_METHOD("start_export", "path"), &AudioBridge::start_export);
+    ClassDB::bind_method(D_METHOD("start_score_export", "score", "path"), &AudioBridge::start_score_export);
     ClassDB::bind_method(D_METHOD("cancel_export"), &AudioBridge::cancel_export);
     ClassDB::bind_method(D_METHOD("get_export_state"), &AudioBridge::get_export_state);
     ClassDB::bind_method(D_METHOD("get_export_progress"), &AudioBridge::get_export_progress);
@@ -317,6 +371,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);
     ClassDB::bind_method(D_METHOD("load_scene", "text"), &AudioBridge::load_scene);
     ClassDB::bind_method(D_METHOD("get_scene_text", "id"), &AudioBridge::get_scene_text);
+    ClassDB::bind_method(D_METHOD("get_scene_notes", "id"), &AudioBridge::get_scene_notes);
     ClassDB::bind_method(D_METHOD("set_scene", "id"), &AudioBridge::set_scene);
     ClassDB::bind_method(D_METHOD("get_active_scene"), &AudioBridge::get_active_scene);
     ClassDB::bind_method(D_METHOD("get_pending_scene"), &AudioBridge::get_pending_scene);

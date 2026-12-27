@@ -63,13 +63,18 @@ public:
 
     // Escenas: `id` de 0 a 4 son las propias (own_scenes.h); load_scene añade las demás.
     // Cada una es {id, name, minor, chords, form}: `form` son sus secciones en el orden en que suenan,
-    // 0 = A y 1 = B; [0] si es un bucle. `chords`, los acordes de la A.
+    // 0 = A y 1 = B; [0] si es un bucle. `chords`, los acordes de la A. Una pieza (.chroma-piece) lleva además `written`, los
+    // papeles que tocan una partitura, y `opening`, el beat de la primera nota: en pausa, el reloj salta hasta él al entrar.
     godot::TypedArray<godot::Dictionary> get_scenes() const;
     // Contenido de un .chroma-scene. Vacío si no se puede tocar; el motivo sale con --verbose.
     godot::Dictionary load_scene(const godot::String& text);
     // La música de una escena, en el mismo formato pero sin su nombre: load_scene la vuelve a dar. Vacío en las propias,
     // que siempre están y se reconocen por su id.
     godot::String get_scene_text(int id) const;
+    // Las notas de una pieza, en orden y con cada sección tantas veces como suena; vacío si no tiene. Cada una es
+    // {role, beat, beats, midi, velocity, root, in_chord}: el beat, de la pieza entera; `velocity`, de 1 a 127; `root`, la
+    // fundamental de su acorde (0 = Do), e `in_chord`, si es una nota suya. Es de solo lectura.
+    godot::Array get_scene_notes(int id) const;
     // Entra en la siguiente frontera de compás; en pausa, en el acto.
     bool set_scene(int id);
     int get_active_scene() const;  // La que suena
@@ -80,6 +85,8 @@ public:
     // capas y los niveles de este momento. Va en segundo plano y no toca el audio en vivo; el altavoz en
     // silencio no cuenta. Falla sin capas o con otra exportación en curso.
     bool start_export(const godot::String& path);
+    // Lo mismo con una partitura escrita paso a paso, como la de la repetición: se oye entrar cada capa.
+    bool start_score_export(const ScoreBridge* score, const godot::String& path);
     void cancel_export(); // No deja nada escrito. También ocurre solo al liberar el puente
     int get_export_state() const; // 0 ninguna, 1 en curso, 2 terminada, 3 fallida
     float get_export_progress() const; // [0, 1]

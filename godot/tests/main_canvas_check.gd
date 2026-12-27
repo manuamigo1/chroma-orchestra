@@ -38,9 +38,11 @@ const WorkKeeper := preload("res://scripts/work_keeper.gd")
 const WorkCover := preload("res://scripts/work_cover.gd")
 const Work := preload("res://scripts/work.gd")
 const Notebook := preload("res://ui/notebook.gd")
+const ScorePainter := preload("res://scripts/score_painter.gd")
+const GreatWave := preload("res://scripts/great_wave.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -189,6 +191,13 @@ func _initialize() -> void:
 		_check_days()
 		_check_throwing_away()
 		await _check_notebook()
+	if _runs("pieza"):
+		await _check_piece_layers()
+		await _check_piece_work()
+		_check_piece_tape()
+	if _runs("ola"):
+		_check_wave_gestures()
+		await _check_wave_painted()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -6100,3 +6109,245 @@ func _check_notebook() -> void:
 
 
 var _works_for_app := "" # La de _open_app; vacía, no se guarda nada
+
+
+# --- Piezas escritas (Slice 17b) --------------------------------------------------------------
+
+
+## Las capas que hay de un papel.
+func _layers_playing(role: int) -> Array:
+	return _painting().pool.layers.filter(func(layer: AudioLayer) -> bool: return layer.role == role)
+
+
+func _tape_reel() -> Reel:
+	var beats := {}
+	var pieces := {}
+	for scene: Dictionary in _audio.get_scenes():
+		beats[scene.id] = scene.beats
+		if scene.has("written"):
+			pieces[scene.id] = scene
+	return _canvas.tape.reel(beats, pieces)
+
+
+## El preludio, en marcha y con el lienzo en blanco. Devuelve su id.
+func _start_piece() -> int:
+	await _start_blank()
+	var piece: Dictionary = _audio.load_scene(FileAccess.get_file_as_string("res://pieces/chopin_op28_4.chroma-piece"))
+	_canvas._biomes[piece.id] = SceneLibrary.wearing("ambient", _canvas._biomes.values())
+	_audio.set_scene(piece.id)
+	_audio.beat = 4.0 * ceilf(_audio.beat / 4.0) + 4.0
+	await _frames(2)
+	_check(_canvas._scene == piece.id and Array(_painting().pool.written) == [0, 1, 3], "La pieza entra, con tres papeles escritos")
+	return piece.id
+
+
+func _check_piece_layers() -> void:
+	var far: Array[Vector2] = [Vector2(120, 150), Vector2(900, 170), Vector2(520, 330), Vector2(120, 560), Vector2(900, 560)]
+	await _start_piece()
+	for role: int in [0, 1, 3]:
+		await _pick(role)
+		for from in far:
+			_line(from, from + Vector2(130, 12), 0.6, 15)
+			await _frames(1)
+	_check([0, 1, 3].all(func(role: int) -> bool: return _layers_playing(role).size() == 1 and _layers_playing(role)[0].strokes.size() == 5),
+			"Con partitura, cada papel escrito tiene una sola capa, aunque sus trazos esten lejos")
+	await _pick(2)
+	for from in far:
+		_line(from + Vector2(0, 30), from + Vector2(100, 40), 0.6, 15)
+		await _frames(1)
+	_check(_layers_playing(2).size() == 3, "  y el arpa, que improvisa, se reparte como siempre")
+
+	# El violista pierde su ancla, después todo, y lo recupera.
+	var before := _state()
+	await _click(_ui("EraseButton"))
+	_line(Vector2(110, 156), Vector2(270, 162), 0.99, 30)
+	await _frames(1)
+	_check(_layers_playing(1).size() == 1 and _layers_playing(1)[0].strokes.size() == 4, "Sin su primer trazo sigue siendo la misma capa")
+	var cut := _state()
+	await _click(_ui("EraseButton"))
+	await _pick(1)
+	_line(Vector2(640, 90), Vector2(760, 100), 0.6, 15)
+	_check(_layers_playing(1).size() == 1 and _layers_playing(1)[0].strokes.size() == 5, "  y lo nuevo se le une")
+	var added := _state()
+	_canvas.undo()
+	_check(_same_look(cut, _state()), "  Deshacer quita solo lo nuevo")
+	_canvas.undo()
+	_check(_same_look(before, _state()), "  y otra vez, devuelve lo borrado")
+	_canvas.redo()
+	_canvas.redo()
+	_check(_same_look(added, _state()), "  Rehacer lo deja como estaba")
+	_canvas.wipe()
+	await _frames(1)
+	_line(Vector2(900, 90), Vector2(1010, 100), 0.6, 15)
+	_line(Vector2(100, 500), Vector2(210, 510), 0.6, 15)
+	_check(_layers_playing(1).size() == 1 and _painting().pool.layers.size() == 1, "Tras la papelera, otra vez una sola")
+	for i in 3:
+		_canvas.undo()
+	_check(_same_look(added, _state()), "  y al deshacerla vuelven todas, una por papel")
+
+	# Al salir de la pieza, el reparto de siempre.
+	_audio.set_scene(0)
+	_audio.beat += 4.0
+	await _frames(2)
+	_canvas.clear()
+	await _pick(1)
+	for from in far.slice(0, 3):
+		_line(from, from + Vector2(130, 12), 0.6, 15)
+		await _frames(1)
+	_check(_layers_playing(1).size() == 3, "Sin partitura, el reparto de siempre")
+	_canvas.clear()
+
+
+## Guardada y vuelta a abrir. En la carpeta de los tests.
+func _check_piece_work() -> void:
+	var id: int = await _start_piece()
+	_keeper().folder = _works()
+	for role: int in [1, 3, 0]:
+		await _pick(role)
+		_line(Vector2(150, 160), Vector2(400, 190), 0.6)
+		await _frames(1)
+		_line(Vector2(800, 420), Vector2(1000, 400), 0.6)
+		_audio.beat += 1.0
+		await _frames(1)
+	var made := _final_look()
+	var asked := _asked_of_engine()
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var text: String = _audio.get_scene_text(id)
+	await _start_blank()
+	_audio.set_scene(0)
+	_audio.beat += 4.0
+	await _frames(2)
+	_audio.texts.erase(id) # Como en otra app, que no la conoce
+	var ambient: SceneLibrary.Biome = SceneLibrary.wearing("ambient", _canvas._biomes.values())
+	var offered := ambient.scenes.duplicate()
+	_check(_canvas.open_work(path), "Una obra con partitura se guarda y se abre")
+	var again: int = _canvas._scene
+	_check(again != id and _audio.get_scene_text(again) == text and text.count("\nnote ") == 213 and text.count("\nplay ") == 4,
+			"  con sus 213 notas y sus tramos")
+	_check(_same_look(made, _final_look()) and _asked_of_engine() == asked and asked.size() == 3, "  y una capa por papel")
+	_check(ambient.scenes == offered and _painting().dressed().key == "ambient", "  vestida de su bioma, que no la ofrece en la tira")
+	_check(not _audio.playing and fposmod(_audio.beat, 4.0) == 3.0 and _canvas.tape.opening == 3.0, "El reloj espera parado en la primera nota")
+	await _pick(1)
+	_line(Vector2(560, 90), Vector2(700, 100), 0.6)
+	await _frames(1)
+	_check(_audio.playing and _layers_playing(1).size() == 1 and _layers_playing(1)[0].strokes.size() == 3, "Lo que se pinta despues se une a su capa")
+	var further := _final_look()
+	var replayed: Array = _replay(_tape_reel())[-1]
+	replayed[1] = 0
+	_check(_same_look(further, replayed), "Volver a verla da la misma obra, con las mismas capas")
+	_keeper().folder = ""
+	_remove_works()
+	_canvas.clear()
+	_audio.set_scene(0)
+	_audio.beat += 4.0
+	_canvas._playing = true
+	_canvas._waiting = false
+	_audio.set_playing(true)
+	await _frames(2)
+
+
+## La repetición empieza en la primera nota, y lo que se quita son compases enteros.
+func _check_piece_tape() -> void:
+	var tape := Tape.new()
+	tape.opening = 3.0
+	tape.enter_scene(7, 48.0)
+	tape.advance(3.3, 3.0, false) # Pensando antes de empezar: el reloj, parado en la primera nota
+	var made := RefCounted.new()
+	tape.begin(Tape.Kind.STROKE, true, {brush = 1, pigment = 6, nib = 1, fold = 1, grain = 0.0, center = Vector2.ZERO})
+	tape.advance(0.0, 3.0, true)
+	for i in 5:
+		tape.sample(Vector2(10 * i, 0), 0.5)
+		tape.advance(0.1, 3.0 + 0.2 * (i + 1), true)
+	tape.close(made)
+	var reel := tape.reel({7: 104.0}, {7: {written = PackedInt32Array([1]), opening = 3.0}})
+	_check(is_equal_approx(reel.takes[0].start, 3.0) and is_equal_approx(reel.takes[0].end, 4.0) and reel.beats == 104.0,
+			"La repeticion empieza en la primera nota (%.2f a %.2f, %.0f beats)" % [reel.takes[0].start, reel.takes[0].end, reel.beats])
+	_check(is_equal_approx(tape.reel({7: 104.0}).takes[0].start, 3.0), "  y el trazo cae en el punto del compas en el que se hizo")
+
+
+# --- «La gran ola» (great_wave.gd) ---------------------------------------------------------------
+
+
+func _wave_piece() -> Dictionary:
+	return _audio.load_scene(FileAccess.get_file_as_string(GreatWave.PIECE))
+
+
+## Lo que tiene que cumplir la tabla de docs/ROADMAP.md, sin pintar nada.
+func _check_wave_gestures() -> void:
+	var notes: Array = _audio.get_scene_notes(_wave_piece().id)
+	var data := func(from: Array) -> Array:
+			return ScorePainter.new(from, GreatWave.new().guides, GreatWave.CANVAS).gestures.map(
+					func(gesture: ScorePainter.Gesture) -> Array: return [gesture.times, gesture.points, gesture.pressures, gesture.grain])
+	var made: Array = data.call(notes)
+	_check(notes.size() == 213 and made == data.call(notes), "Las mismas notas dan los mismos gestos (%d)" % made.size())
+	var others := notes.map(func(note: Dictionary) -> Dictionary: return note.merged({midi = 140 - note.midi}, true) if note.role == 3 else note)
+	var changed := range(made.size()).filter(func(i: int) -> bool: return data.call(others)[i][1] != made[i][1])
+	var gestures := ScorePainter.new(notes, GreatWave.new().guides, GreatWave.CANVAS).gestures
+	_check(not changed.is_empty() and changed.all(func(i: int) -> bool: return gestures[i].guide.brush == Brushes.PENCIL),
+			"  y otra melodia, otros trazos de lapiz, y solo de lapiz (%d)" % changed.size())
+
+	var alone := true
+	var inside := true
+	var steady := true
+	var sheet := Rect2(Vector2.ZERO, GreatWave.CANVAS)
+	for i in gestures.size():
+		var gesture := gestures[i]
+		alone = alone and gesture.to > gesture.from and (i == 0 or gesture.from > gestures[i - 1].to)
+		inside = inside and Array(gesture.points).all(func(point: Vector2) -> bool: return sheet.has_point(point))
+		steady = steady and Array(gesture.pressures).all(func(pressure: float) -> bool: return pressure > 0.0 and pressure < 1.0)
+	_check(alone, "Un solo lapiz: ningun gesto empieza antes de que acabe el anterior")
+	_check(inside and steady, "  ni se sale del lienzo, ni aprieta de mas")
+	_check(gestures[0].from == 3.0 and gestures[-1].to <= GreatWave.LAST_BEAT, "Del beat 3 al %.1f, como muy tarde el 88" % gestures[-1].to)
+
+	var by_role: Array[Array] = [[], [], [], [], []]
+	for gesture in gestures:
+		if gesture.guide.brush >= 0:
+			by_role[Brushes.role_of(gesture.guide.brush, gesture.guide.color)].append(gesture)
+	_check([0, 1, 3].all(func(role: int) -> bool: return by_role[role][0].to <= 4.0), "Clarinete, viola y cello estan ya en la anacrusa")
+	var within := func(role: int, times: Array) -> bool:
+			return by_role[role].size() > 0 and by_role[role].all(func(gesture: ScorePainter.Gesture) -> bool:
+					return times.any(func(span: Array) -> bool: return gesture.from >= span[0] and gesture.to <= span[1]))
+	_check(within.call(2, [[28.0, 39.0], [65.0, 91.0]]) and within.call(4, [[66.0, 71.5], [76.0, 81.0]]), "Arpa y celesta se pintan solo mientras suenan")
+	var shapes := gestures.filter(func(gesture: ScorePainter.Gesture) -> bool: return gesture.guide.brush < 0).size()
+	_check(gestures.size() - shapes <= Painting.MAX_STROKES and shapes <= 64, "Caben: %d trazos y %d formas" % [gestures.size() - shapes, shapes])
+
+
+## Pintada entera, y repetida desde su cinta.
+func _check_wave_painted() -> void:
+	var piece := _wave_piece()
+	var paintings: Array[Painting] = []
+	var tape := Tape.new()
+	var reel: Reel
+	for turn in 2:
+		var score: FakeAudioBridge = _audio.new_score()
+		root.add_child(score)
+		var painting := Replay.new_painting(score, MusicalStroke.Pace.BLIND, SceneLibrary.wearing(GreatWave.BIOME, []), GreatWave.CANVAS, GreatWave.CANVAS)
+		root.add_child(painting.get_parent())
+		await _frames(1)
+		paintings.append(painting)
+		if turn == 0:
+			GreatWave.prepare(painting, tape, piece)
+			var painter := ScorePainter.new(_audio.get_scene_notes(piece.id), GreatWave.new().guides, GreatWave.CANVAS)
+			while not painter.paint_to(painting, score.beat) and score.beat < piece.beats:
+				painting.advance(1.0 / 60.0)
+				score.advance(1.0 / 60.0)
+			reel = tape.reel({piece.id: piece.beats}, {piece.id: piece})
+		else:
+			reel.open(painting)
+			while score.beat < reel.beats:
+				reel.play_to(painting, score.beat)
+				painting.advance(1.0 / 30.0)
+				score.advance(1.0 / 30.0)
+		_check(score.errors == 0, "Pintada sin ordenes invalidas" if turn == 0 else "  y repetida, tampoco")
+	var roles := paintings[0].pool.layers.map(func(layer: AudioLayer) -> int: return layer.role)
+	roles.sort()
+	_check(roles == [0, 1, 2, 3, 4], "Una sola capa por instrumento")
+	_check(paintings[0].pool.layers.all(func(layer: AudioLayer) -> bool: return not layer.gesture.held or layer.role < 2), "  y ni arpa ni celesta en nota pedal")
+	_check(reel.beats == piece.beats and is_equal_approx(reel.takes[0].start, 3.0), "La repeticion dura una vuelta de la pieza y empieza en la primera nota")
+	var looks := paintings.map(func(painting: Painting) -> Array: return _look_of(painting, false))
+	_check(_same_look(looks[0], looks[1]) and looks[0].size() > 70, "  y da la misma obra, dato a dato (%d partes)" % looks[0].size())
+	for painting in paintings:
+		painting.audio.queue_free()
+		painting.get_parent().queue_free()
+	await _frames(1)

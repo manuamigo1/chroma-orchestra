@@ -168,6 +168,7 @@ void Engine::prepare(double sample_rate, double bpm) {
         next_scene_.bpm = bpm;
         enter_scene(0.0);
     }
+    if (has_scene_) skip_opening_silence(); // También la que ya estaba
     room_.prepare(sample_rate);
     stage_.prepare(sample_rate);
     water_.prepare(sample_rate);
@@ -248,6 +249,7 @@ void Engine::prepare(double sample_rate, double bpm) {
         layer.next_event = 0;
         layer.loop = 0;
         schedule(layer);
+        if (clock_.position() > 0 && layer.config.pattern.size() > 0) locate(layer);
     }
     const auto coefficient = [sample_rate](double seconds) {
         return static_cast<float>(1.0 - std::exp(-1.0 / (seconds * sample_rate)));
@@ -431,6 +433,7 @@ std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
         for (std::uint64_t i = 0; i < kBits && ((mask >> (bit % kBits)) & 1u) == static_cast<std::uint32_t>(open); ++i) ++bit;
         change = std::min(end_of(bit - 1), section_end);
     }
+    if (cues_ && has_scene_ && has_role(layer) && scene_.cues[static_cast<std::size_t>(layer.config.role)].any()) open &= in_cue(layer, change);
     if (open != layer.muted) return change;
     layer.muted = !open;
     if (!open && sustains(layer.config.instrument)) release_held(layer_index);
@@ -441,6 +444,22 @@ std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
         join_pattern(layer_index, kReentrySeconds);
     }
     return change;
+}
+
+// ¿Está el reloj en un tramo de los suyos? Adelanta `change` a la muestra en la que eso puede cambiar.
+bool Engine::in_cue(const Layer& layer, std::uint64_t& change) const noexcept {
+    const std::uint64_t now = clock_.position();
+    HarmonyEngine::Span span = harmony_.span_at(std::max(0.0, clock_.beats() - origin_));
+    while (clock_.sample_at(origin_ + span.end()) <= now) span = harmony_.span(span.index + 1);
+    change = std::min(change, clock_.sample_at(origin_ + span.end()));
+    bool inside = false;
+    for (const RoleCues::Cue& cue : scene_.cues[static_cast<std::size_t>(layer.config.role)].in(span.section)) {
+        const std::uint64_t from = clock_.sample_at(origin_ + span.start + cue.beat), to = clock_.sample_at(origin_ + span.start + cue.beat + cue.beats);
+        inside |= from <= now && now < to;
+        if (from > now) change = std::min(change, from);
+        if (to > now) change = std::min(change, to);
+    }
+    return inside;
 }
 
 // Se mide en la rejilla de control, así que no depende del tamaño de bloque.
@@ -491,6 +510,15 @@ std::uint64_t Engine::samples_until(double beat) const noexcept {
     return at > clock_.position() ? at - clock_.position() : 0;
 }
 
+// Parado, el reloj avanza hasta la primera nota escrita. El origen no se mueve, así que los compases tampoco.
+void Engine::skip_opening_silence() noexcept {
+    const double opening = opening_beat(scene_);
+    if (opening <= 0.0) return;
+    const std::uint64_t ahead = samples_until(origin_ + opening);
+    clock_.advance(static_cast<std::uint32_t>(ahead));
+    feedback_.beat_position.store(clock_.beats(), std::memory_order_relaxed);
+}
+
 double Engine::scene_beat() const noexcept { return std::max(0.0, clock_.beats() - origin_); }
 
 // Primera frontera de compás que aún no ha pasado.
@@ -523,6 +551,7 @@ void Engine::enter_scene(double bar) noexcept {
         clock_.set_bpm_at(sample_rate_, scene_.bpm, bar);
     } else {
         clock_.set_bpm(sample_rate_, scene_.bpm);
+        skip_opening_silence();
     }
     feedback_.scene_beat.store(scene_beat(), std::memory_order_relaxed);
     feedback_.scene_tag.store(scene_.tag, std::memory_order_release);

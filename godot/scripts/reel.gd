@@ -1,7 +1,8 @@
 extends RefCounted
-## Una grabación (tape.gd) preparada para repetirse: empieza en el último lienzo en blanco, en el beat 0, y entre dos cosas
-## que pasan nunca hay más de un compás. Lo que sobra se quita por compases enteros, así que todo entra en el mismo punto
-## del compás en el que se hizo. No cambia la cinta.
+## Una grabación (tape.gd) preparada para repetirse: empieza en el último lienzo en blanco, en el beat 0 (o en la primera
+## nota, si la escena es una pieza escrita: ahí empieza también el reloj), y entre dos cosas que pasan nunca hay más de un
+## compás. Lo que sobra se quita por compases enteros, así que todo entra en el mismo punto del compás en el que se hizo. No
+## cambia la cinta.
 
 const Brushes := preload("res://scripts/brushes.gd")
 const Tape := preload("res://scripts/tape.gd")
@@ -62,9 +63,11 @@ var _next := 0
 var _played := 0.0 # El beat de lo último que se ha repetido
 var _depths := PackedInt32Array() # Por paso, lo que tenía el historial de la obra antes de darlo
 var _begins := {} # Toma -> el paso en que empieza
+var _pieces := {} # id de escena -> {written, opening}, solo las que llevan partitura
 
 
-func _init(recorded: Array[Tape.Take], scene_beats: Dictionary) -> void:
+func _init(recorded: Array[Tape.Take], scene_beats: Dictionary, pieces := {}) -> void:
+	_pieces = pieces
 	var first := 0
 	for i in recorded.size():
 		if recorded[i].from_blank:
@@ -94,6 +97,7 @@ func open(painting: Painting) -> void:
 	for role in opening.levels.size():
 		painting.audio.set_instrument_level(role, opening.levels[role])
 	painting.audio.set_scene(opening.scene)
+	_follow_score(painting, opening.scene)
 	opening.dress(painting)
 
 
@@ -139,6 +143,7 @@ func _rewind(painting: Painting, beat: float) -> void:
 	for i in to:
 		if _steps[i][2] == Step.SET:
 			now.take_in(_steps[i][3])
+	_follow_score(painting, now.scene)
 	now.dress(painting)
 
 
@@ -175,7 +180,8 @@ func _squeeze() -> void:
 	if before.is_empty():
 		return
 	before.sort()
-	var after := PackedFloat64Array([fposmod(before[0], BAR)])
+	var clock: float = _pieces.get(opening.scene, {}).get("opening", 0.0)
+	var after := PackedFloat64Array([clock + fposmod(before[0] - clock, BAR)])
 	for i in range(1, before.size()):
 		var gap := before[i] - before[i - 1]
 		if gap > BAR + ROUNDING:
@@ -296,6 +302,11 @@ func _play(painting: Painting, take: Tape.Take, what: Step, i: int, hurry: bool)
 			painting.push(what != Step.CLOSE, pos, pressure, extra)
 
 
+## Los papeles escritos de la escena, que se reparten de otra manera (layer_pool.gd).
+func _follow_score(painting: Painting, scene: int) -> void:
+	painting.pool.written = _pieces.get(scene, {}).get("written", PackedInt32Array())
+
+
 func _apply(painting: Painting, kind: Tape.Kind, with: Dictionary, hurry: bool) -> void:
 	match kind:
 		Tape.Kind.WIPE:
@@ -309,4 +320,6 @@ func _apply(painting: Painting, kind: Tape.Kind, with: Dictionary, hurry: bool) 
 			painting.show_biome(with.biome, with.origin, hurry)
 			painting.recolor(with.biome, with.origin, hurry)
 		Tape.Kind.ASK_SCENE:
-			painting.audio.set_scene(with.scene) # ENTER_SCENE no hace nada: cuándo entra lo decide el motor
+			painting.audio.set_scene(with.scene) # Cuándo entra lo decide el motor
+		Tape.Kind.ENTER_SCENE:
+			_follow_score(painting, with.scene)

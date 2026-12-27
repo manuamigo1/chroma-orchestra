@@ -61,6 +61,9 @@ var replay_playing := false
 var replay_duration := 0.0
 var replay_time := 0.0 ## Corre sola mientras suena
 var seeks: Array[float] = []
+var _is_score := false
+var _begun := false # Una partitura que aún no avanza es un motor parado
+var _from := 0.0 # El beat en el que empezó
 var video_able := true
 var video := {} ## Lo que se pidió al empezarlo
 var video_state := 0
@@ -77,16 +80,18 @@ func new_score() -> Node:
 	var score: Node = get_script().new()
 	score.scenes = scenes
 	score.playing = true
+	score._is_score = true
 	return score
 
 
 func advance(seconds: float) -> void:
+	_begun = true
 	beat += 2.0 * seconds
-	section = section_at(0.5 * beat)
+	section = section_at(0.5 * (beat - _from))
 
 
 func finish(beats: float) -> void:
-	duration = 0.5 * beats + 4.0
+	duration = 0.5 * (beats - _from) + 4.0
 
 
 func get_duration() -> float:
@@ -94,15 +99,15 @@ func get_duration() -> float:
 
 
 func beat_at(seconds: float) -> float:
-	return 2.0 * seconds
+	return _from + 2.0 * seconds
 
 
 func time_at(at_beat: float) -> float:
-	return 0.5 * at_beat
+	return 0.5 * (at_beat - _from)
 
 
 func section_at(seconds: float) -> int:
-	return int(fposmod(2.0 * seconds, 64.0) >= 32.0) if duration == 0.0 or seconds < duration - 4.0 else 1
+	return int(fposmod(_from + 2.0 * seconds, 64.0) >= 32.0) if duration == 0.0 or seconds < duration - 4.0 else 1
 
 
 func open_replay(score: Node) -> bool:
@@ -296,6 +301,7 @@ func get_export_progress() -> float:
 
 
 var variation_seed := 7
+var _notes := {}
 var texts := {} ## id de una escena cargada -> su texto, sin el nombre
 
 
@@ -310,6 +316,10 @@ func set_variation_seed(value: int) -> void:
 
 func get_sound_version() -> int:
 	return 1
+
+
+func get_scene_notes(id: int) -> Array:
+	return _notes.get(id, [])
 
 
 func get_scene_text(id: int) -> String:
@@ -329,7 +339,8 @@ func get_scenes() -> Array[Dictionary]:
 
 
 func load_scene(text: String) -> Dictionary:
-	if not text.begins_with("chroma-scene 1") or "chord " not in text:
+	var is_piece := text.begins_with("chroma-piece 1")
+	if not (is_piece or text.begins_with("chroma-scene 1")) or "chord " not in text:
 		return {}
 	var form := PackedInt32Array([0])
 	if "section B" in text: # Sin orden escrito, A A B B
@@ -338,6 +349,32 @@ func load_scene(text: String) -> Dictionary:
 			form = Array(text.get_slice("form ", 1).get_slice("\n", 0).split(" ")).map(func(s: String) -> int: return int(s == "B"))
 	var info := {"id": scenes.size(), "name": text.get_slice("name ", 1).get_slice("\n", 0), "minor": "mode AMinor" in text,
 			"chords": text.get_slice("section B", 0).count("chord "), "form": form, "bpm": 120.0, "beats": 64.0}
+	if is_piece: # Lo que hace falta para repartir las capas y para empezar en la primera nota
+		var parts := ["cello", "viola", "harp", "clarinet", "celesta"]
+		var written := PackedInt32Array()
+		var opening := INF
+		for line in text.get_slice("section B", 0).split("\n"):
+			if line.begins_with("note "):
+				var role := parts.find(line.get_slice(" ", 1))
+				if role not in written:
+					written.append(role)
+				opening = minf(opening, line.get_slice(" ", 2).to_float())
+		var notes := []
+		var from := 0.0
+		var beats := 0.0
+		for line in text.split("\n"):
+			var words := line.strip_edges().split(" ")
+			if words[0] == "section":
+				from = beats
+			elif words[0] == "chord":
+				beats += words[1].to_float()
+			elif words[0] == "note":
+				notes.append({role = parts.find(words[1]), beat = from + words[2].to_float(), beats = words[3].to_float(), midi = words[4].to_int(), velocity = words[5].to_int()})
+		notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.beat < b.beat or a.beat == b.beat and (a.role < b.role or a.role == b.role and a.midi < b.midi))
+		_notes[info.id] = notes
+		info.beats = beats
+		written.sort()
+		info.merge({"written": written, "opening": opening})
 	texts[info.id] = "\n".join(Array(text.split("\n")).filter(func(line: String) -> bool: return not line.begins_with("name ")))
 	scenes.append(info)
 	return info
@@ -349,8 +386,10 @@ func set_scene(id: int) -> bool:
 		return false
 	scene_requests += 1
 	pending_scene = id
-	if not playing:
+	if not playing or _is_score and not _begun:
 		_enter_scene()
+		beat = maxf(beat, 4.0 * floorf(beat / 4.0) + scenes[id].get("opening", 0.0)) # Parado, salta a la primera nota
+		_from = beat
 	return true
 
 

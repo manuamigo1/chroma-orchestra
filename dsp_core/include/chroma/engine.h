@@ -67,10 +67,12 @@ public:
     // Respiración de las capas con papel (breath.h), activa por defecto. La misma semilla da
     // el mismo render; sin variación, cada parte se repite tal como está escrita.
     void set_variation(bool enabled, std::uint32_t seed = 1) noexcept;
+    // Si se hace caso a los tramos de la escena (RoleCues), como al empezar. Sin ellos, arpa y celesta improvisan siempre.
+    void set_cues(bool enabled) noexcept { cues_ = enabled; } // follow_mask() se entera antes de la próxima muestra
     // Cambia el tempo sin saltar de beat; las notas ya iniciadas conservan su duración.
     bool set_bpm(double bpm) noexcept;
     // Cambia armonía, tempo y patrones a la vez, en la siguiente frontera de compás; en
-    // pausa, en el acto. Si ya había una escena en espera, la sustituye.
+    // pausa, en el acto, y si trae notas escritas el reloj salta a la primera. Si ya había una escena en espera, la sustituye.
     bool set_scene(const Scene& scene) noexcept;
     HarmonyEngine& harmony() noexcept { return harmony_; }
 
@@ -192,6 +194,8 @@ private:
     float touch_amount(std::size_t layer_index, bool counts) noexcept;
     void start_mirror(std::size_t layer_index, const BreathNote& note) noexcept;
     std::uint64_t follow_mask(std::size_t layer_index) noexcept;
+    bool in_cue(const Layer& layer, std::uint64_t& change) const noexcept;
+    void skip_opening_silence() noexcept;
     void release_held(std::size_t layer_index) noexcept;
     void update_filter(Layer& layer) const noexcept;
     float arc_now() const noexcept;
@@ -218,6 +222,7 @@ private:
     OnsetCrowd crowd_; // Entre todas las capas
     std::uint32_t mirror_counter_ = 0; // Aparte: un reflejo no cambia el azar de las demás notas
     bool variation_ = true;
+    bool cues_ = true;
     std::uint32_t seed_ = 1;
     std::uint32_t births_ = 0;    // Capas creadas: cada una tiene su propia semilla
     float travel_decay_ = 1.0f, agitation_decay_ = 1.0f;

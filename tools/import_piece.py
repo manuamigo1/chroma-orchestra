@@ -1,13 +1,14 @@
 """Convierte una obra en MIDI en una pieza de Chroma Orchestra: sus notas, una a una, y el acorde que suena en cada momento.
 
 Uso: python tools/import_piece.py obra.mid --out godot/pieces/obra.chroma-piece --name "Preludio" --key E:min
-         --melody 1 --accompaniment 2 [--sections 13,13] [--tempo 48] [--sustain] [--source "de dónde sale"]
+         --melody 1 --accompaniment 2 [--sections 13,13] [--tempo 48] [--sustain] [--play A:harp:28:11]... [--source "de dónde sale"]
 
 A diferencia de import_progressions.py, lo que se importa se toca tal como está escrito; nadie improvisa encima. Solo vale
 para música libre de derechos: a diferencia de los *.chroma-scene, las piezas sí se versionan.
 
 Reparto: la voz de arriba de la pista de la melodía es el clarinete; la de abajo del acompañamiento, el cello, que
-toca en divisi lo que la viola no alcanza; y lo que quede en medio, la viola. Arpa y celesta no tienen parte: improvisan sobre los acordes, como en cualquier escena.
+toca en divisi lo que la viola no alcanza; y lo que quede en medio, la viola. Arpa y celesta no tienen parte: improvisan sobre los acordes, como en cualquier escena;
+con --play, solo en los tramos que se digan.
 
 Ninguna nota se cambia de altura. Con --sustain, las corcheas repetidas del acompañamiento, que son de piano, se funden en
 notas largas de arco, más suaves que la melodía; sin él, cada una queda en su sitio y con su duración. Las que no están en su acorde (apoyaturas, notas de paso) se guardan igual, y solo se avisa de
@@ -24,6 +25,7 @@ El formato lo lee dsp_core (scene_file.cpp). Los beats son negras y se cuentan d
     form A B
     section A
     chord <beats> <fundamental> <bajo> <nota> <nota>...
+    play <instrumento> <beat> <beats>      cuándo improvisa el que no tiene notas; sin ningún tramo, siempre
     note <instrumento> <beat> <beats que dura> <midi> <velocidad, de 1 a 127>
 """
 
@@ -44,6 +46,7 @@ RANGES = {"cello": (35, 76), "viola": (48, 88), "clarinet": (50, 91)}  # Lo que 
 # Con --sustain: cuánta fuerza del piano llega a la cuerda y su techo, para que la melodía mande también en el clímax; lo que
 # conservan los acordes que ya eran largos, y las voces de la viola. Aprobado de oído con el preludio de Chopin.
 STRING_SHARE, STRING_CEILING, LONG_SHARE, VIOLA_VOICES = 0.54, 32, 0.65, 3
+IMPROVISERS = ("harp", "celesta")
 MOST_VOICES = {"cello": 3, "viola": 6}  # El clarinete toca una: si se pisan dos (un mordente), la nueva suelta a la otra
 NOTE_NAMES = ("Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "Sib", "Si")
 LETTERS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -361,7 +364,28 @@ def read_key(text):
     return kind, [(tonic + step) % 12 for step in SCALES[kind]]
 
 
-def write_piece(piece, name, key, source="", sustained=False):
+def read_cue(text):
+    """«A:harp:28:11» -> sección, instrumento, beat y beats."""
+    words = text.split(":")
+    try:
+        letter, part, beat, beats = words[0], words[1], float(words[2]), float(words[3])
+    except (IndexError, ValueError):
+        letter = part = ""
+    if len(words) != 4 or letter not in ("A", "B") or part not in IMPROVISERS:
+        raise ImportProblem(f"tramo «{text}»: se escribe como A:harp:28:11, con {' o '.join(IMPROVISERS)}")
+    return letter, part, beat, beats
+
+
+def check_cues(piece, cues):
+    for letter, part, beat, beats in cues:
+        index = "AB".index(letter)
+        length = sum(chord.beats for chord in piece.sections[index].chords) if index < len(piece.sections) else 0
+        if not (beat >= 0 and beats > 0 and beat + beats <= length):
+            raise ImportProblem(f"tramo de {part} en el beat {number(beat)}: no cabe en la sección {letter}")
+
+
+def write_piece(piece, name, key, source="", sustained=False, cues=()):
+    check_cues(piece, cues)
     kind, pitches = read_key(key)
     lines = ["chroma-piece 1"] + ([f"# {source}"] if source else []) + ["# Escrita por tools/import_piece.py"]
     if sustained:
@@ -374,6 +398,7 @@ def write_piece(piece, name, key, source="", sustained=False):
         if len(piece.sections) == 2:
             lines.append(f"section {letter}")
         lines += [f"chord {number(chord.beats)} {chord.root} {chord.bass} " + " ".join(map(str, chord.tones)) for chord in section.chords]
+        lines += [f"play {part} {number(beat)} {number(beats)}" for at, part, beat, beats in cues if at == letter]
         for part, notes in section.parts.items():
             lines += [f"note {part} {number(note.beat)} {number(note.beats)} {note.midi} {note.velocity}" for note in notes]
     return "\n".join(lines) + "\n"
@@ -390,11 +415,12 @@ def main(arguments=None):
     parser.add_argument("--sections", type=lambda text: [int(bars) for bars in text.split(",")], help="compases de A y de B: 13,13")
     parser.add_argument("--tempo", type=float, help="negras por minuto; si falta, el del archivo")
     parser.add_argument("--sustain", action="store_true", help="funde las corcheas repetidas del acompañamiento en notas largas, más suaves")
+    parser.add_argument("--play", action="append", default=[], help="sección:instrumento:beat:beats en los que improvisa el arpa o la celesta: A:harp:28:11")
     parser.add_argument("--source", default="", help="una línea: la edición, la licencia y la dirección")
     options = parser.parse_args(arguments)
     try:
         piece = convert(options.midi, options.melody, options.accompaniment, options.sections, options.tempo, options.sustain)
-        text = write_piece(piece, options.name, options.key, options.source, options.sustain)
+        text = write_piece(piece, options.name, options.key, options.source, options.sustain, [read_cue(text) for text in options.play])
     except (ImportProblem, OSError, EOFError, ValueError) as problem:
         print(f"{options.midi.name}: {problem}", file=sys.stderr)
         return 1

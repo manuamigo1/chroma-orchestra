@@ -50,6 +50,7 @@ var _audio: Node
 var _live: Painting
 var _tape: Tape
 var _beats := {} # Lo que dura la pieza de cada escena, por id
+var _pieces := {} # Las que llevan partitura
 var _size := Vector2i.ONE
 var _score: Node
 var _writer: Painting # La que escribe a ciegas
@@ -101,6 +102,8 @@ func open(live: Painting, tape: Tape, audio: Node) -> void:
 	_size = Vector2i(live.get_viewport_rect().size)
 	for scene: Dictionary in audio.get_scenes():
 		_beats[scene.id] = scene.beats
+		if scene.has("written"):
+			_pieces[scene.id] = scene
 	var silence: Node = audio.new_score() # Mientras se escribe, el motor en vivo ya está callado y quieto
 	audio.open_replay(silence)
 	silence.free()
@@ -109,14 +112,14 @@ func open(live: Painting, tape: Tape, audio: Node) -> void:
 	add_child(_score)
 	_writer = new_painting(_score, MusicalStroke.Pace.BLIND, live.home, _size, _size)
 	add_child(_writer.get_parent())
-	_writer_reel = tape.reel(_beats)
+	_writer_reel = tape.reel(_beats, _pieces)
 	_writer_reel.open(_writer)
 
 	_deaf = ReplayAudio.new()
 	add_child(_deaf)
 	painting = new_painting(_deaf, MusicalStroke.Pace.STEPS, live.home, _size, _size)
 	add_child(painting.get_parent())
-	_reel = tape.reel(_beats)
+	_reel = tape.reel(_beats, _pieces)
 	_reel.open(painting)
 	painting.get_parent().render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_view.texture = (painting.get_parent() as SubViewport).get_texture()
@@ -207,7 +210,7 @@ func is_dragging() -> bool:
 
 ## Empieza a guardar el vídeo. False si no se puede.
 func save_film(path: String) -> bool:
-	return is_ready and film.start(path, _tape.reel(_beats), _score, _audio, _live.home, _size)
+	return is_ready and film.start(path, _tape.reel(_beats, _pieces), _score, _audio, _live.home, _size)
 
 
 func _follow(delta: float) -> void:

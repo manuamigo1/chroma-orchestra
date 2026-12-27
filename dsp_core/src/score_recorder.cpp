@@ -12,7 +12,7 @@ constexpr double kRounding = 1.0e-7; // Beats: menos que una muestra
 
 ScoreRecorder::ScoreRecorder(std::uint32_t seed) {
     score_.seed = seed;
-    stretches_.push_back({0.0, 0.0, 120.0, kNone}); // Como el motor antes de recibir una escena
+    stretches_.push_back({0.0, 0.0, 120.0, 0.0, kNone}); // Como el motor antes de recibir una escena
 }
 
 bool ScoreRecorder::set_scene(const Scene& scene) {
@@ -24,8 +24,9 @@ bool ScoreRecorder::set_scene(const Scene& scene) {
     if (started_) {
         waiting_ = index;
     } else {
+        const double now = beat(), origin = kBeatsPerBar * std::floor(now / kBeatsPerBar); // La misma cuenta que Engine::enter_scene()
         stretches_.clear();
-        enter(0.0, 0.0, index);
+        enter(0.0, std::max(now, origin + opening_beat(scene)), origin, index);
     }
     return true;
 }
@@ -91,7 +92,7 @@ void ScoreRecorder::advance(double seconds) {
         const double bar = kBeatsPerBar * std::ceil((beat() - kRounding) / kBeatsPerBar);
         const double at = std::max(seconds_at(bar), now_);
         if (at <= target) {
-            enter(at, bar, waiting_);
+            enter(at, bar, bar, waiting_);
             waiting_ = kNone;
         }
     }
@@ -103,8 +104,8 @@ void ScoreRecorder::finish(double beats) {
     score_.beats = beats;
 }
 
-void ScoreRecorder::enter(double seconds, double beat, std::size_t scene) {
-    stretches_.push_back({seconds, beat, score_.scenes[scene].bpm, scene});
+void ScoreRecorder::enter(double seconds, double beat, double origin, std::size_t scene) {
+    stretches_.push_back({seconds, beat, score_.scenes[scene].bpm, origin, scene});
 }
 
 const ScoreRecorder::Stretch& ScoreRecorder::stretch_at(double seconds) const noexcept {
@@ -128,7 +129,7 @@ int ScoreRecorder::section_at(double seconds) const noexcept {
     if (score_.beats > 0.0) seconds = std::min(seconds, seconds_at(score_.beats) - 1.0e-4);
     const Stretch& s = stretch_at(seconds);
     if (s.scene == kNone) return 0;
-    return score_.scenes[s.scene].harmony.span_at(std::max(0.0, beat_at(seconds) - s.beat)).section;
+    return score_.scenes[s.scene].harmony.span_at(std::max(0.0, beat_at(seconds) - s.origin)).section;
 }
 
 std::uint32_t ScoreRecorder::scene_tag_at(double seconds) const noexcept {

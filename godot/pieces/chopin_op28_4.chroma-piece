@@ -32,6 +32,7 @@ chord 2 9 0 9 0 4
 chord 2 11 11 11 3 9
 chord 2 9 0 9 0 4
 chord 4 11 11 11 3 9
+play harp 28 11
 note cello 4 4 55 21
 note cello 8 4 54 21
 note cello 12 4 53 21
@@ -154,6 +155,9 @@ chord 4 0 10 0 7 10
 chord 2 11 11 11 4 6
 chord 2 11 11 11 3 6
 chord 4 4 4 4 7 11
+play harp 13 26
+play celesta 14 5.5
+play celesta 24 5
 note cello 0 4 55 23
 note cello 4 2 54 28
 note cello 6 2 53 31

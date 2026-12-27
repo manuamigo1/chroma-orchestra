@@ -670,6 +670,7 @@ std::optional<Scene> arrange_scene(const SceneSpec& spec, std::string& error) {
         return fail("los acordes no caben en el registro o en los eventos de un patron");
     }
     if (const std::string reason = write_notes(spec, scene); !reason.empty()) return fail(reason);
+    if (const std::string reason = write_cues(spec, scene); !reason.empty()) return fail(reason);
     return scene;
 }
 

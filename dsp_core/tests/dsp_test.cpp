@@ -5621,7 +5621,7 @@ void test_piece_file(const SceneSpec& spec, const Scene& scene) {
 
     const std::string written = write_scene(spec);
     const auto again = parse_scene(written, error);
-    check(again && again->notes == spec.notes && again->notes_b == spec.notes_b && again->key == spec.key && again->meter == spec.meter && again->bpm == spec.bpm && again->order == spec.order &&
+    check(again && again->notes == spec.notes && again->notes_b == spec.notes_b && again->cues == spec.cues && again->cues_b == spec.cues_b && spec.cues.size() == 1 && spec.cues_b.size() == 3 && again->key == spec.key && again->meter == spec.meter && again->bpm == spec.bpm && again->order == spec.order &&
               same_steps(again->steps, spec.steps) && same_steps(again->steps_b, spec.steps_b) && write_scene(*again) == written && written.find("Preludio") == std::string::npos,
           "Pieza: escrita y vuelta a leer es la misma, sin su nombre", error);
 
@@ -5631,7 +5631,7 @@ void test_piece_file(const SceneSpec& spec, const Scene& scene) {
     check(small_scene && small->bpm == 72.5 && small_scene->written[4] && !small_scene->written[0] && resolve_note(small_scene->parts[4].pattern[0].note, small_scene->harmony.chord_at(1.5), small_scene->parts[4].register_base) == 82,
           "Pieza: un solo papel escrito, en un bucle y con una nota cromatica", error);
     int accepted = 0;
-    for (const std::string& body : {head + chord + "note organ 0 1 60 80\n", head + chord + "note viola 0 1 60\n", head + chord + "note viola 0 1 60 0\n", head + chord + "note viola 0 1 60 80 1\n",
+    for (const std::string& body : {head + chord + "note organ 0 1 60 80\n", head + chord + "note viola 0 1 60\n", head + chord + "play harp 0\n", head + chord + "play organ 0 1\n", head + chord + "play harp 0 1 2\n", "chroma-scene 1\n" + chord + "play harp 0 1\n", head + chord + "note viola 0 1 60 0\n", head + chord + "note viola 0 1 60 80 1\n",
                                     head + "bpm 80\n" + chord, head + "meter 3 4\n" + chord, head + "key 0 2 4\n" + chord, head + "key 0 0 2 4 5 7 9\n" + chord, head + chord + "key 0 2 4 5 7 9 11\n",
                                     std::string("chroma-piece 2\ntempo 80\n") + chord, "chroma-scene 1\nbpm 80\n" + chord + "note viola 0 1 60 80\n"}) {
         accepted += parse_scene(body, error).has_value();
@@ -5645,7 +5645,7 @@ void test_piece_file(const SceneSpec& spec, const Scene& scene) {
     check(full_scene && full_scene->parts[1].pattern.size() == 256, "Pieza: caben 256 notas en un papel");
     crowd.clear();
     for (int i = 0; i < 257; ++i) crowd += "note viola " + std::to_string(i / 128.0) + " 0.01 60 80\n";
-    for (const std::string& notes_of : {std::string("note viola 0 1 47 80\n"), std::string("note clarinet 0 1 92 80\n"), std::string("note viola 4 1 60 80\n"), std::string("note viola 0 0 60 80\n"), crowd}) {
+    for (const std::string& notes_of : {std::string("note viola 0 1 47 80\n"), std::string("note clarinet 0 1 92 80\n"), std::string("note viola 4 1 60 80\n"), std::string("note viola 0 0 60 80\n"), std::string("note viola 0 1 60 80\nplay viola 0 1\n"), std::string("play viola 3 2\n"), std::string("play viola -1 2\n"), std::string("play viola 0 0\n"), crowd}) {
         const auto bad = parse_scene(head + chord + notes_of, error);
         played += !bad || arrange_scene(*bad, error).has_value() || error.find("viola") == std::string::npos && error.find("clarinet") == std::string::npos;
     }
@@ -5654,11 +5654,13 @@ void test_piece_file(const SceneSpec& spec, const Scene& scene) {
     check(played == 0, "  y no mueve de octava lo que no cabe en su instrumento, ni deja media pieza sin tocar", error);
 }
 
-// Una capa sola de la pieza, desde el principio.
+// Una capa sola de la pieza. El motor empieza en su primera nota: delante va el silencio que se salta, y así los beats se
+// cuentan siempre desde el principio de la escena.
 std::vector<float> play_part(const Scene& scene, int role, double from_beat, double beats, std::uint32_t seed = kBreathSeed, const LayerGesture& gesture = {}, std::uint32_t mask = 0xFFFFFFFFu,
                              const std::vector<std::uint32_t>& blocks = {512}) {
     auto engine = make_breathing_engine(scene, seed);
     const auto at = [&](double beat) { return static_cast<std::uint32_t>(std::llround(beat * 60.0 / scene.bpm * kSampleRate / kGrid)) * kGrid; };
+    const std::uint32_t skipped = at(opening_beat(scene));
     const auto add = [&](Engine& e) {
         LayerConfig config = role_layer(role);
         config.gesture = gesture;
@@ -5667,9 +5669,11 @@ std::vector<float> play_part(const Scene& scene, int role, double from_beat, dou
         e.set_layer(0, config);
     };
     if (from_beat == 0.0) add(*engine);
-    return render(*engine, at(from_beat + beats), blocks, [&](Engine& e, std::uint32_t frame) {
-        if (from_beat > 0.0 && frame == at(from_beat)) add(e);
+    auto out = render(*engine, at(from_beat + beats) - skipped, blocks, [&](Engine& e, std::uint32_t frame) {
+        if (from_beat > 0.0 && frame + skipped == at(from_beat)) add(e);
     });
+    out.insert(out.begin(), 2 * static_cast<std::size_t>(skipped), 0.0f);
+    return out;
 }
 
 void test_piece_audio(const SceneSpec& spec, const Scene& scene) {
@@ -5740,8 +5744,9 @@ void test_piece_audio(const SceneSpec& spec, const Scene& scene) {
 
     // Entrar tarde: retoma la nota que suena, y respeta un silencio.
     const auto level = [&](const std::vector<float>& stereo, double from, double to) { return loudest_db(stereo, from * beat_s, to * beat_s); };
-    const auto early = play_part(scene, 3, 1.0, 4.0), late = play_part(scene, 3, 5.0, 2.0);
-    check(level(early, 1.0, 2.99) < -90.0 && level(early, 3.1, 3.7) > -40.0, "Pieza: una capa que nace en el silencio de la anacrusa espera a su nota", text("%.0f y %.0f dBFS", level(early, 1.0, 2.99), level(early, 3.1, 3.7)));
+    const auto early = play_part(scene, 3, 106.2, 2.8), late = play_part(scene, 3, 5.0, 2.0); // El silencio, en la segunda vuelta
+    check(level(early, 106.2, 106.99) < -90.0 && level(early, 107.1, 107.7) > -40.0, "Pieza: una capa que nace en el silencio de la anacrusa espera a su nota",
+          text("%.0f y %.0f dBFS", level(early, 106.2, 106.99), level(early, 107.1, 107.7)));
     check(level(late, 5.2, 6.8) > -40.0 && std::abs(cents(measure_hz(slice(channel(late, 0), 5.6, 0.33), kSampleRate), midi_hz(71))) < 30.0, "  y a mitad de una nota larga, la retoma");
 
     // La goma: el tramo 12 de los 32 va del beat 19,5 al 21,125, en mitad de un La.
@@ -5759,6 +5764,100 @@ void test_piece_audio(const SceneSpec& spec, const Scene& scene) {
         }
     }
     check(improvised > 60 && outside == 0, "Pieza: arpa y celesta, sin parte, improvisan en su armonia", text("%d notas, %d fuera", improvised, outside));
+}
+
+// Tramos (`play`): arpa y celesta solo suenan en los suyos, y apagarlos deja la pieza como si no los tuviera.
+void test_piece_cues(const Scene& scene) {
+    const double beat_s = 60.0 / scene.bpm;
+    const auto level = [&](const std::vector<float>& stereo, double from, double to) { return loudest_db(stereo, from * beat_s, to * beat_s); };
+    struct Cue { double from, to; };
+    const std::vector<std::vector<Cue>> cues{{{28, 39}, {65, 91}}, {{66, 71.5}, {76, 81}}}; // Beats de la escena
+    for (int i = 0; i < 2; ++i) {
+        const int role = i == 0 ? 2 : 4;
+        const auto out = play_part(scene, role, 0.0, 208.0);
+        double loudest = -200.0, softest = 0.0;
+        for (int turn = 0; turn < 2; ++turn) {
+            double quiet_from = turn == 0 ? 0.0 : 104.0; // Lo último ya se ha apagado
+            for (const Cue& cue : cues[static_cast<std::size_t>(i)]) {
+                const double from = 104.0 * turn + cue.from, to = 104.0 * turn + cue.to;
+                // Lo pulsado muere solo: no se mide mientras resuena.
+                if (from > quiet_from) loudest = std::max(loudest, level(out, quiet_from, from));
+                softest = std::min(softest, level(out, from, to));
+                quiet_from = to + 6.0;
+            }
+            loudest = std::max(loudest, level(out, quiet_from, 104.0 * (turn + 1)));
+        }
+        check(loudest < -60.0 && softest > -45.0, i == 0 ? "Tramos: el arpa solo suena en los suyos, tambien en la segunda vuelta" : "Tramos: la celesta, tambien, y calla en toda la A",
+              text("fuera %.0f, dentro %.0f dBFS", loudest, softest));
+        check_no_clicks(out, "  sin clicks");
+        const auto start = play_part(scene, role, 60.0, 34.0, kBreathSeed, {}, 0xFFFFFFFFu, {512});
+        check(play_part(scene, role, 60.0, 34.0, kBreathSeed, {}, 0xFFFFFFFFu, {1, 37, 211, 480, 7, 128}) == start, "  y no dependen del bloque");
+    }
+
+    // Con la goma: suena donde lo permiten los dos.
+    const auto both = play_part(scene, 2, 0.0, 46.0, kBreathSeed, {}, 0x000FFFFFu); // Hasta el beat 32,5 de la A
+    check(level(both, 0.0, 28.0) < -90.0 && level(both, 28.0, 32.0) > -45.0 && level(both, 38.5, 46.0) < -60.0, "Tramos: se suman a lo que borra la goma",
+          text("%.0f, %.0f y %.0f dBFS", level(both, 0.0, 28.0), level(both, 28.0, 32.0), level(both, 38.5, 46.0)));
+
+    Scene free = scene;
+    free.cues = {};
+    const auto run = [&](const Scene& played, int off_at) { // Beat en el que se apagan; -1, nunca
+        auto engine = make_breathing_engine(played);
+        engine->modulation(0).reverb_send = 0.0f;
+        engine->set_layer(0, role_layer(2));
+        if (off_at == 0) engine->set_cues(false);
+        const auto frame_of = [&](double beat) { return static_cast<std::uint32_t>(beat * beat_s * kSampleRate / kGrid) * kGrid; };
+        return render(*engine, frame_of(30.0), {512}, [&](Engine& e, std::uint32_t frame) {
+            if (off_at > 0 && frame == frame_of(off_at)) e.set_cues(false);
+        });
+    };
+    const auto always = run(free, -1);
+    check(run(scene, 0) == always && level(always, 0.0, 4.0) > -45.0, "Tramos: apagados con set_cues(false), identico bit a bit a la pieza sin ellos");
+    const auto released = run(scene, 9);
+    check(level(released, 0.0, 9.0) < -90.0 && level(released, 9.0, 13.0) > -45.0, "  y a mitad, la capa vuelve en el acto", text("%.0f y %.0f dBFS", level(released, 0.0, 9.0), level(released, 9.0, 13.0)));
+}
+
+// El reloj, al entrar parada, empieza en la primera nota escrita. Los compases no se mueven.
+void test_piece_opening(const Scene& scene) {
+    const auto beat = [](const Engine& engine) { return engine.feedback().beat_position.load(); };
+    std::vector<float> block(2 * 480);
+    auto engine = std::make_unique<Engine>();
+    engine->prepare();
+    engine->set_scene(scene);
+    check(opening_beat(scene) == 3.0 && beat(*engine) == 3.0 && engine->feedback().scene_beat.load() == 3.0, "Comienzo: el reloj espera en la primera nota escrita, el beat 3", text("%.3f", beat(*engine)));
+    engine->set_scene(scene);
+    engine->prepare(44100.0, scene.bpm);
+    engine->process(block.data(), 480);
+    check(std::abs(beat(*engine) - 3.0) < 1.0e-4, "  tambien si el dispositivo se vuelve a abrir, y sin avanzar mas", text("%.3f", beat(*engine)));
+    engine->set_scene(*own_scene(3));
+    check(opening_beat(*own_scene(3)) == 0.0 && std::abs(beat(*engine) - 3.0) < 1.0e-4, "  y una escena sin partitura no lo mueve");
+
+    engine = std::make_unique<Engine>();
+    engine->prepare();
+    engine->set_scene(*own_scene(0));
+    engine->set_playing(true);
+    for (int i = 0; i < 110; ++i) engine->process(block.data(), 480);
+    engine->set_scene(scene);
+    for (int i = 0; i < 100; ++i) engine->process(block.data(), 480); // Entra en el beat 4, a los 2 s
+    check(std::abs(beat(*engine) - (4.0 + 0.1 * 48.0 / 60.0)) < 0.01, "  en marcha entra en su compas, con su silencio", text("%.2f", beat(*engine)));
+    engine->set_playing(false);
+    engine->process(block.data(), 480);
+    engine->set_scene(scene);
+    check(std::abs(beat(*engine) - 7.0) < 1.0e-6, "  y parada a mitad de un compas, en la nota que venga", text("%.2f", beat(*engine)));
+
+    // La partitura de la repetición lleva la misma cuenta.
+    ScoreRecorder recorder(3);
+    Scene tide = *own_scene(3);
+    tide.tag = 12;
+    recorder.set_scene(tide);
+    recorder.set_scene(scene);
+    recorder.add_layer(3, role_layer(3), 0.0f);
+    recorder.advance(1.0);
+    recorder.finish(104.0);
+    check(recorder.beat_at(0.0) == 3.0 && std::abs(recorder.duration() - (101.0 * 1.25 + 4.0)) < 1.0e-9 && recorder.section_at(48.9 * 1.25) == 0 && recorder.section_at(49.1 * 1.25) == 1,
+          "Comienzo: la partitura empieza en el mismo beat", text("%.2f s", recorder.duration()));
+    const auto out = play_score(recorder.score(), {4096});
+    check(std::abs(static_cast<double>(out.size()) / 2.0 / kSampleRate - recorder.duration()) < 1.0e-3 && loudest_db(out, 0.0, 0.3) > -40.0, "  y suena desde el primer instante", text("%.0f dBFS", loudest_db(out, 0.0, 0.3)));
 }
 
 // El preludio entero, como sonaría con un trazo de cada instrumento en reposo (role_sound.gd).
@@ -5780,10 +5879,11 @@ void render_piece(const Scene& scene, const std::string& wav_path) {
         score.events.push_back({0.0, ScoreEvent::AddLayer{static_cast<std::size_t>(stroke.role), score.layers.size() - 1, modulation}});
     }
     const auto out = play_score(score, {4096});
-    const double seconds = score.beats * 60.0 / scene.bpm;
+    const double seconds = (score.beats - opening_beat(scene)) * 60.0 / scene.bpm;
     check(score.beats == 104.0 && all_finite(out) && peak(out) > 0.1f && peak(out) < 0.98f, "Pieza: el preludio entero, sin NaN ni clipping", text("%.0f s mas la cola, pico %.3f", seconds, peak(out)));
     check_no_clicks(out, "  sin clicks");
-    check(loudest_db(out, 0.0, 3.7) < -90.0 && out.back() == 0.0f, "  empieza en el silencio de la anacrusa y acaba en cero");
+    check(std::abs(static_cast<double>(out.size()) / 2.0 / kSampleRate - seconds - 4.0) < 1.0e-3 && loudest_db(out, 0.0, 0.3) > -40.0 && out.back() == 0.0f,
+          "  empieza en su primera nota, sin esperar, y acaba en cero", text("%.0f dBFS", loudest_db(out, 0.0, 0.3)));
     check(play_score(score, {1, 37, 211, 480, 7, 128}) == out, "  identico bit a bit con bloques irregulares");
     check(write_wav(wav_path, out), "WAV: el preludio", wav_path);
 }
@@ -5797,6 +5897,8 @@ void test_piece(const std::string& folder) {
     if (!scene) return;
     test_piece_file(*spec, *scene);
     test_piece_audio(*spec, *scene);
+    test_piece_cues(*scene);
+    test_piece_opening(*scene);
     render_piece(*scene, folder + "test_slice17_chopin.wav");
 }
 

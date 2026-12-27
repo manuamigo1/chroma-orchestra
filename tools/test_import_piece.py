@@ -164,6 +164,17 @@ class PieceTest(unittest.TestCase):
         self.assertEqual(lines[:2], ["chroma-piece 1", "# inventada"])
         for line in ("mode AMinor", "key 9 11 0 2 4 5 7", "tempo 120", "meter 4 4", "form A B", "section B", "note clarinet 0 0.333333 69 90", "chord 4 9 9 9 4"):
             self.assertIn(line, lines)
+        self.assertFalse(any(line.startswith("play") for line in lines))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(importer.main(arguments + ["--sections", "1,1", "--play", "A:harp:1:2.5", "--play", "B:celesta:0:4"]), 0)
+        with_cues = out.read_text(encoding="utf-8").splitlines()
+        first, second = with_cues[:with_cues.index("section B")], with_cues[with_cues.index("section B"):]
+        self.assertIn("play harp 1 2.5", first)
+        self.assertIn("play celesta 0 4", second)
+        self.assertEqual([line for line in with_cues if not line.startswith("play") and "inventada" not in line], [line for line in lines if "inventada" not in line])
+        for wrong in ("A:harp:3:2", "C:harp:0:1", "A:viola:0:1", "A:harp:0", "A:harp:0:x"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(importer.main(arguments + ["--sections", "1,1", "--play", wrong]), 1)
         for wrong in ("H:min", "A", "A:dor"):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(importer.main(arguments[:6] + [wrong] + arguments[7:]), 1)

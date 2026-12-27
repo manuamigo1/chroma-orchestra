@@ -46,6 +46,7 @@ class Take:
 var takes: Array[Take] = [] ## Por orden de comienzo
 var beat := 0.0 ## Ahora
 var bpm := 120.0 ## Solo para las pausas
+var opening := 0.0 ## Dónde espera el reloj, parado, si la escena es una pieza escrita: en su primera nota
 var seed_value := 0 ## La de la respiración del motor: la misma da siempre la misma música
 var changes := 0 ## Crece con cada cosa que se graba o se retira: dice si hay algo nuevo que guardar
 
@@ -79,7 +80,7 @@ func _fall_in_step() -> void:
 
 func begin(kind: Kind, from_blank: bool, settings: Dictionary) -> void:
 	close(null)
-	if _playing or _last == 0.0: # En el beat 0, este trazo es el que pone la música en marcha
+	if _playing or _last == 0.0 or opening > 0.0 and is_equal_approx(fposmod(_last - opening, BAR), 0.0): # Este trazo pone la música en marcha
 		_fall_in_step()
 	_open = _add(kind, settings)
 	_open.from_blank = from_blank
@@ -232,9 +233,9 @@ func forget_drawing() -> void:
 
 
 ## La grabación lista para repetirla: desde el último lienzo en blanco y sin ratos muertos. `scene_beats` da lo que dura
-## la pieza de cada escena, por su id.
-func reel(scene_beats: Dictionary) -> Reel:
-	return Reel.new(takes, scene_beats)
+## la pieza de cada escena, por su id; `pieces`, las que llevan partitura, tal como las da el puente.
+func reel(scene_beats: Dictionary, pieces := {}) -> Reel:
+	return Reel.new(takes, scene_beats, pieces)
 
 
 func _add(kind: Kind, settings: Dictionary) -> Take:

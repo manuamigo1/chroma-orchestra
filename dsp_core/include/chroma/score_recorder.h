@@ -41,15 +41,16 @@ public:
     std::uint32_t scene_tag_at(double seconds) const noexcept; // Scene::tag
 
 private:
-    // Un trozo sin cambios de tempo ni de escena.
+    // Un trozo sin cambios de tempo ni de escena. La escena cuenta sus beats desde `origin`, que solo es anterior a `beat`
+    // si empezó por su primera nota escrita (opening_beat).
     struct Stretch {
-        double seconds, beat, bpm;
+        double seconds, beat, bpm, origin;
         std::size_t scene;
     };
     static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
     const Stretch& stretch_at(double seconds) const noexcept;
-    void enter(double seconds, double beat, std::size_t scene);
+    void enter(double seconds, double beat, double origin, std::size_t scene);
     void write_modulations();
     template <typename Action>
     void write(Action action) { score_.events.push_back({beat(), action}); }

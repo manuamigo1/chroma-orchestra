@@ -361,6 +361,7 @@ func open_work(path: String) -> bool:
 	_audio.set_variation_seed(int(file.head.seed))
 	_audio.set_scene(ids[file.state.scene])
 	_scene = ids[file.state.scene]
+	_follow_score()
 	_opening_scene = true
 	_balance.levels = file.state.levels.duplicate()
 	_painting.levels = _balance.levels
@@ -871,6 +872,13 @@ func _ask_scene(id: int) -> void:
 	tape.ask_scene(id)
 
 
+## Los papeles que tocan una partitura en la escena que suena tienen una sola capa (layer_pool.gd).
+func _follow_score() -> void:
+	var scene: Dictionary = _audio.get_scenes()[_scene]
+	_painting.pool.written = scene.get("written", PackedInt32Array())
+	tape.opening = scene.get("opening", 0.0)
+
+
 ## El motor decide cuándo entra la escena; la imagen lo sigue.
 func _update_scene(delta: float) -> void:
 	var active: int = _audio.get_active_scene()
@@ -882,6 +890,7 @@ func _update_scene(delta: float) -> void:
 	if active != _scene:
 		var before: SceneLibrary.Biome = _biomes[_scene]
 		_scene = active
+		_follow_score()
 		tape.enter_scene(active, _audio.get_scenes()[active].bpm)
 		_biomes[active].hear(active)
 		SceneLibrary.remember(_biomes[active], active, memory_path)

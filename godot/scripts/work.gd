@@ -58,8 +58,8 @@ static func may_differ(head: Dictionary, audio: Node) -> bool:
 	return head.sound != audio.get_sound_version() or head.drawing != DRAWING_VERSION or head.cpu != Engine.get_architecture_name()
 
 
-## Los ids que tienen aquí sus escenas; las que no estén entre las cargadas se añaden, también a `biomes`. Vacío si alguna no
-## se puede tocar.
+## Los ids que tienen aquí sus escenas; las que no estén entre las cargadas se añaden, también a `biomes`. Una pieza escrita se
+## viste de su bioma, pero es solo de su obra: no sale desde la tira. Vacío si alguna no se puede tocar.
 static func load_scenes(file: WorkFile, audio: Node, biomes: Dictionary) -> PackedInt32Array:
 	var known := {}
 	for scene: Dictionary in audio.get_scenes():
@@ -71,14 +71,16 @@ static func load_scenes(file: WorkFile, audio: Node, biomes: Dictionary) -> Pack
 			continue
 		var id: int = known.get(scene.text, -1)
 		if id < 0:
-			id = audio.load_scene(scene.text).get("id", -1)
+			var info: Dictionary = audio.load_scene(scene.text)
+			id = info.get("id", -1)
 			var biome := SceneLibrary.wearing(scene.biome, biomes.values())
 			if id < 0 or biome == null:
 				return []
 			known[scene.text] = id
 			biomes[id] = biome
-			biome.scenes.append(id) # Desde ahora es una más de las suyas
-			biome.names[id] = ""
+			if not info.has("written"):
+				biome.scenes.append(id) # Desde ahora es una más de las suyas
+				biome.names[id] = ""
 		ids.append(id)
 	return ids
 

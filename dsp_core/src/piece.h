@@ -14,4 +14,7 @@ inline constexpr std::array<std::string_view, kRoleCount> kPartNames{"cello", "v
 // Sustituye en `scene`, ya arreglada, las partes que `spec` trae escritas. Devuelve por qué no puede, o vacío.
 std::string write_notes(const SceneSpec& spec, Scene& scene);
 
+// Lo mismo con los tramos de los papeles que improvisan.
+std::string write_cues(const SceneSpec& spec, Scene& scene);
+
 } // namespace chroma

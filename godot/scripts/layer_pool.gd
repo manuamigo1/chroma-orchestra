@@ -1,6 +1,7 @@
 extends RefCounted
 ## Reparte las 12 capas del motor entre los instrumentos. Ninguno pasa de MAX_PER_ROLE y
-## siempre queda una ranura libre por cada instrumento que aún no suena.
+## siempre queda una ranura libre por cada instrumento que aún no suena. Con una pieza escrita, el papel que toca su partitura
+## tiene una sola capa: dos la tocarían doblada.
 
 const AudioLayer := preload("res://scripts/audio_layer.gd")
 
@@ -9,6 +10,7 @@ const MAX_PER_ROLE := 3
 const ROLES := 5
 
 var layers: Array[AudioLayer] = [] ## Las que suenan, sin orden
+var written := PackedInt32Array() ## Los papeles con partitura en la escena que suena
 
 
 ## Capa a la que debe unirse una pincelada que empieza en `pos`: la más cercana de su papel.
@@ -71,5 +73,7 @@ func _can_open(role: int) -> bool:
 		per_role[layer.role] += 1
 	if per_role[role] == 0:
 		return true # Es la ranura que tenía reservada
+	if role in written:
+		return false
 	var reserved := per_role.count(0)
 	return per_role[role] < MAX_PER_ROLE and MAX_LAYERS - layers.size() > reserved

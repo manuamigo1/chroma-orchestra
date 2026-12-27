@@ -10,6 +10,7 @@ namespace {
 constexpr double kShortestPiece = 16 * kBeatsPerBar;
 constexpr double kFadeInSeconds = 0.005;
 constexpr double kFadeOutSeconds = 0.150; // El Eco con Agua puede no haberse apagado del todo
+constexpr double kRounding = 1.0e-7;      // Beats: menos que una muestra
 constexpr float kTailShare = 0.05f;       // Lo que cuenta la cola en el progreso
 
 template <typename... Cases>
@@ -37,7 +38,9 @@ OfflineRenderer::OfflineRenderer(Score score) : score_(std::move(score)), engine
     fade_out_ = samples(kFadeOutSeconds);
     tail_ = tail_left_ = samples(kTailSeconds);
     // Con el transporte parado, lo del principio entra en el acto y sin rampas.
-    while (next_ < score_.events.size() && score_.events[next_].beat <= 0.0) apply(score_.events[next_++]);
+    // El principio es el beat 0 o, en cuanto entra una pieza, el de su primera nota.
+    const std::atomic<double>& opening = engine_->feedback().beat_position;
+    while (next_ < score_.events.size() && score_.events[next_].beat <= opening.load(std::memory_order_relaxed) + kRounding) apply(score_.events[next_++]);
     engine_->set_playing(true);
 }
 

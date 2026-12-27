@@ -73,6 +73,7 @@ func _check_bridge() -> void:
 	audio.free()
 	_check_safe_file()
 	await _check_export()
+	await _check_piece()
 	await _check_replay()
 
 
@@ -320,5 +321,86 @@ func _check_safe_file() -> void:
 	held = null
 	_check(FileAccess.get_file_as_bytes(path) == (PackedByteArray([6]) if could else PackedByteArray([4, 5])) and DirAccess.get_files_at(folder).size() == 1,
 			"  y si otro lo tiene abierto, queda el nuevo o el anterior, nunca medio")
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## Una pieza escrita: sus notas, tal como están en el archivo; dónde empieza, y guardarla en .wav desde una repetición.
+func _check_piece() -> void:
+	const PARTS: Array[String] = ["cello", "viola", "harp", "clarinet", "celesta"]
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var text := FileAccess.get_file_as_string("res://pieces/chopin_op28_4.chroma-piece")
+	var info: Dictionary = audio.load_scene(text)
+	_check(info.beats == 104.0 and Array(info.get("written", [])) == [0, 1, 3] and info.get("opening", 0.0) == 3.0,
+			"La pieza dice que papeles estan escritos y donde empieza %s" % [info])
+	_check(audio.get_scenes().slice(0, 5).all(func(scene: Dictionary) -> bool: return not scene.has("written")), "  y las demas escenas, que no lo son")
+
+	var expected := []
+	var plays := 0
+	var section := 0.0
+	var length := 0.0
+	for line in text.split("\n"):
+		var words := line.strip_edges().split(" ")
+		if words[0] == "section" and words[1] == "B":
+			section = length
+		elif words[0] == "chord":
+			length += words[1].to_float()
+		elif words[0] == "play":
+			plays += 1
+		elif words[0] == "note":
+			expected.append([PARTS.find(words[1]), section + words[2].to_float(), words[3].to_float(), words[4].to_int()])
+	var notes: Array = audio.get_scene_notes(info.id)
+	var given := notes.map(func(note: Dictionary) -> Array: return [note.role, note.beat, note.beats, note.midi])
+	var in_order := range(1, notes.size()).all(func(i: int) -> bool: return notes[i].beat >= notes[i - 1].beat)
+	expected.sort()
+	given.sort()
+	var exact := given.size() == expected.size()
+	for i in given.size() if exact else 0:
+		exact = exact and range(4).all(func(part: int) -> bool: return absf(given[i][part] - expected[i][part]) < 1.0e-4)
+	_check(notes.size() == 213 and exact and in_order, "Sus %d notas, en su beat, con su altura y en orden" % notes.size())
+	var belonging := notes.filter(func(note: Dictionary) -> bool: return note.in_chord).size()
+	_check(belonging > 150 and belonging < 213 and notes.all(func(note: Dictionary) -> bool: return note.velocity >= 1 and note.velocity <= 127),
+			"  y se sabe cuales son del acorde (%d)" % belonging)
+
+	var kept: String = audio.get_scene_text(info.id)
+	_check(kept.count("\nnote ") == 213 and kept.count("\nplay ") == plays and plays == 4 and "name" not in kept, "Escrita en una obra conserva notas y tramos")
+	var copy: Dictionary = audio.load_scene(kept)
+	_check(copy.id != info.id and audio.get_scene_notes(copy.id) == notes and audio.get_scene_text(copy.id) == kept, "  y releida es la misma")
+
+	audio.set_scene(info.id)
+	await create_timer(0.2).timeout
+	_check(audio.get_active_scene() == info.id and is_equal_approx(audio.get_clock_beat(), 3.0), "Parado, el reloj espera en la primera nota (%.3f)" % audio.get_clock_beat())
+
+	var score: Node = audio.new_score()
+	score.set_scene(info.id)
+	_check(is_equal_approx(score.get_clock_beat(), 3.0) and is_equal_approx(score.beat_at(0.0), 3.0), "  y la partitura empieza ahi")
+	var folder := OS.get_temp_dir().path_join("chroma_pieza_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("pieza.wav")
+	_check(not audio.start_score_export(score, path), "Sin capas no hay nada que exportar")
+	for id in 3:
+		score.add_stroke(id, [0, 1, 3][id], 0.0)
+	while score.get_clock_beat() < 20.0 - 1.0e-6:
+		for id in 3:
+			score.update_layer_modulation(id, 0.6, 0.3, 0.6, 0.0, 0.0)
+		score.advance(1.0 / 30.0)
+	score.finish(20.0)
+	var lasts: float = score.get_duration()
+	_check(absf(lasts - (17.0 * 1.25 + 4.0)) < 0.05, "  dura lo que suena, sin el silencio de antes (%.2f s)" % lasts)
+	_check(audio.start_score_export(score, path), "start_score_export")
+	var begin := Time.get_ticks_msec()
+	while audio.get_export_state() == 1 and Time.get_ticks_msec() - begin < 60000:
+		await process_frame
+	var bytes := FileAccess.get_file_as_bytes(path)
+	_check(audio.get_export_state() == 2 and absf((bytes.size() - 44) / 6.0 / 48000.0 - lasts) < 0.01, "  escribe el .wav entero")
+	var loudest := 0
+	for i in range(44, 44 + 6 * 12000, 6):
+		loudest = maxi(loudest, absi(bytes.decode_s16(i + 1)))
+	_check(loudest > 300, "  que suena desde el primer cuarto de segundo (pico %.3f)" % (loudest / 32768.0))
+	_check(audio.get_active_scene() == info.id and is_equal_approx(audio.get_clock_beat(), 3.0), "  y el motor en vivo no se entera")
+	score.free()
+	audio.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)

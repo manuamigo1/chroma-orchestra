@@ -222,7 +222,7 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
   - **Lo que no recoge del MIDI:** los cambios de tempo (un tempo por escena) y los reguladores dentro de una nota.
   - **Decidido, el arreglo:** clarinete, viola y cello escritos, con la cuerda en notas largas y el clarinete por delante también en el clímax. Arpa y celesta quedan libres. Se comparó con otro que llevaba el pulso de las corcheas en el arpa.
   - **Descartado:** repetir en viola y cello las 500 corcheas del piano. Enteras sonaban a órgano; al 70 %, a acordeón.
-- **17b, diseño cerrado (2026-12-27), sin empezar:** puente, capas, traductor y cuadro. Los beats son los del reloj; los segundos cuentan ya sin el silencio inicial, a 1,25 s por beat.
+- **17b, terminado (2026-12-27), aprobado de vista y de oído como prueba de concepto:** puente, capas, traductor y cuadro. Lo que sigue es el diseño, y así se ha hecho; el resumen está en `CLAUDE.md`. Los beats son los del reloj; los segundos cuentan ya sin el silencio inicial, a 1,25 s por beat.
   - **Puente:** `load_scene()` ya lee el `.chroma-piece`. Falta `get_scene_notes(id)` (papel, beat en la pieza entera, duración, MIDI, velocidad, fundamental y si es nota del acorde) y que cada escena diga qué papeles están escritos. También, exportar a `.wav` desde una partitura de la cinta: «Guardar» exporta la foto del lienzo terminado.
   - **Obra (`work.gd`):** `write_scene()` ya conserva las notas; falta probarlo con una obra guardada y reabierta. Al abrirla, `load_scenes()` no debe sumar la pieza a las progresiones de su bioma: saldría desde la tira.
   - **Una capa por papel escrito (`layer_pool.gd`):** si ya la tiene, `_can_open()` dice que no y el trazo se une, esté donde esté. Los papeles escritos los fijan la escena en el lienzo vivo y `reel.gd` en las repeticiones, para que las dos repartan igual.
@@ -251,7 +251,11 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
     - `audio_bridge_check.gd`: las 213 notas en su beat, guardar y reabrir sin perder notas ni tramos, y exportar desde la cinta.
     - Lienzo, grupo `pieza`: una sola capa por papel escrito con trazos lejanos, tras goma, Deshacer, Rehacer y reabrir; sin pieza, el reparto de siempre.
     - Lienzo, grupo `ola`: mismas notas, mismos gestos; ninguno se solapa, se sale del lienzo ni pasa del beat 88; límites de trazos y formas; y la repetición da la misma obra.
-- **17c, cuando el resultado del 17b esté aprobado:** la última hoja del cuaderno, protegida: con su autor en lugar del día, sin poder arrancarse, y pintar encima guarda una copia. **Propuesta:** que se abra en «Volver a ver», para verla pintarse.
+- **17c, lo primero: tres retoques en `great_wave.gd`,** antes de meter la obra en la hoja protegida. Después, rehacer la obra, el `.wav` y el `.mp4` con `great_wave_make.gd`.
+  - **Remeros (`_rowers`):** quitar la línea ondulada continua de las barcas. Dejarlas limpias o con toques sueltos.
+  - **Garras (`_claws`):** suavizar el zigzag continuo, para que no parezca una sola línea mecánica antes de la espuma.
+  - **Celesta:** revisar o bajar ligeramente su presencia en la segunda entrada (~1:32 a 1:38, beats 76 a 81), donde queda un poco expuesta.
+- **17c, después de los retoques:** la última hoja del cuaderno, protegida: con su autor en lugar del día, sin poder arrancarse, y pintar encima guarda una copia. **Propuesta:** que se abra en «Volver a ver», para verla pintarse.
 - **Decidido, dos modelos para el cuaderno histórico:**
   - **Partitura literal:** «La gran ola» con Chopin. Las notas están escritas y modulan las curvas guía del dibujo.
   - **Generativo:** otras obras, como Van Gogh con Beethoven, podrán ir sin partitura. La posición real de los trazos en el cuadro decide lo que suena sobre los acordes de la obra.

@@ -583,7 +583,8 @@ void test_replay() {
     check(beat(audio) == frozen, "Repeticion: mientras tanto, el reloj en vivo no se mueve");
 
     const auto blank = std::make_shared<ReplaySound>(ScoreRecorder(1).score(), 48000, 4.0);
-    while (blank->ready() < blank->frames()) std::this_thread::sleep_for(1ms); // Su hilo sí reserva
+    while (blank->ready() < blank->frames()) std::this_thread::sleep_for(1ms); // Su hilo sí reserva,
+    blank->cancel(); // y aún libera lo suyo después de avisar
     listen(audio, 4800);
     audio.open_replay(blank); // Una por otra, sin cerrarla
     const auto swapped = listen(audio, 9600);

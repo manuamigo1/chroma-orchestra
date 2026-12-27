@@ -80,4 +80,22 @@ std::string write_notes(const SceneSpec& spec, Scene& scene) {
     return {};
 }
 
+std::string write_cues(const SceneSpec& spec, Scene& scene) {
+    const std::vector<PieceCue>* const sections[] = {&spec.cues, &spec.cues_b};
+    for (std::size_t s = 0; s < HarmonyEngine::kMaxSections; ++s) {
+        for (const PieceCue& cue : *sections[s]) {
+            const auto index = static_cast<std::size_t>(cue.role);
+            const std::string name{kPartNames[index]};
+            if (scene.written[index]) return name + ": tiene sus notas escritas, no lleva tramos";
+            if (!(cue.beat >= 0.0) || !(cue.beats > 0.0) || !(cue.beat + cue.beats <= scene.harmony.section_length(static_cast<int>(s)))) {
+                return name + ", tramo en el beat " + std::to_string(cue.beat) + ": no cabe en su seccion";
+            }
+            RoleCues& own = scene.cues[index];
+            if (own.count[s] == RoleCues::kMaxCues) return name + ": demasiados tramos en una seccion";
+            own.cues[s][own.count[s]++] = {cue.beat, cue.beats};
+        }
+    }
+    return {};
+}
+
 } // namespace chroma

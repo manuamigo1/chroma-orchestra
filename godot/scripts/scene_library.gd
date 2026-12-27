@@ -153,8 +153,8 @@ static func recall(biomes: Array[Biome], path: String) -> void:
 
 
 static func remember(biome: Biome, id: int, path: String) -> void:
-	if biome.genre.is_empty():
-		return # Las propias no se eligen al azar
+	if biome.genre.is_empty() or id not in biome.scenes:
+		return # Las propias no se eligen al azar, ni la pieza escrita de una obra
 	var memory := ConfigFile.new()
 	if FileAccess.file_exists(path):
 		memory.load(path)
