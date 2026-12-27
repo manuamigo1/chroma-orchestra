@@ -5554,6 +5554,230 @@ void test_score_recorder() {
           "Partitura: de segundos a beats y vuelta; la cola se queda en la ultima seccion");
 }
 
+// --- Piezas escritas (Slice 17a) ---------------------------------------------------
+
+std::string read_piece(const char* name) {
+    std::ifstream file(std::string(CHROMA_PIECES_DIR "/") + name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+// Toda nota, del acorde o no, vuelve a ser la misma al resolverla.
+void test_relate_note() {
+    int wrong = 0, chromatic = 0, chordal = 0;
+    for (int root = 0; root < 12; ++root) {
+        for (const std::vector<int>& shape : std::vector<std::vector<int>>{{0, 4, 7}, {0, 3, 7, 10}, {0, 3, 6, 9}, {0, 4, 7, 10, 1}, {0, 5, 10}, {0, 4, 8}, {0, 7}}) {
+            std::vector<int> tones;
+            for (const int interval : shape) tones.push_back((root + interval) % 12);
+            const Chord chord = *make_chord(root, root, tones, kNaturals);
+            for (const int base : {36, 48, 60, 41}) {
+                for (int midi = 0; midi < 128; ++midi) {
+                    const RelativeNote note = relate_note(midi, chord, base);
+                    wrong += resolve_note(note, chord, base) != midi;
+                    chromatic += note.alteration != 0;
+                    chordal += (note.ref == NoteRef::ChordTone) != chord_has(chord, midi) || (note.ref == NoteRef::ChordTone && note.alteration != 0);
+                }
+            }
+        }
+    }
+    check(wrong == 0 && chromatic > 1000 && chordal == 0, "Pieza: cualquier nota se escribe respecto a su acorde y vuelve exacta, al semitono", text("%d distintas, %d cromaticas", wrong, chromatic));
+}
+
+void test_piece_file(const SceneSpec& spec, const Scene& scene) {
+    std::string error;
+    check(spec.bpm == 48.0 && spec.meter == std::array<int, 2>{2, 2} && scene.harmony.length_beats() == 104.0 && scene.harmony.section_length(0) == 52.0 &&
+              spec.steps.size() > 16 && scene.harmony.has_sections(),
+          "Pieza: tempo, compas y dos secciones de 13 compases", text("%.0f negras por minuto, %d y %d acordes", spec.bpm, static_cast<int>(spec.steps.size()), static_cast<int>(spec.steps_b.size())));
+    check(scene.written == std::array<bool, kRoleCount>{true, true, false, true, false}, "  cello, viola y clarinete, escritos; arpa y celesta, no");
+
+    // Lo que hay en los patrones, resuelto como lo hace el motor, contra lo que dice el archivo.
+    int notes = 0, wrong = 0, foreign = 0;
+    std::size_t most = 0;
+    for (int section = 0; section < 2; ++section) {
+        for (const int role : {0, 1, 3}) {
+            const auto index = static_cast<std::size_t>(role);
+            const LayerConfig& part = scene.parts[index];
+            const MidiPattern& pattern = section == 0 ? part.pattern : scene.parts_b[index];
+            std::vector<PieceNote> played, asked;
+            for (std::size_t i = 0; i < pattern.size(); ++i) {
+                const Chord& chord = scene.harmony.chord_at(52.0 * section + pattern[i].start_beat);
+                const int midi = resolve_note(pattern[i].note, chord, part.register_base);
+                foreign += !chord_has(chord, midi);
+                played.push_back({role, pattern[i].start_beat, pattern[i].duration_beat, midi, static_cast<int>(std::lround(pattern[i].velocity * 127.0f))});
+            }
+            for (const PieceNote& note : section == 0 ? spec.notes : spec.notes_b) {
+                if (note.role == role) asked.push_back(note);
+            }
+            const auto before = [](const PieceNote& a, const PieceNote& b) { return a.beat != b.beat ? a.beat < b.beat : a.midi < b.midi; };
+            std::sort(played.begin(), played.end(), before);
+            std::sort(asked.begin(), asked.end(), before);
+            wrong += played != asked;
+            notes += static_cast<int>(asked.size());
+            most = std::max(most, asked.size());
+        }
+    }
+    check(wrong == 0 && notes == 603 && foreign == 50, "Pieza: el preludio entero, nota a nota, con sus duraciones y sus notas ajenas al acorde", text("%d notas, %d ajenas, %d partes distintas", notes, foreign, wrong));
+    check(most > 128 && most <= MidiPattern::kMaxEvents && scene.parts[1].max_polyphony == 3 && scene.parts[0].max_polyphony == 3 && scene.parts[3].max_polyphony == 1,
+          "  caben en un patron: la viola, a dos y tres voces", text("%d notas la que mas", static_cast<int>(most)));
+
+    const std::string written = write_scene(spec);
+    const auto again = parse_scene(written, error);
+    check(again && again->notes == spec.notes && again->notes_b == spec.notes_b && again->key == spec.key && again->meter == spec.meter && again->bpm == spec.bpm && again->order == spec.order &&
+              same_steps(again->steps, spec.steps) && same_steps(again->steps_b, spec.steps_b) && write_scene(*again) == written && written.find("Preludio") == std::string::npos,
+          "Pieza: escrita y vuelta a leer es la misma, sin su nombre", error);
+
+    const std::string head = "chroma-piece 1\nname Obra\nmode AMinor\nkey 9 11 0 2 4 5 7\ntempo 72.5\nmeter 4 4\n", chord = "chord 4 9 9 9 0 4\n";
+    const auto small = parse_scene(head + chord + "note celesta 1.5 0.25 82 100\n", error);
+    const auto small_scene = small ? arrange_scene(*small, error) : std::nullopt;
+    check(small_scene && small->bpm == 72.5 && small_scene->written[4] && !small_scene->written[0] && resolve_note(small_scene->parts[4].pattern[0].note, small_scene->harmony.chord_at(1.5), small_scene->parts[4].register_base) == 82,
+          "Pieza: un solo papel escrito, en un bucle y con una nota cromatica", error);
+    int accepted = 0;
+    for (const std::string& body : {head + chord + "note organ 0 1 60 80\n", head + chord + "note viola 0 1 60\n", head + chord + "note viola 0 1 60 0\n", head + chord + "note viola 0 1 60 80 1\n",
+                                    head + "bpm 80\n" + chord, head + "meter 3 4\n" + chord, head + "key 0 2 4\n" + chord, head + "key 0 0 2 4 5 7 9\n" + chord, head + chord + "key 0 2 4 5 7 9 11\n",
+                                    std::string("chroma-piece 2\ntempo 80\n") + chord, "chroma-scene 1\nbpm 80\n" + chord + "note viola 0 1 60 80\n"}) {
+        accepted += parse_scene(body, error).has_value();
+    }
+    check(accepted == 0, "Pieza: rechaza lo que no entiende", text("%d aceptadas", accepted));
+    int played = 0;
+    std::string crowd;
+    for (int i = 0; i < 257; ++i) crowd += "note viola " + std::to_string(i / 128.0) + " 0.01 60 80\n";
+    for (const std::string& notes_of : {std::string("note viola 0 1 47 80\n"), std::string("note clarinet 0 1 92 80\n"), std::string("note viola 4 1 60 80\n"), std::string("note viola 0 0 60 80\n"), crowd}) {
+        const auto bad = parse_scene(head + chord + notes_of, error);
+        played += !bad || arrange_scene(*bad, error).has_value() || error.find("viola") == std::string::npos && error.find("clarinet") == std::string::npos;
+    }
+    const auto half = parse_scene(head + "form A B\nsection A\n" + chord + "note viola 0 1 60 80\nsection B\n" + chord, error);
+    played += !half || arrange_scene(*half, error).has_value();
+    check(played == 0, "  y no mueve de octava lo que no cabe en su instrumento, ni deja media pieza sin tocar", error);
+}
+
+// Una capa sola de la pieza, desde el principio.
+std::vector<float> play_part(const Scene& scene, int role, double from_beat, double beats, std::uint32_t seed = kBreathSeed, const LayerGesture& gesture = {}, std::uint32_t mask = 0xFFFFFFFFu,
+                             const std::vector<std::uint32_t>& blocks = {512}) {
+    auto engine = make_breathing_engine(scene, seed);
+    const auto at = [&](double beat) { return static_cast<std::uint32_t>(std::llround(beat * 60.0 / scene.bpm * kSampleRate / kGrid)) * kGrid; };
+    const auto add = [&](Engine& e) {
+        LayerConfig config = role_layer(role);
+        config.gesture = gesture;
+        config.phase_mask = mask;
+        e.modulation(0).reverb_send = 0.0f;
+        e.set_layer(0, config);
+    };
+    if (from_beat == 0.0) add(*engine);
+    return render(*engine, at(from_beat + beats), blocks, [&](Engine& e, std::uint32_t frame) {
+        if (from_beat > 0.0 && frame == at(from_beat)) add(e);
+    });
+}
+
+void test_piece_audio(const SceneSpec& spec, const Scene& scene) {
+    const double beat_s = 60.0 / scene.bpm;
+    const auto slice = [&](const std::vector<float>& mono, double beat, double seconds) {
+        const auto from = static_cast<std::ptrdiff_t>(beat * beat_s * kSampleRate);
+        return std::vector<float>(mono.begin() + from, mono.begin() + std::min(from + static_cast<std::ptrdiff_t>(seconds * kSampleRate), static_cast<std::ptrdiff_t>(mono.size())));
+    };
+
+    // La melodía entera, medida en el audio: lo que suena es lo que hay escrito.
+    const auto song = channel(play_part(scene, 3, 0.0, 104.0), 0);
+    int measured = 0, off = 0;
+    double worst = 0.0;
+    for (int section = 0; section < 2; ++section) {
+        for (const PieceNote& note : section == 0 ? spec.notes : spec.notes_b) {
+            if (note.role != 3 || note.beats < 0.5) continue;
+            const double away = std::abs(cents(measure_hz(slice(song, 52.0 * section + note.beat + 0.2, 0.33), kSampleRate), midi_hz(note.midi)));
+            worst = std::max(worst, away);
+            off += away > 30.0;
+            ++measured;
+        }
+    }
+    check(measured > 60 && off == 0, "Pieza: el clarinete canta la melodia de Chopin, nota a nota", text("%d notas medidas, %d distintas, la peor a %.0f cents", measured, off, worst));
+
+    // Los acordes: cada nota escrita se oye más que los semitonos vecinos que no están.
+    int chords = 0, weak = 0;
+    for (const int role : {0, 1}) {
+        const auto hand = channel(play_part(scene, role, 0.0, 104.0), 0);
+        for (int section = 0; section < 2; ++section) {
+            const auto& notes = section == 0 ? spec.notes : spec.notes_b;
+            for (const PieceNote& note : notes) {
+                if (note.role != role || std::fmod(note.beat, 1.0) != 0.0) continue;
+                const auto heard = slice(hand, 52.0 * section + note.beat + 0.15, 0.45);
+                const auto energy = [&](int midi) { return std::abs(project(heard.data(), heard.size(), midi_hz(midi), kSampleRate, 0.0)); };
+                for (const int near : {note.midi - 1, note.midi + 1}) {
+                    const bool present = std::any_of(notes.begin(), notes.end(), [&](const PieceNote& other) { return other.role == role && std::abs(other.beat - note.beat) < 0.6 && other.midi == near; });
+                    weak += !present && energy(note.midi) < 2.0 * energy(near);
+                }
+                ++chords;
+            }
+        }
+    }
+    check(chords > 200 && weak == 0, "Pieza: la mano izquierda suena en la viola y el cello, con todas sus voces", text("%d notas, %d dudosas", chords, weak));
+
+    // Escrita quiere decir escrita: ni la semilla ni la forma del trazo la cambian.
+    const auto plain = play_part(scene, 3, 0.0, 24.0);
+    const LayerGesture lively{5, 2.0f, 1.0f, false, 2.0f, Tone::Light, Voicing::Natural, true};
+    check(play_part(scene, 3, 0.0, 24.0, kBreathSeed + 9, lively) == plain, "Pieza: ni la semilla ni el gesto cambian una parte escrita");
+    check(play_part(scene, 3, 0.0, 24.0, kBreathSeed, {}, 0xFFFFFFFFu, {64}) == plain && play_part(scene, 3, 0.0, 24.0, kBreathSeed, {}, 0xFFFFFFFFu, {1, 37, 211, 480, 7, 128}) == plain,
+          "  identica bit a bit con bloques de 64, 512 e irregulares");
+
+    // Entrar tarde: retoma la nota que suena, y respeta un silencio.
+    const auto level = [&](const std::vector<float>& stereo, double from, double to) { return loudest_db(stereo, from * beat_s, to * beat_s); };
+    const auto early = play_part(scene, 3, 1.0, 4.0), late = play_part(scene, 3, 5.0, 2.0);
+    check(level(early, 1.0, 2.99) < -90.0 && level(early, 3.1, 3.7) > -40.0, "Pieza: una capa que nace en el silencio de la anacrusa espera a su nota", text("%.0f y %.0f dBFS", level(early, 1.0, 2.99), level(early, 3.1, 3.7)));
+    check(level(late, 5.2, 6.8) > -40.0 && std::abs(cents(measure_hz(slice(channel(late, 0), 5.6, 0.33), kSampleRate), midi_hz(71))) < 30.0, "  y a mitad de una nota larga, la retoma");
+
+    // La goma: el tramo 12 de los 32 va del beat 19,5 al 21,125, en mitad de un La.
+    const auto holed = play_part(scene, 3, 0.0, 26.0, kBreathSeed, {}, ~(1u << 12));
+    check(level(holed, 20.4, 21.1) < -60.0 && level(holed, 21.6, 22.8) > -40.0 && std::abs(cents(measure_hz(slice(channel(holed, 0), 21.8, 0.33), kSampleRate), midi_hz(69))) < 30.0,
+          "Pieza: un tramo borrado calla y, al salir, vuelve la nota que tocaba", text("%.0f y %.0f dBFS", level(holed, 20.4, 21.1), level(holed, 21.6, 22.8)));
+    check_no_clicks(holed, "  sin clicks");
+
+    // Arpa y celesta improvisan sobre los acordes de Chopin.
+    int outside = 0, improvised = 0;
+    for (const int role : {2, 4}) {
+        for (const BreathNote& note : perform(scene, role, 3, 104.0).notes) {
+            outside += !scale_has(scene.harmony.chord_at(note.start), note.midi);
+            ++improvised;
+        }
+    }
+    check(improvised > 60 && outside == 0, "Pieza: arpa y celesta, sin parte, improvisan en su armonia", text("%d notas, %d fuera", improvised, outside));
+}
+
+// El preludio entero, como sonaría con un trazo de cada instrumento en reposo (role_sound.gd).
+void render_piece(const Scene& scene, const std::string& wav_path) {
+    Score score;
+    score.beats = piece_beats(scene);
+    score.scenes.push_back(scene);
+    score.events.push_back({0.0, ScoreEvent::SetScene{0}});
+    struct Stroke { int role; float cutoff, pan; };
+    for (const Stroke& stroke : {Stroke{0, 0.55f, 0.0f}, Stroke{1, 0.45f, -0.25f}, Stroke{3, 0.65f, 0.2f}}) {
+        ModulationValues modulation;
+        LayerModulation values;
+        values.filter_cutoff = stroke.cutoff;
+        values.reverb_send = 0.15f;
+        values.expression = 0.55f;
+        values.pan = stroke.pan;
+        modulation = ModulationValues(values);
+        score.layers.push_back(role_layer(stroke.role));
+        score.events.push_back({0.0, ScoreEvent::AddLayer{static_cast<std::size_t>(stroke.role), score.layers.size() - 1, modulation}});
+    }
+    const auto out = play_score(score, {4096});
+    const double seconds = score.beats * 60.0 / scene.bpm;
+    check(score.beats == 104.0 && all_finite(out) && peak(out) > 0.1f && peak(out) < 0.98f, "Pieza: el preludio entero, sin NaN ni clipping", text("%.0f s mas la cola, pico %.3f", seconds, peak(out)));
+    check_no_clicks(out, "  sin clicks");
+    check(loudest_db(out, 0.0, 3.7) < -90.0 && out.back() == 0.0f, "  empieza en el silencio de la anacrusa y acaba en cero");
+    check(play_score(score, {1, 37, 211, 480, 7, 128}) == out, "  identico bit a bit con bloques irregulares");
+    check(write_wav(wav_path, out), "WAV: el preludio", wav_path);
+}
+
+void test_piece(const std::string& folder) {
+    test_relate_note();
+    std::string error;
+    const auto spec = parse_scene(read_piece("chopin_op28_4.chroma-piece"), error);
+    const auto scene = spec ? arrange_scene(*spec, error) : std::nullopt;
+    check(scene.has_value(), "Pieza: el preludio se lee y se puede tocar", error);
+    if (!scene) return;
+    test_piece_file(*spec, *scene);
+    test_piece_audio(*spec, *scene);
+    render_piece(*scene, folder + "test_slice17_chopin.wav");
+}
+
 int main(int argc, char** argv) {
 #if defined(_MSC_VER) && defined(_DEBUG)
     _CrtSetAllocHook(crt_hook);
@@ -5602,7 +5826,7 @@ int main(int argc, char** argv) {
         !runs("agua") && !runs("eco") && !runs("brisa") && !runs("matices") && !runs("slice12") && !runs("espejo") && !runs("reflejo") && !runs("slice12b") &&
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
         !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
-        !runs("niveles") && !runs("exportar") && !runs("partitura")) {
+        !runs("niveles") && !runs("exportar") && !runs("partitura") && !runs("pieza")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -5737,6 +5961,7 @@ int main(int argc, char** argv) {
     if (runs("niveles")) test_instrument_levels();
     if (runs("exportar")) test_offline_render(folder);
     if (runs("partitura")) test_score_recorder();
+    if (runs("pieza")) test_piece(folder);
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

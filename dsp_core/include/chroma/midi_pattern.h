@@ -18,7 +18,7 @@ struct PatternEvent {
 // mantienen ordenados por start_beat.
 class MidiPattern {
 public:
-    static constexpr std::size_t kMaxEvents = 128;
+    static constexpr std::size_t kMaxEvents = 256; // Una mano izquierda a dos voces, en corcheas y 16 compases
 
     MidiPattern() noexcept = default;
     MidiPattern(Mode mode, double length_beats) noexcept

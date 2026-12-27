@@ -89,7 +89,7 @@ inline constexpr BowedStringPreset kCello{
     .grab_cents = 9.0f,
     .vibrato_hz = 5.0f,
     .vibrato_cents = 9.0f,
-    .lowest_midi = 36,
+    .lowest_midi = 35, // Si1: la cuarta cuerda, medio tono más baja
     .highest_midi = 76,
     .grain = kCelloGrain,
 };

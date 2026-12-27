@@ -26,6 +26,7 @@ constexpr double kWobbleSmoothingSeconds = 0.150;
 constexpr double kLayerFadeInSeconds = 0.025;
 constexpr double kLayerFadeOutSeconds = 0.030;
 constexpr double kMinJoinSeconds = 0.060; // Restos de nota más cortos no se retoman
+constexpr float kReentrySeconds = 0.160f; // Rampa de una nota escrita al salir de un hueco, como en breath.cpp
 constexpr double kStrumBeats = 0.12;      // Las notas de un acorde no entran a la vez exacta
 constexpr double kGestureGrid = 0.5;      // Beats: un gesto nuevo entra en la corchea siguiente
 
@@ -328,9 +329,9 @@ void Engine::set_variation(bool enabled, std::uint32_t seed) noexcept {
     for (Layer& layer : layers_) layer.breath.reset(layer_seed(seed_, ++births_));
 }
 
-// Un patrón sin papel no tiene quien lo interprete: se toca tal cual.
+// Un patrón sin papel no tiene quien lo interprete, y una partitura no lo necesita: se tocan tal cual.
 bool Engine::breathes(const Layer& layer) const noexcept {
-    return variation_ && has_role(layer);
+    return variation_ && has_role(layer) && !is_written(layer);
 }
 
 Engine::Turn Engine::turn_of(const Layer& layer, std::uint64_t loop) const noexcept {
@@ -436,6 +437,8 @@ std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
     if (open && breathes(layer)) {
         layer.breath.resume(breath_context(layer), std::max(0.0, clock_.beats() - origin_));
         schedule(layer);
+    } else if (open && is_written(layer) && !layer.join && sustains(layer.config.instrument)) {
+        join_pattern(layer_index, kReentrySeconds);
     }
     return change;
 }
@@ -480,7 +483,8 @@ void Engine::locate(Layer& layer) const noexcept {
     }
 }
 
-float Engine::arc_now() const noexcept { return has_scene_ ? arc_at(harmony_, scene_beat()) : 1.0f; }
+// Una partitura ya trae sus propios matices.
+float Engine::arc_now() const noexcept { return has_scene_ && !has_written_parts(scene_) ? arc_at(harmony_, scene_beat()) : 1.0f; }
 
 std::uint64_t Engine::samples_until(double beat) const noexcept {
     const std::uint64_t at = clock_.sample_at(beat);
@@ -654,8 +658,8 @@ void Engine::trigger_due_events(std::size_t layer_index) noexcept {
 
 // Retoma a mitad de camino las notas que ya deberían estar sonando. Si el patrón está
 // en un silencio, prolonga la última (o adelanta la primera, si aún no ha sonado
-// ninguna) hasta el siguiente evento: la capa se oye siempre desde el primer momento.
-void Engine::join_pattern(std::size_t layer_index) noexcept {
+// ninguna) hasta el siguiente evento: la capa se oye siempre desde el primer momento. Una partitura, no: su silencio es suyo.
+void Engine::join_pattern(std::size_t layer_index, float ramp) noexcept {
     Layer& layer = layers_[layer_index];
     if (breathes(layer)) {
         // Desde el principio entra como está escrita; si no, sonando ya.
@@ -669,7 +673,7 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
     const auto play = [&](const PatternEvent& event, double start, std::uint64_t gate) {
         const int midi =
             resolve_note(event.note, harmony_.chord_at(start - origin_), layer.config.register_base);
-        start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate);
+        start_note(layer_index, fold_into_range(midi, layer.config), event.velocity, gate, ramp);
     };
 
     bool sounding = false;
@@ -705,6 +709,7 @@ void Engine::join_pattern(std::size_t layer_index) noexcept {
             resume(pattern[i], start);
         }
     }
+    if (is_written(layer)) return;
     if (!latest) {
         const Turn turn = turn_of(layer, layer.loop);
         latest = &turn.pattern[layer.next_event];

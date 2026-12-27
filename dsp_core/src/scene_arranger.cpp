@@ -7,6 +7,7 @@
 #include "chroma/role_layers.h"
 #include "chroma/scene.h"
 #include "harmony_tools.h"
+#include "piece.h"
 
 namespace chroma {
 namespace {
@@ -14,7 +15,7 @@ namespace {
 using Notes = std::vector<int>; // MIDI, de grave a agudo
 
 constexpr double kGrid = 0.5;             // Los acordes cambian en corcheas
-constexpr double kMaxBeats = 64.0;        // 16 compases: el arpa llena entonces los 128 eventos
+constexpr double kMaxBeats = 64.0;        // 16 compases: el arpa llega entonces a los 128 eventos
 constexpr double kLegato = 0.02;          // Beats entre dos notas de la misma línea
 constexpr double kReleaseSeconds = 0.045; // Antelación con que se suelta una nota que ya no encaja
 constexpr std::size_t kMaxCandidates = 24;
@@ -388,10 +389,12 @@ bool write_arpeggio(const Form& form, Scene& scene) {
 bool write_sparkle(const Form& form, Scene& scene) {
     constexpr std::size_t voices = 3;
     const auto lines = lead_sections(form, [](const Chord& chord) {
-        const auto used = std::min(voices, static_cast<std::size_t>(chord.tone_count));
-        return pad_with_unisons(spread(chord, used, {76, 91, 82}, 2, 12, -1, [&](const Notes& notes) {
-            return missing_cost(chord, notes, colour_weight, false);
-        }), voices);
+        // Do-Mi-Si, por ejemplo, no cabe aquí a tres sin que dos se rocen: entonces, con una nota menos.
+        std::vector<Voicing> found;
+        for (std::size_t used = std::min(voices, static_cast<std::size_t>(chord.tone_count)); found.empty() && used > 0; --used) {
+            found = spread(chord, used, {76, 91, 82}, 2, 12, -1, [&](const Notes& notes) { return missing_cost(chord, notes, colour_weight, false); });
+        }
+        return pad_with_unisons(std::move(found), voices);
     });
     constexpr double kStarts[] = {0.0, 0.75, 1.5, 2.0, 2.75, 3.5};
     constexpr std::size_t kOrder[] = {0, 2, 1, 0, 2, 1};
@@ -612,7 +615,7 @@ namespace {
 // Corta una progresión en compases. Devuelve el motivo si no puede ser una sección.
 const char* read_section(const std::vector<ProgressionStep>& steps, const SceneSpec& spec, Score& score) {
     if (steps.empty()) return "sin acordes";
-    if (steps.size() > HarmonyEngine::kMaxSteps) return "mas de 16 acordes";
+    if (steps.size() > HarmonyEngine::kMaxSteps) return "mas de 48 acordes";
     score.steps = steps;
     score.mode = spec.mode;
     score.release = kReleaseSeconds * spec.bpm / 60.0;
@@ -664,8 +667,9 @@ std::optional<Scene> arrange_scene(const SceneSpec& spec, std::string& error) {
         return fail("acorde no valido");
     }
     if (!write_bass(form, scene) || !write_pad(form, scene) || !write_arpeggio(form, scene) || !write_songs(form, scene) || !write_sparkle(form, scene)) {
-        return fail("los acordes no caben en el registro o en los 128 eventos por patron");
+        return fail("los acordes no caben en el registro o en los eventos de un patron");
     }
+    if (const std::string reason = write_notes(spec, scene); !reason.empty()) return fail(reason);
     return scene;
 }
 

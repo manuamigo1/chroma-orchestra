@@ -216,10 +216,20 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
 - **Decidido:** dos piezas separadas.
   - **Datos musicales:** una lista de eventos tipo MIDI, con tiempo, nota, duración, velocidad y acorde activo. No saben nada del dibujo.
   - **Traductor:** convierte esos eventos en trazos. El mismo formato servirá después para dibujar con MIDI.
-- **A resolver al planificarlo:**
-  - Los patrones de capa nunca guardan notas MIDI absolutas (`CLAUDE.md`). Las notas de estos datos lo son, así que hay que decidir dónde se convierten en relativas al acorde.
-  - Hoy la orquesta improvisa sobre los acordes: la armonía sería la de Chopin, pero no su melodía nota a nota.
-  - El motor va en 4/4 y admite dos secciones de 16 acordes.
+- **17a, completado como base técnica:** los datos y el motor (`CLAUDE.md`). Escuchado: afinación, cromatismos y estructura, bien; el arreglo no convence.
+  - **Decidido:** la conversión a relativas al acorde se hace en el hilo de control, al preparar la escena.
+  - **Fuente:** Mutopia n.º 921 (edición Peters de Scholtz, 1900), dominio público. El `.mid` no se versiona; el `.chroma-piece`, sí. Para rehacerlo hay que volver a bajarlo: `https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-4a/Chop-28-4a.mid`.
+  - **Lo que no recoge del MIDI:** los cambios de tempo (un tempo por escena) y los reguladores dentro de una nota.
+- **Antes del 17b, replantear el arreglo de Chopin para esta orquesta:** lo primero de la próxima sesión, y se aprueba de oído antes de dibujar nada.
+  - **Por qué:** copiar a viola y cello las 500 corcheas del piano, y sin rubato, no funciona. Enteras suenan a órgano y se pierde el pulso; al 70 %, a acordeón que bombea, mecánico y áspero en el clímax. No es cuestión del porcentaje de `--detach` ni del motor. Lo que mejor suena son los acordes largos del final.
+  - **Decidido:** viola y cello dejan de repetir corcheas.
+  - **A probar:** acordes suaves sostenidos en la cuerda, con el pulso en arpa o celesta; o cuerda sostenida, más baja, debajo del clarinete.
+  - **A tener en cuenta:** en el clímax (1:20-1:28), viola y cello juntos quedaban de 2 a 3 dB por encima del clarinete. Hoy `import_piece.py` solo escribe cello, viola y clarinete; el formato y el motor ya admiten notas de arpa y celesta.
+- **17b, sin empezar:** el puente, el traductor y el dibujo.
+  - El puente tiene que entregar las notas de la pieza, y la obra guardada (`work.gd`), conservarlas.
+  - Al reproducirla en el cuaderno, saltarse los 3,75 s de silencio del principio (los 3 primeros beats, antes de la anacrusa). Solo la primera vez: al volver de la B a la A forman parte del compás, y sobre ellos resuena el último acorde.
+  - Un instrumento con parte escrita solo puede tener una capa: dos tocarían lo mismo a la vez (`layer_pool.gd`).
+  - El traductor convierte las notas en trazos, y un script pinta con ellos la estampa.
 - **Si convence, para las demás (propuesta, sin decidir):** «La noche estrellada» con el Claro de luna de Beethoven, los nenúfares de Monet con el preludio en do de Bach, y un jardín con el canon de Pachelbel. Irían en la última hoja del cuaderno, con su autor en lugar del día, sin poder arrancarse, y pintar encima guardaría una copia.
 
 ## Futuro, a discutir

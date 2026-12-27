@@ -8,6 +8,7 @@ add_library(dsp_core STATIC
     src/own_scenes.cpp
     src/scene_arranger.cpp
     src/scene_file.cpp
+    src/piece.cpp
     src/offline_render.cpp
     src/score_recorder.cpp
     src/wav_file.cpp
@@ -30,6 +31,9 @@ if(BUILD_TESTING)
         target_link_options(dsp_test PRIVATE /STACK:8388608)
     endif()
 
+    # Las piezas libres de derechos que lleva la app.
+    target_compile_definitions(dsp_test PRIVATE CHROMA_PIECES_DIR="${PROJECT_SOURCE_DIR}/godot/pieces")
+
     file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/out)
     foreach(group basico render transiciones voces capas instrumentos volumen conjunto lienzo
                   escenas cambio escena1 escena2 escena3 escena4 densa respira tacto minuto0 minuto3
@@ -38,7 +42,7 @@ if(BUILD_TESTING)
                   agua eco brisa matices slice12 espejo reflejo slice12b
                   secciones costuras suite slice13
                   sala mono ataque arco
-                  niveles exportar partitura)
+                  niveles exportar partitura pieza)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

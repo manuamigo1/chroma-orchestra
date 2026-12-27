@@ -173,8 +173,9 @@ private:
     void configure_body(Layer& layer) const noexcept;
     void start_layer(std::size_t index, const LayerConfig& config) noexcept;
     void finish_fade(std::size_t index) noexcept;
-    void join_pattern(std::size_t layer_index) noexcept;
+    void join_pattern(std::size_t layer_index, float ramp = 0.0f) noexcept;
     bool breathes(const Layer& layer) const noexcept;
+    bool is_written(const Layer& layer) const noexcept { return has_scene_ && has_role(layer) && scene_.written[static_cast<std::size_t>(layer.config.role)]; }
     bool has_role(const Layer& layer) const noexcept { return layer.config.role >= 0 && layer.config.role < kRoleCount; }
     bool follows_sections(const Layer& layer) const noexcept { return harmony_.has_sections() && has_role(layer); }
     Turn turn_of(const Layer& layer, std::uint64_t loop) const noexcept;

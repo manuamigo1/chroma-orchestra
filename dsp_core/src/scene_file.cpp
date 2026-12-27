@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <sstream>
 
 #include "chroma/scene.h"
+#include "piece.h"
 
 namespace chroma {
 
@@ -15,9 +17,12 @@ namespace chroma {
 // Y, solo si tiene dos secciones:
 //   section A|B     los acordes que siguen son suyos; sin esta orden, de la A
 //   form A A B B    en qué orden suenan, hasta 8; si falta, este mismo
+// Una pieza empieza por `chroma-piece 1`, dice `tempo` en vez de `bpm` y añade (todos los beats son negras):
+//   key <nota>...           las 7 clases de altura de la tonalidad, antes que los acordes; si falta, las de Do mayor
+//   meter <partes> <figura> tiene que dar compases de cuatro negras: 4 4, 2 2...
+//   note <papel> <beat> <beats que dura> <midi> <velocidad>    de la sección en la que esté (piece.h)
 std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) {
     constexpr std::size_t kMaxText = 64 * 1024;
-    constexpr int kNaturals[] = {0, 2, 4, 5, 7, 9, 11}; // Do mayor y La menor comparten notas
     if (text.size() > kMaxText) {
         error = "archivo demasiado grande";
         return std::nullopt;
@@ -25,8 +30,9 @@ std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) 
     std::istringstream lines{std::string(text)};
     SceneSpec spec;
     std::string line;
-    bool header = false, needs_b = false;
+    bool header = false, piece = false, needs_b = false;
     std::vector<ProgressionStep>* steps = &spec.steps;
+    std::vector<PieceNote>* notes = &spec.notes;
     for (int number = 1; std::getline(lines, line); ++number) {
         std::istringstream words(line);
         std::string order;
@@ -34,7 +40,8 @@ std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) 
         bool ok = false;
         if (!header) {
             int version = 0;
-            ok = order == "chroma-scene" && words >> version && version == 1;
+            piece = order == "chroma-piece";
+            ok = (piece || order == "chroma-scene") && words >> version && version == 1;
             header = true;
         } else if (order == "name") {
             std::getline(words >> std::ws, spec.name);
@@ -45,7 +52,7 @@ std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) 
             words >> mode;
             ok = mode == "CMajor" || mode == "AMinor";
             spec.mode = mode == "CMajor" ? Mode::CMajor : Mode::AMinor;
-        } else if (order == "bpm") {
+        } else if (order == (piece ? "tempo" : "bpm")) {
             ok = words >> spec.bpm && std::isfinite(spec.bpm);
         } else if (order == "chord") {
             double beats = 0.0;
@@ -53,15 +60,37 @@ std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) 
             std::vector<int> tones;
             if (words >> beats >> root >> bass) {
                 while (words >> tone) tones.push_back(tone);
-                const auto chord = words.eof() ? make_chord(root, bass, tones, kNaturals) : std::nullopt;
+                const auto chord = words.eof() ? make_chord(root, bass, tones, spec.key) : std::nullopt;
                 ok = chord.has_value() && std::isfinite(beats);
                 if (ok) steps->push_back({*chord, beats});
             }
+        } else if (piece && order == "key") {
+            int pitch = 0;
+            spec.key.clear();
+            while (words >> pitch) spec.key.push_back(pitch);
+            std::vector<int> different = spec.key;
+            std::sort(different.begin(), different.end());
+            different.erase(std::unique(different.begin(), different.end()), different.end());
+            ok = words.eof() && spec.key.size() == 7 && different.size() == 7 && different.front() >= 0 && different.back() < 12 &&
+                 spec.steps.empty() && spec.steps_b.empty(); // Los acordes ya leídos irían con otra
+        } else if (piece && order == "meter") {
+            auto& [parts, figure] = spec.meter;
+            ok = words >> parts >> figure && parts > 0 && figure > 0 && 4 * parts == static_cast<int>(kBeatsPerBar) * figure;
+        } else if (piece && order == "note") {
+            PieceNote note;
+            std::string part, rest;
+            words >> part >> note.beat >> note.beats >> note.midi >> note.velocity;
+            const auto at = std::find(kPartNames.begin(), kPartNames.end(), part);
+            ok = words && !(words >> rest) && at != kPartNames.end() && std::isfinite(note.beat) && std::isfinite(note.beats) &&
+                 note.midi >= 0 && note.midi <= 127 && note.velocity >= 1 && note.velocity <= 127;
+            note.role = static_cast<int>(at - kPartNames.begin());
+            if (ok) notes->push_back(note);
         } else if (order == "section") {
             std::string section, rest;
             words >> section;
             ok = (section == "A" || section == "B") && !(words >> rest);
             steps = section == "B" ? &spec.steps_b : &spec.steps;
+            notes = section == "B" ? &spec.notes_b : &spec.notes;
             needs_b |= section == "B";
         } else if (order == "form") {
             std::string section;
@@ -91,15 +120,22 @@ std::optional<SceneSpec> parse_scene(std::string_view text, std::string& error) 
 }
 
 std::string write_scene(const SceneSpec& spec) {
-    std::string text = "chroma-scene 1\n";
+    const bool piece = !spec.notes.empty() || !spec.notes_b.empty();
+    std::string text = piece ? "chroma-piece 1\n" : "chroma-scene 1\n";
     const auto number = [&text](double value) { // El más corto que vuelve a dar el mismo número
         char digits[32];
         text.append(digits, std::to_chars(digits, digits + sizeof digits, value).ptr);
     };
-    text += spec.mode == Mode::CMajor ? "mode CMajor\nbpm " : "mode AMinor\nbpm ";
+    text += spec.mode == Mode::CMajor ? "mode CMajor\n" : "mode AMinor\n";
+    if (piece) {
+        text += "key";
+        for (const int pitch : spec.key) text += ' ' + std::to_string(pitch);
+        text += "\nmeter " + std::to_string(spec.meter[0]) + ' ' + std::to_string(spec.meter[1]) + '\n';
+    }
+    text += piece ? "tempo " : "bpm ";
     number(spec.bpm);
     text += '\n';
-    const auto write_steps = [&](const std::vector<ProgressionStep>& steps) {
+    const auto write_section = [&](const std::vector<ProgressionStep>& steps, const std::vector<PieceNote>& notes) {
         for (const ProgressionStep& step : steps) {
             const Chord& chord = step.chord;
             const auto pitch = [&chord](int degree) { return ' ' + std::to_string((chord.root_pc + chord.scale[static_cast<std::size_t>(degree)]) % 12); };
@@ -109,18 +145,27 @@ std::string write_scene(const SceneSpec& spec) {
             for (int i = 0; i < chord.tone_count; ++i) text += pitch(chord.tones[static_cast<std::size_t>(i)]);
             text += '\n';
         }
+        for (const PieceNote& note : notes) {
+            text += "note ";
+            text += kPartNames[static_cast<std::size_t>(note.role)];
+            text += ' ';
+            number(note.beat);
+            text += ' ';
+            number(note.beats);
+            text += ' ' + std::to_string(note.midi) + ' ' + std::to_string(note.velocity) + '\n';
+        }
     };
     if (spec.steps_b.empty()) {
-        write_steps(spec.steps);
+        write_section(spec.steps, spec.notes);
         return text;
     }
     text += "form";
     if (spec.order.empty()) text += " A A B B";
     for (const int section : spec.order) text += section == 0 ? " A" : " B";
     text += "\nsection A\n";
-    write_steps(spec.steps);
+    write_section(spec.steps, spec.notes);
     text += "section B\n";
-    write_steps(spec.steps_b);
+    write_section(spec.steps_b, spec.notes_b);
     return text;
 }
 

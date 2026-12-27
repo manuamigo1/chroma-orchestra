@@ -1,0 +1,670 @@
+chroma-piece 1
+# Chopin, 1839. Mutopia-2007/02/01-921 (Peters, Scholtz, 1900), dominio público: https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=921
+# Escrita por tools/import_piece.py
+# Las corcheas seguidas del acompañamiento, al 70% de lo que dice el original (--detach 0.7)
+name Preludio en mi menor, op. 28 n.º 4
+mode AMinor
+key 4 6 7 9 11 0 2
+tempo 48
+meter 2 2
+form A B
+section A
+chord 8 4 7 4 7 11
+chord 2 6 6 6 9 4
+chord 2 3 6 3 6 9
+chord 2 5 5 5 9 3
+chord 1 2 5 2 5 9
+chord 1 2 5 2 5 8
+chord 2 4 4 4 8 2
+chord 1 4 4 4 7 2
+chord 1 1 4 1 4 7
+chord 2 0 4 0 4 7
+chord 4 6 4 6 0 4
+chord 2 0 3 0 3 6
+chord 4 2 2 2 6 0
+chord 2 2 2 2 5 0
+chord 2 11 2 11 2 5
+chord 1 0 0 0 4 11
+chord 3 9 0 9 0 4
+chord 1 4 11 4 9 11
+chord 1 11 11 11 3 9
+chord 2 9 0 9 0 4
+chord 2 11 11 11 3 9
+chord 2 9 0 9 0 4
+chord 4 11 11 11 3 9
+note cello 4 0.35 55 42
+note cello 4.5 0.35 55 39
+note cello 5 0.35 55 37
+note cello 5.5 0.35 55 34
+note cello 6 0.35 55 42
+note cello 6.5 0.35 55 39
+note cello 7 0.35 55 37
+note cello 7.5 0.35 55 34
+note cello 8 0.35 54 42
+note cello 8.5 0.35 54 39
+note cello 9 0.35 54 37
+note cello 9.5 0.35 54 34
+note cello 10 0.35 54 42
+note cello 10.5 0.35 54 39
+note cello 11 0.35 54 37
+note cello 11.5 0.35 54 34
+note cello 12 0.35 53 42
+note cello 12.5 0.35 53 39
+note cello 13 0.35 53 37
+note cello 13.5 0.35 53 34
+note cello 14 0.35 53 42
+note cello 14.5 0.35 53 39
+note cello 15 0.35 53 37
+note cello 15.5 0.35 53 34
+note cello 16 0.35 52 42
+note cello 16.5 0.35 52 39
+note cello 17 0.35 52 37
+note cello 17.5 0.35 52 34
+note cello 18 0.35 52 42
+note cello 18.5 0.35 52 39
+note cello 19 0.35 52 37
+note cello 19.5 0.35 52 34
+note cello 20 0.35 52 42
+note cello 20.5 0.35 52 39
+note cello 21 0.35 52 37
+note cello 21.5 0.35 52 34
+note cello 22 0.35 52 42
+note cello 22.5 0.35 52 39
+note cello 23 0.35 52 37
+note cello 23.5 0.35 52 34
+note cello 24 0.35 52 42
+note cello 24.5 0.35 52 39
+note cello 25 0.35 52 37
+note cello 25.5 0.35 52 34
+note cello 26 0.35 51 42
+note cello 26.5 0.35 51 39
+note cello 27 0.35 51 37
+note cello 27.5 0.35 51 34
+note cello 28 0.35 50 42
+note cello 28.5 0.35 50 39
+note cello 29 0.35 50 37
+note cello 29.5 0.35 50 34
+note cello 30 0.35 50 42
+note cello 30.5 0.35 50 39
+note cello 31 0.35 50 37
+note cello 31.5 0.35 50 34
+note cello 32 0.35 50 42
+note cello 32.5 0.35 50 39
+note cello 33 0.35 50 37
+note cello 33.5 0.35 50 34
+note cello 34 0.35 50 42
+note cello 34.5 0.35 50 39
+note cello 35 0.35 50 37
+note cello 35.5 0.35 50 34
+note cello 36 0.35 48 42
+note cello 36.5 0.35 48 38
+note cello 37 0.35 48 34
+note cello 37.5 0.35 48 45
+note cello 38 0.35 48 55
+note cello 38.5 0.35 48 53
+note cello 39 0.35 48 51
+note cello 39.5 0.35 48 49
+note cello 40 0.35 47 42
+note cello 40.5 0.35 47 39
+note cello 41 0.35 47 37
+note cello 41.5 0.35 47 34
+note cello 42 0.35 48 42
+note cello 42.5 0.35 48 39
+note cello 43 0.35 48 37
+note cello 43.5 0.35 48 34
+note cello 44 0.35 47 42
+note cello 44.5 0.35 47 39
+note cello 45 0.35 47 37
+note cello 45.5 0.35 47 34
+note cello 46 0.35 48 42
+note cello 46.5 0.35 48 39
+note cello 47 0.35 48 37
+note cello 47.5 0.35 48 34
+note cello 48 1 47 34
+note viola 4 0.35 59 42
+note viola 4 0.35 64 42
+note viola 4.5 0.35 59 39
+note viola 4.5 0.35 64 39
+note viola 5 0.35 59 37
+note viola 5 0.35 64 37
+note viola 5.5 0.35 59 34
+note viola 5.5 0.35 64 34
+note viola 6 0.35 59 42
+note viola 6 0.35 64 42
+note viola 6.5 0.35 59 39
+note viola 6.5 0.35 64 39
+note viola 7 0.35 59 37
+note viola 7 0.35 64 37
+note viola 7.5 0.35 59 34
+note viola 7.5 0.35 64 34
+note viola 8 0.35 57 42
+note viola 8 0.35 64 42
+note viola 8.5 0.35 57 39
+note viola 8.5 0.35 64 39
+note viola 9 0.35 57 37
+note viola 9 0.35 64 37
+note viola 9.5 0.35 57 34
+note viola 9.5 0.35 64 34
+note viola 10 0.35 57 42
+note viola 10 0.35 63 42
+note viola 10.5 0.35 57 39
+note viola 10.5 0.35 63 39
+note viola 11 0.35 57 37
+note viola 11 0.35 63 37
+note viola 11.5 0.35 57 34
+note viola 11.5 0.35 63 34
+note viola 12 0.35 57 42
+note viola 12 0.35 63 42
+note viola 12.5 0.35 57 39
+note viola 12.5 0.35 63 39
+note viola 13 0.35 57 37
+note viola 13 0.35 63 37
+note viola 13.5 0.35 57 34
+note viola 13.5 0.35 63 34
+note viola 14 0.35 57 42
+note viola 14 0.35 62 42
+note viola 14.5 0.35 57 39
+note viola 14.5 0.35 62 39
+note viola 15 0.35 56 37
+note viola 15 0.35 62 37
+note viola 15.5 0.35 56 34
+note viola 15.5 0.35 62 34
+note viola 16 0.35 56 42
+note viola 16 0.35 62 42
+note viola 16.5 0.35 56 39
+note viola 16.5 0.35 62 39
+note viola 17 0.35 56 37
+note viola 17 0.35 62 37
+note viola 17.5 0.35 56 34
+note viola 17.5 0.35 62 34
+note viola 18 0.35 55 42
+note viola 18 0.35 62 42
+note viola 18.5 0.35 55 39
+note viola 18.5 0.35 62 39
+note viola 19 0.35 55 37
+note viola 19 0.35 61 37
+note viola 19.5 0.35 55 34
+note viola 19.5 0.35 61 34
+note viola 20 0.35 55 42
+note viola 20 0.35 60 42
+note viola 20.5 0.35 55 39
+note viola 20.5 0.35 60 39
+note viola 21 0.35 55 37
+note viola 21 0.35 60 37
+note viola 21.5 0.35 55 34
+note viola 21.5 0.35 60 34
+note viola 22 0.35 54 42
+note viola 22 0.35 60 42
+note viola 22.5 0.35 54 39
+note viola 22.5 0.35 60 39
+note viola 23 0.35 54 37
+note viola 23 0.35 60 37
+note viola 23.5 0.35 54 34
+note viola 23.5 0.35 60 34
+note viola 24 0.35 54 42
+note viola 24 0.35 60 42
+note viola 24.5 0.35 54 39
+note viola 24.5 0.35 60 39
+note viola 25 0.35 54 37
+note viola 25 0.35 60 37
+note viola 25.5 0.35 54 34
+note viola 25.5 0.35 60 34
+note viola 26 0.35 54 42
+note viola 26 0.35 60 42
+note viola 26.5 0.35 54 39
+note viola 26.5 0.35 60 39
+note viola 27 0.35 54 37
+note viola 27 0.35 60 37
+note viola 27.5 0.35 54 34
+note viola 27.5 0.35 60 34
+note viola 28 0.35 54 42
+note viola 28 0.35 60 42
+note viola 28.5 0.35 54 39
+note viola 28.5 0.35 60 39
+note viola 29 0.35 54 37
+note viola 29 0.35 60 37
+note viola 29.5 0.35 54 34
+note viola 29.5 0.35 60 34
+note viola 30 0.35 54 42
+note viola 30 0.35 60 42
+note viola 30.5 0.35 54 39
+note viola 30.5 0.35 60 39
+note viola 31 0.35 54 37
+note viola 31 0.35 60 37
+note viola 31.5 0.35 54 34
+note viola 31.5 0.35 60 34
+note viola 32 0.35 53 42
+note viola 32 0.35 60 42
+note viola 32.5 0.35 53 39
+note viola 32.5 0.35 60 39
+note viola 33 0.35 53 37
+note viola 33 0.35 60 37
+note viola 33.5 0.35 53 34
+note viola 33.5 0.35 60 34
+note viola 34 0.35 53 42
+note viola 34 0.35 59 42
+note viola 34.5 0.35 53 39
+note viola 34.5 0.35 59 39
+note viola 35 0.35 53 37
+note viola 35 0.35 59 37
+note viola 35.5 0.35 53 34
+note viola 35.5 0.35 59 34
+note viola 36 0.35 52 42
+note viola 36 0.35 59 42
+note viola 36.5 0.35 52 38
+note viola 36.5 0.35 59 38
+note viola 37 0.35 52 34
+note viola 37 0.35 57 34
+note viola 37.5 0.35 52 45
+note viola 37.5 0.35 57 45
+note viola 38 0.35 52 55
+note viola 38 0.35 57 55
+note viola 38.5 0.35 52 53
+note viola 38.5 0.35 57 53
+note viola 39 0.35 52 51
+note viola 39 0.35 57 51
+note viola 39.5 0.35 52 49
+note viola 39.5 0.35 57 49
+note viola 40 0.35 52 42
+note viola 40 0.35 57 42
+note viola 40.5 0.35 52 39
+note viola 40.5 0.35 57 39
+note viola 41 0.35 51 37
+note viola 41 0.35 57 37
+note viola 41.5 0.35 51 34
+note viola 41.5 0.35 57 34
+note viola 42 0.35 52 42
+note viola 42 0.35 57 42
+note viola 42.5 0.35 52 39
+note viola 42.5 0.35 57 39
+note viola 43 0.35 52 37
+note viola 43 0.35 57 37
+note viola 43.5 0.35 52 34
+note viola 43.5 0.35 57 34
+note viola 44 0.35 51 42
+note viola 44 0.35 57 42
+note viola 44.5 0.35 51 39
+note viola 44.5 0.35 57 39
+note viola 45 0.35 51 37
+note viola 45 0.35 57 37
+note viola 45.5 0.35 51 34
+note viola 45.5 0.35 57 34
+note viola 46 0.35 52 42
+note viola 46 0.35 57 42
+note viola 46.5 0.35 52 39
+note viola 46.5 0.35 57 39
+note viola 47 0.35 52 37
+note viola 47 0.35 57 37
+note viola 47.5 0.35 52 34
+note viola 47.5 0.35 57 34
+note viola 48 1 51 34
+note viola 48 1 57 34
+note clarinet 3 0.75 59 75
+note clarinet 3.75 0.25 71 75
+note clarinet 4 3 71 75
+note clarinet 7 1 72 75
+note clarinet 8 3 71 75
+note clarinet 11 1 72 75
+note clarinet 12 3 71 75
+note clarinet 15 1 72 75
+note clarinet 16 3 71 75
+note clarinet 19 1 70 75
+note clarinet 20 3 69 75
+note clarinet 23 1 71 75
+note clarinet 24 3 69 75
+note clarinet 27 1 71 75
+note clarinet 28 3 69 75
+note clarinet 31 0.75 71 75
+note clarinet 31.75 0.25 69 75
+note clarinet 32 3 69 75
+note clarinet 35 2 68 94
+note clarinet 37 0.5 69 75
+note clarinet 37.5 0.5 71 106
+note clarinet 38 0.5 74 106
+note clarinet 38.5 0.5 72 91
+note clarinet 39 0.5 64 75
+note clarinet 39.5 0.5 69 75
+note clarinet 40 3 66 75
+note clarinet 43 1 69 75
+note clarinet 44 3 66 75
+note clarinet 46.885417 0.111979 71 75
+note clarinet 47 1 69 75
+note clarinet 48 0.5 67 75
+note clarinet 48.5 0.5 66 75
+note clarinet 49 0.5 60 101
+note clarinet 49.5 0.5 59 75
+note clarinet 50 0.5 63 85
+note clarinet 50.5 0.5 66 96
+note clarinet 51 0.330729 74 106
+note clarinet 51.333333 0.330729 72 101
+note clarinet 51.666667 0.330729 71 80
+section B
+chord 4 4 7 4 7 11
+chord 2 6 6 6 9 4
+chord 2 5 5 5 9 3
+chord 1 5 5 5 8 3
+chord 1 2 5 2 5 8
+chord 2 4 4 4 8 2
+chord 1 4 4 4 7 2
+chord 1 1 4 1 4 7
+chord 1 10 1 10 1 4
+chord 1 9 0 9 0 4
+chord 2 11 11 11 0 6 9
+chord 0.5 7 7 7 11 3 6
+chord 1.5 4 7 4 7 11
+chord 1 9 9 9 0 4
+chord 1 6 9 6 9 0 4
+chord 1 11 11 11 4 6
+chord 1 9 0 9 0 4
+chord 2 11 11 11 4 6
+chord 2 9 0 9 0 4
+chord 2 11 11 11 4 6
+chord 1 11 11 11 3 6
+chord 1 11 11 11 3 9
+chord 2 0 0 0 4 7
+chord 1 0 0 0 4 10
+chord 1 9 0 9 0 4
+chord 1 4 11 4 9 11
+chord 1 4 11 4 8 11
+chord 2 4 11 4 7 11
+chord 4 0 10 0 7 10
+chord 2 11 11 11 4 6
+chord 2 11 11 11 3 6
+chord 4 4 4 4 7 11
+note cello 0 0.35 55 42
+note cello 0.5 0.35 55 39
+note cello 1 0.35 55 37
+note cello 1.5 0.35 55 34
+note cello 2 0.35 55 49
+note cello 2.5 0.35 55 47
+note cello 3 0.35 55 45
+note cello 3.5 0.35 55 42
+note cello 4 0.35 54 55
+note cello 4.5 0.35 54 53
+note cello 5 0.35 54 51
+note cello 5.5 0.35 54 49
+note cello 6 0.35 53 61
+note cello 6.5 0.35 53 59
+note cello 7 0.35 53 57
+note cello 7.5 0.35 53 55
+note cello 8 0.35 53 69
+note cello 8.5 0.35 53 66
+note cello 9 0.35 53 64
+note cello 9.5 0.35 53 61
+note cello 10 0.35 52 69
+note cello 10.5 0.35 52 66
+note cello 11 0.35 52 64
+note cello 11.5 0.35 52 61
+note cello 12 0.35 52 61
+note cello 12.5 0.35 52 63
+note cello 13 0.35 52 65
+note cello 13.5 0.35 52 67
+note cello 14 0.35 49 69
+note cello 14.5 0.35 49 70
+note cello 15 0.35 48 72
+note cello 15.5 0.35 48 74
+note cello 16 0.35 35 76
+note cello 16 0.35 47 76
+note cello 16.5 0.35 57 76
+note cello 17 0.35 57 76
+note cello 17.5 0.35 57 76
+note cello 18 0.35 55 76
+note cello 18.5 0.35 55 76
+note cello 19 0.35 55 76
+note cello 19.5 0.35 55 76
+note cello 20 0.35 57 76
+note cello 20.5 0.35 57 75
+note cello 21 0.35 45 74
+note cello 21.5 0.35 52 73
+note cello 22 0.35 47 72
+note cello 22.5 0.35 47 71
+note cello 23 0.35 48 70
+note cello 23.5 0.35 48 69
+note cello 24 0.35 47 69
+note cello 24.5 0.35 47 66
+note cello 25 0.35 47 64
+note cello 25.5 0.35 47 61
+note cello 26 0.35 48 69
+note cello 26.5 0.35 48 66
+note cello 27 0.35 48 64
+note cello 27.5 0.35 48 61
+note cello 28 0.35 47 61
+note cello 28.5 0.35 47 59
+note cello 29 0.35 47 57
+note cello 29.5 0.35 47 55
+note cello 30 0.35 47 61
+note cello 30.5 0.35 47 59
+note cello 31 0.35 47 57
+note cello 31.5 0.35 47 55
+note cello 32 0.35 48 55
+note cello 32.5 0.35 48 53
+note cello 33 0.35 48 51
+note cello 33.5 0.35 48 49
+note cello 34 0.35 48 55
+note cello 34.5 0.35 48 53
+note cello 35 0.35 48 51
+note cello 35.5 0.35 48 49
+note cello 36 0.35 47 49
+note cello 36.5 0.35 47 47
+note cello 37 0.35 47 45
+note cello 37.5 0.35 47 42
+note cello 38 0.35 47 49
+note cello 38.5 0.35 47 47
+note cello 39 0.35 47 45
+note cello 39.5 0.35 47 42
+note cello 40 2 46 42
+note cello 44 2 35 42
+note cello 44 2 47 42
+note cello 46 2 35 38
+note cello 46 2 42 38
+note cello 46 2 47 38
+note cello 48 6 40 34
+note viola 0 0.35 59 42
+note viola 0 0.35 64 42
+note viola 0.5 0.35 59 39
+note viola 0.5 0.35 64 39
+note viola 1 0.35 59 37
+note viola 1 0.35 64 37
+note viola 1.5 0.35 59 34
+note viola 1.5 0.35 64 34
+note viola 2 0.35 59 49
+note viola 2 0.35 64 49
+note viola 2.5 0.35 59 47
+note viola 2.5 0.35 64 47
+note viola 3 0.35 59 45
+note viola 3 0.35 64 45
+note viola 3.5 0.35 59 42
+note viola 3.5 0.35 64 42
+note viola 4 0.35 57 55
+note viola 4 0.35 64 55
+note viola 4.5 0.35 57 53
+note viola 4.5 0.35 64 53
+note viola 5 0.35 57 51
+note viola 5 0.35 64 51
+note viola 5.5 0.35 57 49
+note viola 5.5 0.35 64 49
+note viola 6 0.35 57 61
+note viola 6 0.35 63 61
+note viola 6.5 0.35 57 59
+note viola 6.5 0.35 63 59
+note viola 7 0.35 57 57
+note viola 7 0.35 63 57
+note viola 7.5 0.35 57 55
+note viola 7.5 0.35 63 55
+note viola 8 0.35 56 69
+note viola 8 0.35 63 69
+note viola 8.5 0.35 56 66
+note viola 8.5 0.35 63 66
+note viola 9 0.35 56 64
+note viola 9 0.35 62 64
+note viola 9.5 0.35 56 61
+note viola 9.5 0.35 62 61
+note viola 10 0.35 56 69
+note viola 10 0.35 62 69
+note viola 10.5 0.35 56 66
+note viola 10.5 0.35 62 66
+note viola 11 0.35 56 64
+note viola 11 0.35 62 64
+note viola 11.5 0.35 56 61
+note viola 11.5 0.35 62 61
+note viola 12 0.35 55 61
+note viola 12 0.35 62 61
+note viola 12.5 0.35 55 63
+note viola 12.5 0.35 62 63
+note viola 13 0.35 55 65
+note viola 13 0.35 61 65
+note viola 13.5 0.35 55 67
+note viola 13.5 0.35 61 67
+note viola 14 0.35 52 69
+note viola 14 0.35 58 69
+note viola 14.5 0.35 52 70
+note viola 14.5 0.35 58 70
+note viola 15 0.35 52 72
+note viola 15 0.35 57 72
+note viola 15.5 0.35 52 74
+note viola 15.5 0.35 57 74
+note viola 16.5 0.35 60 76
+note viola 16.5 0.35 66 76
+note viola 16.5 0.35 69 76
+note viola 17 0.35 60 76
+note viola 17 0.35 66 76
+note viola 17 0.35 69 76
+note viola 17.5 0.35 60 76
+note viola 17.5 0.35 66 76
+note viola 17.5 0.35 69 76
+note viola 18 0.35 59 76
+note viola 18 0.35 63 76
+note viola 18 0.35 66 76
+note viola 18.5 0.35 59 76
+note viola 18.5 0.35 64 76
+note viola 19 0.35 59 76
+note viola 19 0.35 64 76
+note viola 19.5 0.35 59 76
+note viola 19.5 0.35 64 76
+note viola 20 0.35 60 76
+note viola 20 0.35 64 76
+note viola 20.5 0.35 60 75
+note viola 20.5 0.35 64 75
+note viola 21.5 0.35 54 73
+note viola 21.5 0.35 60 73
+note viola 22 0.35 52 72
+note viola 22 0.35 59 72
+note viola 22.5 0.35 52 71
+note viola 22.5 0.35 59 71
+note viola 23 0.35 52 70
+note viola 23 0.35 57 70
+note viola 23.5 0.35 52 69
+note viola 23.5 0.35 57 69
+note viola 24 0.35 52 69
+note viola 24 0.35 59 69
+note viola 24.5 0.35 52 66
+note viola 24.5 0.35 59 66
+note viola 25 0.35 52 64
+note viola 25 0.35 59 64
+note viola 25.5 0.35 52 61
+note viola 25.5 0.35 59 61
+note viola 26 0.35 52 69
+note viola 26 0.35 57 69
+note viola 26.5 0.35 52 66
+note viola 26.5 0.35 57 66
+note viola 27 0.35 52 64
+note viola 27 0.35 57 64
+note viola 27.5 0.35 52 61
+note viola 27.5 0.35 57 61
+note viola 28 0.35 52 61
+note viola 28 0.35 59 61
+note viola 28.5 0.35 52 59
+note viola 28.5 0.35 59 59
+note viola 29 0.35 52 57
+note viola 29 0.35 59 57
+note viola 29.5 0.35 52 55
+note viola 29.5 0.35 59 55
+note viola 30 0.35 51 61
+note viola 30 0.35 59 61
+note viola 30.5 0.35 51 59
+note viola 30.5 0.35 59 59
+note viola 31 0.35 51 57
+note viola 31 0.35 57 57
+note viola 31.5 0.35 51 55
+note viola 31.5 0.35 57 55
+note viola 32 0.35 55 55
+note viola 32.5 0.35 55 53
+note viola 33 0.35 55 51
+note viola 33.5 0.35 55 49
+note viola 34 0.35 58 55
+note viola 34.5 0.35 58 53
+note viola 35 0.35 52 51
+note viola 35 0.35 57 51
+note viola 35.5 0.35 52 49
+note viola 35.5 0.35 57 49
+note viola 36 0.35 52 49
+note viola 36 0.35 57 49
+note viola 36.5 0.35 52 47
+note viola 36.5 0.35 57 47
+note viola 37 0.35 52 45
+note viola 37 0.35 56 45
+note viola 37.5 0.35 52 42
+note viola 37.5 0.35 56 42
+note viola 38 0.35 52 49
+note viola 38 0.35 55 49
+note viola 38.5 0.35 52 47
+note viola 38.5 0.35 55 47
+note viola 39 0.35 52 45
+note viola 39 0.35 55 45
+note viola 39.5 0.35 52 42
+note viola 39.5 0.35 55 42
+note viola 40 2 48 42
+note viola 40 2 55 42
+note viola 44 2 52 59
+note viola 44 2 54 59
+note viola 44 2 59 59
+note viola 46 2 51 59
+note viola 46 2 54 59
+note viola 46 2 59 59
+note viola 48 6 52 68
+note viola 48 6 55 68
+note viola 48 6 59 68
+note clarinet 0 3 71 75
+note clarinet 3 1 72 81
+note clarinet 4 3 71 83
+note clarinet 7 1 72 88
+note clarinet 8 3 71 90
+note clarinet 11 1 72 96
+note clarinet 12 0.75 71 98
+note clarinet 12.75 0.25 70 100
+note clarinet 13 0.75 70 100
+note clarinet 13.75 0.0625 71 102
+note clarinet 13.8125 0.0625 70 102
+note clarinet 13.875 0.0625 69 102
+note clarinet 13.9375 0.0625 70 102
+note clarinet 14 1 79 102
+note clarinet 15 0.75 78 104
+note clarinet 15.75 0.25 76 106
+note clarinet 16 0.5 76 106
+note clarinet 16.5 0.5 75 106
+note clarinet 17 0.5 84 106
+note clarinet 17.5 0.5 75 106
+note clarinet 18 0.5 75 106
+note clarinet 18.5 0.5 76 106
+note clarinet 19 0.5 79 106
+note clarinet 19.5 0.5 71 106
+note clarinet 20 0.5 74 106
+note clarinet 20.5 0.5 72 105
+note clarinet 21 0.330729 76 104
+note clarinet 21.333333 0.330729 64 103
+note clarinet 21.666667 0.330729 69 102
+note clarinet 22 1.5 66 101
+note clarinet 23.5 0.5 69 98
+note clarinet 24 3 66 96
+note clarinet 26.885417 0.111979 71 89
+note clarinet 27 1 69 89
+note clarinet 28 3.75 66 87
+note clarinet 31.75 0.25 64 77
+note clarinet 32 3 64 77
+note clarinet 35 1 66 69
+note clarinet 36 3 64 67
+note clarinet 39 1 66 59
+note clarinet 40 2 64 59
+note clarinet 44 2 64 59
+note clarinet 46 2 63 59
+note clarinet 48 6 64 68

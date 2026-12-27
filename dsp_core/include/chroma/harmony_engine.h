@@ -53,12 +53,26 @@ inline int resolve_note(const RelativeNote& note, const Chord& chord, int regist
            note.alteration;
 }
 
+// Lo contrario, y exacto: resolve_note() devuelve siempre ese mismo `midi`. Una nota del acorde queda escrita como tal; otra
+// de su escala, como paso; y una cromática, como el paso de debajo más los semitonos que falten (`alteration`).
+inline RelativeNote relate_note(int midi, const Chord& chord, int register_base) noexcept {
+    const auto mod = [](int a, int n) { return ((a % n) + n) % n; };
+    const int distance = midi - register_base - mod(chord.root_pc - register_base, 12);
+    const int interval = mod(distance, 12), octave = (distance - interval) / 12;
+    for (int i = 0; i < chord.tone_count; ++i) {
+        if (chord.scale[static_cast<std::size_t>(chord.tones[static_cast<std::size_t>(i)])] == interval) return {NoteRef::ChordTone, i, octave, 0};
+    }
+    int step = 6;
+    while (step > 0 && chord.scale[static_cast<std::size_t>(step)] > interval) --step;
+    return {NoteRef::ScaleStep, step, octave, interval - chord.scale[static_cast<std::size_t>(step)]};
+}
+
 // Armonía global: una única progresión en bucle que comparten todas las capas. Puede tener dos
 // secciones, A y B, que se tocan en el orden que se pida (A A B B, por ejemplo) y vuelta a
 // empezar. Todos los beats se cuentan desde el principio de la escena.
 class HarmonyEngine {
 public:
-    static constexpr std::size_t kMaxSteps = 16;   // Por sección
+    static constexpr std::size_t kMaxSteps = 48;   // Por sección
     static constexpr std::size_t kMaxSections = 2; // 0 = A, 1 = B
     static constexpr std::size_t kMaxOrder = 8;
 
