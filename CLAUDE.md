@@ -379,6 +379,7 @@ Solo `dsp_core` y `tools/`: el preludio op. 28 n.º 4 de Chopin suena escrito, c
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 17b («La gran ola»):** la obra de prueba, pintada por script a partir de la pieza del 17a, con arpa y celesta contenidas.
+- **Slice 17b («La gran ola»), diseño cerrado:** la obra de prueba, pintada por script a partir de la pieza del 17a, con su `.wav` y su `.mp4`. Arpa y celesta callan por tramos escritos en la pieza, nunca con goma.
+- **Slice 17c:** «La gran ola» en la última hoja del cuaderno, protegida. Solo cuando el resultado del 17b esté aprobado.
 - **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

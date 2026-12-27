@@ -222,13 +222,36 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
   - **Lo que no recoge del MIDI:** los cambios de tempo (un tempo por escena) y los reguladores dentro de una nota.
   - **Decidido, el arreglo:** clarinete, viola y cello escritos, con la cuerda en notas largas y el clarinete por delante también en el clímax. Arpa y celesta quedan libres. Se comparó con otro que llevaba el pulso de las corcheas en el arpa.
   - **Descartado:** repetir en viola y cello las 500 corcheas del piano. Enteras sonaban a órgano; al 70 %, a acordeón.
-- **17b, sin empezar:** el puente, el traductor y el dibujo.
-  - El puente tiene que entregar las notas de la pieza, y la obra guardada (`work.gd`), conservarlas.
-  - Al reproducirla en el cuaderno, saltarse los 3,75 s de silencio del principio (los 3 primeros beats, antes de la anacrusa). Solo la primera vez: al volver de la B a la A forman parte del compás, y sobre ellos resuena el último acorde.
-  - Un instrumento con parte escrita solo puede tener una capa: dos tocarían lo mismo a la vez (`layer_pool.gd`).
-  - El traductor convierte las notas en trazos, y un script pinta con ellos la estampa.
-  - **Decidido, arpa y celesta contenidas:** en la prueba, la celesta desde el segundo 0 sonaba a caja de música, y el preludio es sombrío. En la obra los trazos se acumulan sin borrarse, así que arpa y celesta entran más tarde y con contención, para conservar el arranque oscuro. La celesta, suave y esporádica: por ejemplo, como espuma de la ola o en pasajes concretos.
-  - **De partida:** con su nivel normal, el arpa improvisando tapaba al clarinete; en la prueba aprobada iba a 0,5 en «Equilibrio».
+- **17b, diseño cerrado (2026-12-27), sin empezar:** puente, capas, traductor y cuadro. Los beats son los del reloj; los segundos cuentan ya sin el silencio inicial, a 1,25 s por beat.
+  - **Puente:** `load_scene()` ya lee el `.chroma-piece`. Falta `get_scene_notes(id)` (papel, beat en la pieza entera, duración, MIDI, velocidad, fundamental y si es nota del acorde) y que cada escena diga qué papeles están escritos. También, exportar a `.wav` desde una partitura de la cinta: «Guardar» exporta la foto del lienzo terminado.
+  - **Obra (`work.gd`):** `write_scene()` ya conserva las notas; falta probarlo con una obra guardada y reabierta. Al abrirla, `load_scenes()` no debe sumar la pieza a las progresiones de su bioma: saldría desde la tira.
+  - **Una capa por papel escrito (`layer_pool.gd`):** si ya la tiene, `_can_open()` dice que no y el trazo se une, esté donde esté. Los papeles escritos los fijan la escena en el lienzo vivo y `reel.gd` en las repeticiones, para que las dos repartan igual.
+  - **Silencio inicial:** al entrar con el reloj parado, el reloj empieza en el beat de la primera nota escrita (el 3). Se adelanta la posición en muestras, no el origen: así los compases no se mueven y no hay beats anteriores al ancla. Al volver de la B a la A, el silencio sigue. `ScoreRecorder`, `OfflineRenderer` y `reel.gd` tienen que empezar en el mismo beat.
+  - **Un solo lápiz:** la cinta no admite dos gestos a la vez. Clarinete, viola, cello y paisaje se turnan dentro de cada compás, con 3 o 4 gestos en 5 s. Cada trazo resume las notas de su compás: la altura ondula la curva guía y la velocidad da la presión.
+  - **Dos archivos:** `score_painter.gd` convierte notas y guías en gestos, sin saber qué cuadro es; `great_wave.gd` pone las guías, los colores y el orden.
+  - **Quién pinta qué:** clarinete (lápiz), el contorno, la cresta y las garras; viola (acuarela), el cuerpo de la ola en tres azules; cello (carbón), el horizonte, los senos oscuros y la base del mar; paisaje mudo, el cielo, el Fuji y las barcas; arpa (gotas), las salpicaduras de la cresta; celesta (gotas claras), la espuma de las garras. Sobre «Papel» pergamino y con las tintas de Ambient. En papel no hay pigmento blanco: la espuma es azul muy claro y papel sin pintar.
+  - **Arpa y celesta contenidas:** la celesta desde el segundo 0 sonaba a caja de música, y con su nivel normal el arpa tapaba al clarinete. En «Equilibrio», el arpa va a 0,5 y la celesta, de partida, a 0,6 y con trazos lisos. Los trazos de cada una empiezan cerca de su ancla, para que sea una sola capa.
+
+    | Momento | Beat del reloj | Segundo |
+    |---|---|---|
+    | Clarinete, cello y viola, los tres dentro de la anacrusa | 3 a 4 | 0:00 |
+    | Arpa: se pinta, y suena | 28 a 39 (A, compás 8) | 0:31 a 0:45 |
+    | Arpa | 65 a 91 (B, beats 13 a 39) | 1:18 a 1:50 |
+    | Celesta: se pinta, y suena | 66 a 71,5 (B, beats 14 a 19,5) | 1:19 a 1:26 |
+    | Celesta | 76 a 81 (B, beats 24 a 29) | 1:31 a 1:38 |
+    | Último gesto, como muy tarde | 88 | 1:46 |
+    | Acordes finales, sin arpa ni celesta | 96 a 104 | 1:56 a 2:06, más 4 s de cola |
+
+  - **Cómo callan: tramos en la pieza, no goma.** El `.chroma-piece` dice en cada sección cuándo toca un papel que improvisa, por ejemplo `play harp 28 11`. Un papel con algún tramo calla fuera de ellos; sin ninguno, improvisa siempre, como ahora. `follow_mask()` combina el tramo con la máscara del trazo, y `write_scene()` los conserva. Los trazos quedan enteros, a media luz mientras callan, y no hay ningún gesto al acabar un tramo. A y B tienen los suyos, así que la obra terminada también respeta la tabla al pulsar Play. Sin tramos, idéntico bit a bit.
+  - **Descartado, huecos de goma:** lo borrado deja de verse, y la celesta habría perdido unas tres cuartas partes de su espuma. En el vídeo se vería pintar y borrar, y la máscara es la misma para A y para B.
+  - **El beat 88 es el límite:** `reel.gd` deja 16 beats de obra terminada y redondea a vueltas enteras; un gesto posterior haría que la repetición durase dos.
+  - **Entrega:** `gran_ola.chroma-obra`, `.wav` y `.mp4` en `out/`. El `.mp4` y la miniatura necesitan ventana y van en un script aparte.
+  - **Tests sin ventana:**
+    - `dsp_test`, grupo `pieza`: la primera nota suena al empezar y el silencio sigue en la segunda vuelta; arpa y celesta solo suenan en sus tramos, también en la segunda vuelta; nada depende del bloque y las huellas anteriores no cambian. La comprobación que hoy exige empezar en silencio hay que adaptarla.
+    - `audio_bridge_check.gd`: las 213 notas en su beat, guardar y reabrir sin perder notas ni tramos, y exportar desde la cinta.
+    - Lienzo, grupo `pieza`: una sola capa por papel escrito con trazos lejanos, tras goma, Deshacer, Rehacer y reabrir; sin pieza, el reparto de siempre.
+    - Lienzo, grupo `ola`: mismas notas, mismos gestos; ninguno se solapa, se sale del lienzo ni pasa del beat 88; límites de trazos y formas; y la repetición da la misma obra.
+- **17c, cuando el resultado del 17b esté aprobado:** la última hoja del cuaderno, protegida: con su autor en lugar del día, sin poder arrancarse, y pintar encima guarda una copia. **Propuesta:** que se abra en «Volver a ver», para verla pintarse.
 - **Decidido, dos modelos para el cuaderno histórico:**
   - **Partitura literal:** «La gran ola» con Chopin. Las notas están escritas y modulan las curvas guía del dibujo.
   - **Generativo:** otras obras, como Van Gogh con Beethoven, podrán ir sin partitura. La posición real de los trazos en el cuadro decide lo que suena sobre los acordes de la obra.
