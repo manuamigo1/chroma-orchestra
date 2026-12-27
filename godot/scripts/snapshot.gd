@@ -9,7 +9,8 @@ const Painting := preload("res://scripts/painting.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const AudioLayer := preload("res://scripts/audio_layer.gd")
-const LandShape := preload("res://scripts/land_shape.gd")
+const Brushes := preload("res://scripts/brushes.gd")
+const Landscape := preload("res://scripts/landscape.gd")
 
 
 ## Datos sin objetos. Los arrays no son copias, pero nadie los modifica una vez terminado el trazo: se pueden escribir desde
@@ -18,7 +19,7 @@ static func take(painting: Painting) -> Dictionary:
 	var strokes := []
 	for stroke in painting.strokes:
 		strokes.append({
-			role = stroke.role, medium = stroke.medium, pigment = stroke.pigment, grain = stroke.grain,
+			role = stroke.role, medium = stroke.medium, pigment = stroke.pigment, nib = stroke.nib, grain = stroke.grain,
 			fold = stroke.copies.size(), center = stroke.mirror_center, canvas = stroke.canvas,
 			points = stroke.points, pressures = stroke.pressures, gone = stroke.gone, shades = stroke.shades,
 			gesture = _gesture_data(stroke.gesture),
@@ -34,6 +35,8 @@ static func take(painting: Painting) -> Dictionary:
 	var shapes := []
 	for shape in painting.landscape.shapes:
 		shapes.append({tool = shape.tool, color = shape.color, seed = shape.seed_value, copies = shape.copies, points = shape.points, pressures = shape.pressures})
+		if shape is Landscape.GraphiteLine:
+			shapes[-1].merge({nib = shape.nib, gone = shape.gone})
 	return {strokes = strokes, layers = layers, shapes = shapes, paper = painting.background.paper, tint = painting.background.tint}
 
 
@@ -42,6 +45,7 @@ static func put(painting: Painting, state: Dictionary) -> void:
 	var biome := painting.dressed()
 	for data: Dictionary in state.strokes:
 		var stroke := painting.remake_stroke(data.grain, data.fold, data.center, data.canvas)
+		stroke.nib = data.get("nib", Brushes.Nib.NORMAL) # Las de formato 1 no la traen
 		stroke.be_made_of(data.role, data.medium, data.pigment, biome.palette, biome.ink)
 		var shades: Array[PackedFloat32Array] = []
 		shades.assign(data.shades)
@@ -60,9 +64,11 @@ static func put(painting: Painting, state: Dictionary) -> void:
 	for data: Dictionary in state.shapes:
 		var copies: Array[Transform2D] = []
 		copies.assign(data.copies)
-		var shape := LandShape.new(data.tool, data.color, painting.get_viewport_rect().size, copies)
+		var shape := Landscape.new_shape(data.tool, data.color, data.get("nib", Brushes.Nib.NORMAL), painting.get_viewport_rect().size, copies)
 		shape.seed_value = data.seed
 		shape.remake(data.points, data.pressures)
+		if shape is Landscape.GraphiteLine:
+			shape.show_only(data.gone)
 		painting.landscape.insert(shape, painting.landscape.shapes.size())
 
 

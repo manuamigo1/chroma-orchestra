@@ -170,7 +170,9 @@ Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cer
 - **Decidido:** la pila se vacía cuando algo nuevo entra en el historial o al cambiar de obra; no con un roce descartado, una goma que no encuentra nada, empujar, los niveles, el fondo o el bioma.
 - **Decidido:** lo deshecho no suena ni ocupa capa mientras espera, y al vaciarse la pila se liberan sus nodos.
 
-#### Slice 16b — Grosor base y «Grafito» (próxima sesión)
+#### Slice 16b — Grosor base y «Grafito»
+
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
 
 **Grosor base: tres puntas (fina, normal y gruesa).** La punta fija entre qué anchos se mueve la presión, y cada herramienta recuerda la suya.
 - **Decidido:** el máximo no pasa del de hoy, que está validado, y la normal es idéntica a la de hoy, bit a bit. Ancho del trazo de noche, en px, con presión 0,2, 0,5 y a fondo: fina, 7, 13 y 20; normal, 23, 53 y 88; gruesa, 55, 70 y 88. Son dos fracciones del recorrido de cada material (fina, de 0 a 0,2; normal, de 0 a 1; gruesa, de 0,5 a 1).
@@ -182,7 +184,9 @@ Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cer
 - **Decidido:** se llama «Grafito» («Lápiz» es el clarinete, y «Línea» sugiere una recta).
 - **Decidido:** escala de grosores propia y fina, para bocetar y perfilar, no la de los pinceles musicales. De partida, ancho en px del roce a fondo: fina, de 1 a 3; normal, de 1,5 a 7; gruesa, de 4 a 14. A ajustar con la Wacom.
 - Trazo seco con grano fijo, sin aguada, Bloom ni partículas. La presión decide el ancho y lo oscuro que queda; la velocidad, nada. Un toque deja un punto.
-- **Decidido:** la goma se lo lleva entero. Queda debajo de la música y admite simetría.
+- **Decidido:** la goma lo borra por tramos, como a los trazos musicales: una marca por punto, con Deshacer y Rehacer. Se hace ya porque ninguna cinta grabada tiene Grafito; más tarde obligaría a subir `DRAWING_VERSION`.
+- **Decidido:** cada pasada de goma por el paisaje se queda con lo primero que toca. Si en ese primer contacto hay Grafito a la vista en cualquier parte del círculo de la goma, la pasada solo recorta Grafito; si no, se lleva formas enteras, como hoy, y no toca las líneas. Así, corregir una línea sobre una colina no borra la colina.
+- Queda debajo de la música y admite simetría.
 - Límite propio (unas 256 líneas, por medir), aparte de las 64 formas. Se pinta como malla directa: hoy cada forma gasta su propia textura.
 - Ojo: varias cosas dan por hecho que hay cinco herramientas, o que lo que no es mancha, cielo ni hierba es un contorno relleno (`_grow()`, `_draw_one()`, `_touches_one()`, el shader y `Icon.BLOT + id` en `toolbar.gd`).
 
@@ -198,6 +202,14 @@ Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cer
 - Al final, una pasada con ventana: las puntas nuevas y el grano, en papel y de noche.
 
 **Para más adelante:** que un trazo conserve al soltarlo la fuerza con la que se pintó. Cambia el sonido validado: iría en un slice aparte, con A/B de oído.
+
+#### Pendiente, en su propio mini-commit — La goma de los trazos, igual en cada repetición
+
+Lo que se lleva la goma en un trazo musical depende algo del ritmo de los fotogramas: al volver a ver, un corte puede salir un punto (8 px) más largo o más corto. Medido en el Slice 16b, en 60 pasadas por punta: ninguna con la fina, 1 con la normal y 4 con la gruesa. Ya pasaba antes. El Grafito no lo tiene.
+- **Causa:** el ancho junto a un corte se rehace una vez por fotograma, en `tidy()`, y de él depende lo que toca la muestra siguiente.
+- **Arreglo por probar:** en `cut()` de `musical_stroke.gd`, si el trazo tiene un cambio pendiente (`_reshape_due`), volver a medir los anchos antes de cortar. Algún corte en vivo puede cambiar en un punto, y esa goma está validada: probarlo con la Wacom.
+- **Cintas ya grabadas:** decidir si obliga a subir `DRAWING_VERSION`.
+- **Hecho cuando:** la misma pasada, con cualquier reparto de fotogramas, borra los mismos puntos con las tres puntas, y la pieza de los tests (`_paint_a_piece`) vuelve a borrar un trazo grueso sin que `repeticion` falle.
 
 ### Slice 17 — «La gran ola», obra de prueba
 
@@ -224,6 +236,10 @@ Nada de esto está decidido. Se habla antes de planificarlo.
 ## Ideas sin slice asignado
 
 - **Otras herramientas:** mover trazos ya pintados.
+- **Borrado parcial en Paisaje:** hoy la goma se lleva la forma entera. Que borre solo por donde pasa, como en los trazos, en el césped y en las formas con textura (mancha, cielo, colina y silueta). Visto con la Wacom.
+  - El césped es lo más sencillo: ya guarda el pie y la punta de cada brizna, y bastaría con quitar las que toca.
+  - Las demás son una máscara que el shader convierte en aguada: habría que restarle el paso de la goma, y decidir si el corte saca borde húmedo como el resto del contorno.
+  - Las cintas ya grabadas se repetirían de otra manera: exige subir `DRAWING_VERSION` o marcar en cada pasada cómo borraba.
 - **Articulaciones:** solo si algún instrumento sigue sonando demasiado uniforme, 2 o 3 alternativas. Por ejemplo, cello en *pizzicato* frente a arco.
 - **Más biomas:** el pack trae otros 12 géneros. Hoy se verían con una flor; cada uno necesitaría su criatura, su paleta y su tempo.
 

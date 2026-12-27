@@ -17,9 +17,11 @@ extends RefCounted
 ##
 ## Los tres últimos son var_to_bytes() comprimido con Zstandard, con su tamaño delante en 8 bytes. Un bloque desconocido se
 ## salta. Se cambia FORMAT cuando una versión anterior ya no sepa leer lo escrito; añadir datos o bloques no lo exige.
+##
+## Formato 2: la punta de cada trazo (`nib`) y el Grafito del paisaje. En los de formato 1, toda punta es la normal.
 
 const EXTENSION := "chroma-obra"
-const FORMAT := 1
+const FORMAT := 2
 const MAGIC := "CHROBRA\n"
 const HEADER := 20 # Bytes delante de cada bloque
 const SUM := 8

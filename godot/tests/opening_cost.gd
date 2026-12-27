@@ -8,6 +8,7 @@ const Tape := preload("res://scripts/tape.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const ReplayAudio := preload("res://scripts/replay_audio.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 const Work := preload("res://scripts/work.gd")
 const WorkFile := preload("res://scripts/work_file.gd")
 const Snapshot := preload("res://scripts/snapshot.gd")
@@ -52,7 +53,7 @@ func _measure(work: Array) -> void:
 	made.tape = tape
 	made.show_biome(made.home, Vector2.ZERO, true)
 	var stroke := func() -> void:
-			made.begin_stroke(_random.randi_range(0, 3), _random.randi_range(0, 14), 1, _at(0.0), 0.4)
+			made.begin_stroke(_random.randi_range(0, 3), _random.randi_range(0, 14), Brushes.Nib.NORMAL, 1, _at(0.0), 0.4)
 			made.sound_drawing()
 			_move(tape, work[2], func(pos: Vector2, p: float) -> void: made.extend_to(pos, p))
 			made.finish_drawing()
@@ -77,7 +78,7 @@ func _measure(work: Array) -> void:
 		made.end_shade()
 	for i in int(work[5]):
 		_start()
-		made.begin_shape(i % 5, i % 15, 1, _at(0.0), 0.5)
+		made.begin_shape(i % 6, i % 15, Brushes.Nib.NORMAL, 1, _at(0.0), 0.5)
 		_move(tape, 1.5, func(pos: Vector2, p: float) -> void: made.extend_to(pos, p))
 		made.finish_drawing()
 	for i in int(work[6]):

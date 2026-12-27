@@ -22,7 +22,7 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -302.0
+offset_top = -342.0
 offset_bottom = -102.0
 mouse_filter = 2
 script = ExtResource("1")
@@ -41,9 +41,18 @@ radius = 24.0
 margins = Vector2(14, 8)
 seed_value = 5.0
 
-[node name="Grid" type="GridContainer" parent="Panel"]
+[node name="Rows" type="VBoxContainer" parent="Panel"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="Grid" type="GridContainer" parent="Panel/Rows"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/h_separation = 0
 theme_override_constants/v_separation = 0
 columns = 6
+
+[node name="Nibs" type="HBoxContainer" parent="Panel/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 0

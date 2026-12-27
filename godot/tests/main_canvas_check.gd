@@ -15,6 +15,7 @@ const Palette := preload("res://scripts/stroke_palette.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const Papers := preload("res://scripts/papers.gd")
+const GraphiteLine := preload("res://scripts/graphite_line.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
 const Brushes := preload("res://scripts/brushes.gd")
 const PaintBox := preload("res://ui/paint_box.gd")
@@ -38,8 +39,8 @@ const WorkCover := preload("res://scripts/work_cover.gd")
 const Work := preload("res://scripts/work.gd")
 const Notebook := preload("res://ui/notebook.gd")
 
-const GROUPS: Array[String] = ["trazos", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "coste"]
+const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -83,6 +84,12 @@ func _initialize() -> void:
 		await _check_temporary_deform()
 		await _check_toolbar()
 		await _check_instruments()
+	if _runs("grosor"):
+		await _check_nib_widths()
+		_check_nib_sound()
+		await _check_nib_eraser()
+		await _check_nib_buttons()
+		await _check_nib_look()
 	if _runs("capas"):
 		await _check_shared_layers()
 		await _check_group_sound()
@@ -138,6 +145,13 @@ func _initialize() -> void:
 		await _check_land()
 		await _check_land_eraser()
 		await _check_clear()
+	if _runs("grafito"):
+		await _check_graphite()
+		await _check_graphite_eraser()
+		await _check_graphite_catch()
+		await _check_graphite_limit()
+		if DisplayServer.get_name() != "headless":
+			await _check_graphite_look()
 	if _runs("arranque"):
 		await _check_silence()
 		await _check_hints()
@@ -158,6 +172,7 @@ func _initialize() -> void:
 		await _start_blank()
 		await _check_autosave()
 		await _check_open_work()
+		await _check_old_work()
 		await _check_pages()
 		if DisplayServer.get_name() != "headless":
 			await _check_cover()
@@ -239,6 +254,185 @@ func _check_drawing() -> void:
 	_check(absf(_audio.layers[0].pan - (2.0 * mean / SIZE.x - 1.0)) < 0.02, "Al soltar, paneo en la X media")
 	_check(absf(_audio.layers[0].expression - MusicalStroke.REST_EXPRESSION) < 0.01, "Al soltar, expresion de reposo")
 	_canvas.clear()
+
+
+## El ancho de cada punta con el lápiz flojo, a medias y a fondo, de noche y en cada material.
+func _check_nib_widths() -> void:
+	await _start_blank()
+	var widths := {} # punta -> [ancho de noche con cada presión]
+	var loads := {}
+	var wrong := 0
+	for nib in 3:
+		widths[nib] = []
+		loads[nib] = []
+		for pressure: float in [0.2, 0.5, 0.9]:
+			var stroke := _stroke_with(nib, 0, func(_t: float) -> float: return pressure)
+			var middle := stroke.points.size() / 2
+			widths[nib].append(2.0 * stroke._light_widths[middle])
+			loads[nib].append(stroke._loads.duplicate())
+			for brush in 4:
+				var other := _stroke_with(nib, brush, func(_t: float) -> float: return pressure)
+				var ink: Vector2 = MusicalStroke.INK_HALF_WIDTH[other.medium]
+				var part := inverse_lerp(ink.x, ink.y, other._ink_widths[middle])
+				var span: Vector2 = Brushes.NIBS[nib]
+				wrong += int(absf(part - lerpf(span.x, span.y, minf(pressure / 0.85, 1.0))) > 0.08) # El pulso de la mano mueve hasta un 7 %
+			_canvas.clear()
+	print("       anchos de noche: fina %s, normal %s, gruesa %s" % [widths[0], widths[1], widths[2]])
+	var near := func(got: Array, asked: Array) -> bool:
+			return range(3).all(func(i: int) -> bool: return absf(got[i] - asked[i]) < 0.08 * asked[i] + 0.5)
+	_check(near.call(widths[0], [7.0, 13.0, 20.0]) and near.call(widths[1], [23.0, 53.0, 88.0]) and near.call(widths[2], [55.0, 70.0, 88.0]),
+			"Cada punta va de su ancho minimo al maximo con la presion")
+	_check(wrong == 0, "  tambien en los cuatro materiales de papel")
+	_check(widths[2][2] == widths[1][2], "  y la gruesa, a fondo, no pasa de la normal")
+	_check(loads[0] == loads[1] and loads[1] == loads[2], "La carga depende solo de la presion, no de la punta")
+
+	# La normal, con la cuenta de antes de que hubiera puntas: ni un bit de diferencia.
+	var stroke := _stroke_with(Brushes.Nib.NORMAL, 0, func(t: float) -> float: return 0.05 + 0.94 * absf(sin(7.0 * t)))
+	var count := stroke.points.size()
+	var expected := PackedFloat32Array()
+	for i in count:
+		var into := pow(minf((i + 0.3) / 5.0, 1.0), 0.6)
+		var away := pow(minf((count - 1 - i) / 8.0, 1.0), 0.6)
+		var hand := 1.0 + 0.04 * sin(i * 0.21 + stroke.grain * 9.0) + 0.03 * sin(i * 0.57 + stroke.grain * 31.0)
+		var end := into * away * 1.0
+		var width := minf(stroke.pressures[i] / 0.85, 1.0) * hand * end
+		expected.append(maxf(MusicalStroke.LIGHT_HALF_WIDTH.x * (0.45 + 0.55 * end) + (MusicalStroke.LIGHT_HALF_WIDTH.y - MusicalStroke.LIGHT_HALF_WIDTH.x) * width, 0.5))
+	_check(count > MusicalStroke.FULL_TIPS and stroke._light_widths == expected, "La punta normal mide lo mismo que antes, bit a bit (%d puntos)" % count)
+	_canvas.clear()
+
+
+## Un trazo largo, sin pasar por la barra ni por el lápiz. `pressure` va de 0 a 1 del recorrido.
+func _stroke_with(nib: int, brush: int, pressure: Callable) -> MusicalStroke:
+	_painting().begin_stroke(brush, Brushes.HOME_PIGMENT[brush], nib, 1, Vector2(150, 300), pressure.call(0.0), 0.37)
+	for i in range(1, 61):
+		_painting().extend_to(Vector2(150 + 14 * i, 300 + 60 * sin(i * 0.15)), pressure.call(i / 60.0))
+	_painting().finish_drawing()
+	return _painting().strokes[-1]
+
+
+## Lo mismo pintado con las tres puntas, a paso fijo: el motor recibe las mismas órdenes en cada fotograma. Sin goma, que sí
+## se lleva algo más de un trazo ancho: sigue lo que se ve.
+func _check_nib_sound() -> void:
+	var heard := []
+	var widest := []
+	for nib in 3:
+		var stage := SubViewport.new()
+		stage.size = SIZE
+		stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		var painting: Painting = load("res://scenes/painting.tscn").instantiate()
+		var bridge := FakeAudioBridge.new()
+		bridge.scenes = _audio.scenes
+		bridge.playing = true
+		stage.add_child(bridge)
+		painting.audio = bridge
+		root.add_child(stage)
+		stage.add_child(painting)
+		painting.home = _brasas()
+		var log := []
+		var step := func() -> void:
+				bridge.beat += 1.0 / 15.0
+				painting.advance(1.0 / 30.0)
+				painting.show_sound(1.0 / 30.0)
+				var now := [bridge.added, bridge.removed, bridge.touched, bridge.errors]
+				for id: int in bridge.layers:
+					var layer: FakeAudioBridge.Layer = bridge.layers[id]
+					now.append([id])
+					for property in layer.get_property_list():
+						if property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+							now[-1].append(layer.get(property.name))
+				log.append(now)
+		for brush in 4:
+			painting.begin_stroke(brush, Brushes.HOME_PIGMENT[brush], nib, 4 if brush == 1 else 1, Vector2(150, 120 + 130 * brush), 0.4, 0.37)
+			painting.sound_drawing()
+			for i in range(1, 41):
+				painting.extend_to(Vector2(150 + 20 * i, 120 + 130 * brush + 30 * sin(0.3 * i)), 0.5 + 0.45 * sin(0.4 * i))
+				if i % 2 == 0:
+					step.call()
+			painting.finish_drawing()
+			step.call()
+		for i in 60:
+			step.call()
+		heard.append(bytes_to_var(var_to_bytes(log)))
+		widest.append(painting.strokes[0]._light_widths.duplicate())
+		stage.free()
+	_check(heard[0].size() == 144 and heard[0][-1].size() == 8 and heard[0][-1][3] == 0, "Cuatro capas durante %d fotogramas" % heard[0].size())
+	_check(widest[0] != widest[1] and widest[1] != widest[2], "  con tres dibujos distintos")
+	for i in heard[0].size():
+		if heard[0][i] != heard[1][i] or heard[1][i] != heard[2][i]:
+			print("       distinto en el fotograma %d: %s  /  %s  /  %s" % [i, heard[0][i], heard[1][i], heard[2][i]])
+			break
+	_check(heard[0] == heard[1] and heard[1] == heard[2], "Las tres puntas suenan igual: mismas ordenes al motor, fotograma a fotograma")
+
+
+## La goma y los matices siguen el ancho que se ve.
+func _check_nib_eraser() -> void:
+	await _start_blank()
+	var cut := []
+	var shaded := []
+	for nib in 3:
+		var stroke := _stroke_with(nib, 0, func(_t: float) -> float: return 0.9)
+		var at := stroke.points[60] + Vector2(0.0, 32.0)
+		shaded.append(stroke.paint_shade(0, at, 12.0, 0.8, false))
+		cut.append(stroke.cut(at, 12.0, false))
+		_canvas.clear()
+	_check(cut == [false, true, true] and shaded == [false, true, true], "A 32 px del eje, la goma y los matices tocan un trazo ancho y no uno fino %s %s" % [cut, shaded])
+
+
+func _check_nib_buttons() -> void:
+	await _start_blank()
+	var paints: PaintBox = _canvas.get_node("%PaintBox")
+	var drop: IconButton = _ui("PigmentButton")
+	await _pick(0)
+	var usual := drop.icon_size
+	await _click(drop)
+	await _seconds(0.4)
+	_check(paints.get_node("%Nibs").visible and paints._nib == Brushes.Nib.NORMAL, "La caja enseña las tres puntas, con la normal marcada")
+	var screen := Rect2(Vector2.ZERO, SIZE)
+	_check(range(3).all(func(i: int) -> bool: return screen.encloses(paints.nib_of(i).get_global_rect())) and screen.encloses(paints._panel.get_global_rect())
+			and not paints._panel.get_global_rect().intersects(_ui("Sheet").get_global_rect()), "  dentro de la pantalla y sin tapar la barra")
+	await _shot("90_caja_puntas")
+	await _click(_ui("EraseButton")) # La caja sigue abierta
+	await _click(paints.nib_of(Brushes.Nib.FINE))
+	_check(paints._nib == Brushes.Nib.FINE and drop.icon_size < usual and _canvas._mode == Toolbar.Mode.PAINT, "Elegir la fina encoge la gota y vuelve a pintar")
+	_line(Vector2(200, 200), Vector2(700, 220), 0.9)
+	await _pick(1)
+	_check(drop.icon_size == usual and paints._nib == Brushes.Nib.NORMAL, "Otra herramienta lleva la suya")
+	if not paints.is_open:
+		await _click(drop)
+	await _click(paints.nib_of(Brushes.Nib.THICK))
+	_check(drop.icon_size > usual, "  y la gruesa agranda la gota")
+	_line(Vector2(200, 400), Vector2(700, 420), 0.9)
+	await _pick(0)
+	_check(paints._nib == Brushes.Nib.FINE and _canvas._nibs[1] == Brushes.Nib.THICK, "Cada herramienta recuerda su punta")
+	_check(_painting().strokes.map(func(stroke: MusicalStroke) -> int: return stroke.nib) == [Brushes.Nib.FINE, Brushes.Nib.THICK], "  y cada trazo se queda con la suya")
+	var takes: Array = _canvas.tape.takes.filter(func(take: Tape.Take) -> bool: return take.kind == Tape.Kind.STROKE)
+	_check(takes.map(func(take: Tape.Take) -> int: return take.settings.nib) == [Brushes.Nib.FINE, Brushes.Nib.THICK], "  tambien en la cinta")
+	await _click(_ui("LandButton"))
+	_check(not paints.get_node("%Nibs").visible and drop.icon_size == usual, "Las formas del paisaje no tienen punta")
+	await _click(_ui("LandButton"))
+	_check(paints.get_node("%Nibs").visible and paints._nib == Brushes.Nib.FINE, "  y al volver a la musica, la de antes")
+	_canvas._nibs = [Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL] as Array[Brushes.Nib]
+	_canvas._show_brush()
+	await _start_blank()
+
+
+## Con --shots, para verlas: cada herramienta con sus tres puntas, del roce a fondo.
+func _check_nib_look() -> void:
+	if _shots.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	for skin: Array in [[Papers.SHEET, "papel"], [Papers.STARS, "noche"]]:
+		_painting().background.show_paper(skin[0], 0, Vector2.ZERO, true)
+		for brush in 4:
+			for nib in 3:
+				var from := Vector2(60 + 360 * nib, 90 + 125 * brush)
+				_painting().begin_stroke(brush, Brushes.HOME_PIGMENT[brush], nib, 1, from, 0.05)
+				for i in range(1, 41):
+					_painting().extend_to(from + Vector2(7.5 * i, 22 * sin(i * 0.16)), 0.05 + 0.9 * i / 40.0)
+				_painting().finish_drawing()
+		await _seconds(2.5)
+		await _shot("92_puntas_" + skin[1])
+		_painting().clear(false)
+	await _start_blank()
 
 
 func _check_sound_on_release() -> void:
@@ -3300,7 +3494,7 @@ func _check_land() -> void:
 	var land: CanvasBackground.Landscape = _painting().landscape
 	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.tool) == [0, 1, 2, 3, 4] and _ui("CountLabel").text == "5 formas",
 			"Las cinco herramientas dejan su forma")
-	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.color) == LandShape.NATURAL_COLOR, "  cada una con su color natural")
+	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.color) == LandShape.NATURAL_COLOR.slice(0, 5), "  cada una con su color natural")
 	_check(_calls() == before and _painting().strokes.is_empty(), "  y al motor no le llega nada: ni la musica se pone en marcha")
 	await _click(_ui("Tools").get_child(LandShape.Tool.HILL))
 	_line(Vector2(500, 300), Vector2(510, 300), 0.6)
@@ -3361,7 +3555,7 @@ func _check_land_colors(land: CanvasBackground.Landscape) -> void:
 	_check(paints._names[0].text == "oscuros" and not paints.is_open, "La gota abre la caja tambien en el paisaje, con un solo color marcado")
 	await _click(_ui("Tools").get_child(LandShape.Tool.GRASS))
 	_line(Vector2(700, 500), Vector2(900, 480), 0.6)
-	_check(land.shapes[-1].color == LandShape.Tool.GRASS and _canvas._land_pigments == [0, 1, 2, 3, 4], "  y cada herramienta recuerda el suyo")
+	_check(land.shapes[-1].color == LandShape.Tool.GRASS and _canvas._land_pigments.slice(0, 5) == [0, 1, 2, 3, 4], "  y cada herramienta recuerda el suyo")
 	await _click(_ui("LandButton"))
 	_check(_canvas._pigments == sounding and _ui("PigmentButton").visible and paints._names[0].text == "tierras" and paints._picked == sounding[_canvas._brush],
 			"  sin tocar los de la musica")
@@ -3425,6 +3619,209 @@ func _check_land_eraser() -> void:
 	_button(Vector2(550, 620), false)
 	_check(_painting().strokes[0].gone.has(1), "Por deprisa que vaya, la goma no se salta nada")
 	await _click(_ui("EraseButton"))
+
+
+# --- Grafito --------------------------------------------------------------------------
+
+
+## Un lienzo en blanco con el Grafito en la mano.
+func _hold_graphite() -> void:
+	await _start_blank()
+	await _click(_ui("LandButton"))
+	await _click(_ui("Tools").get_child(LandShape.Tool.GRAPHITE))
+
+
+func _lines() -> Array:
+	return _painting().landscape.shapes.filter(func(shape: LandShape) -> bool: return shape is GraphiteLine)
+
+
+## Qué parte de la línea se ve a la altura de esa X.
+func _is_drawn(line: GraphiteLine, x: float) -> bool:
+	for i in line.points.size():
+		if not line.gone[i] and absf(line.points[i].x - x) < 3.0:
+			return true
+	return false
+
+
+func _check_graphite() -> void:
+	await _hold_graphite()
+	var paints: PaintBox = _canvas.get_node("%PaintBox")
+	_check(_ui("InstrumentLabel").text == "Grafito" and _ui("CountLabel").text == "0 líneas" and not _ui("TouchButton").visible, "Grafito es la sexta herramienta, con su propio contador")
+	_check(paints.get_node("%Nibs").visible and paints._nib == Brushes.Nib.NORMAL, "  y la unica del paisaje con puntas")
+	_canvas._hold_music()
+	var before := _calls()
+	_line(Vector2(200, 200), Vector2(800, 260), 0.9)
+	var line: GraphiteLine = _lines()[0]
+	_check(line.points[0] == Vector2(200, 200) and line.points[-1] == Vector2(800, 260), "La linea empieza y acaba donde el lapiz")
+	var widths := []
+	for nib in 3:
+		_canvas._graphite_nib = nib
+		widths.append([])
+		for pressure: float in [0.02, 0.9]:
+			_line(Vector2(200, 300), Vector2(800, 300), pressure)
+			widths[-1].append(snappedf(2.0 * _lines()[-1].half_width_at(80), 0.1))
+	_canvas._graphite_nib = Brushes.Nib.NORMAL
+	_check(widths == [[1.0, 3.0], [1.6, 7.0], [4.2, 14.0]], "La presion y la punta deciden el ancho, siempre fino %s" % [widths])
+	_painting().begin_shape(LandShape.Tool.GRAPHITE, 0, Brushes.Nib.NORMAL, 1, Vector2(300, 500), 0.5)
+	_painting().extend_to(Vector2(300, 500), 0.3)
+	_painting().extend_to(Vector2(301, 500), 0.7)
+	_painting().extend_to(Vector2(301, 500), 0.1)
+	_painting().finish_drawing()
+	var dot: GraphiteLine = _lines()[-1]
+	_check(dot.points.size() == 1 and absf(dot.pressures[0] - 0.7) < 0.001 and dot.mesh.get_surface_count() == 1, "Un toque deja un punto, con lo mas que se ha apretado")
+	await _frames(4)
+	_check(_calls() == before and _painting().strokes.is_empty() and not _audio.playing, "  y al motor no le llega nada: ni la musica se pone en marcha")
+	_check(_painting().landscape._masks.is_empty() and _painting().landscape._stages[_painting().landscape._front].get_child_count() == 8, "No gasta una textura por linea")
+
+	# La malla: tramos que se tocan sin pisarse, tambien en una curva, y del tamaño que toca.
+	_button(Vector2(400, 300), true)
+	for i in range(1, 121):
+		_motion(Vector2(400, 300) + Vector2(260.0 * sin(i * 0.05), 90.0 * sin(i * 0.1)), 0.8)
+	_button(Vector2(400, 300), false)
+	line = _lines()[-1]
+	var apart := 0
+	var flipped := 0
+	for i in range(1, line.points.size() - 1):
+		apart += int(line._vertices[4 * i] != line._vertices[4 * i - 2] or line._vertices[4 * i + 1] != line._vertices[4 * i - 1])
+		flipped += int((line._vertices[4 * i + 1] - line._vertices[4 * i]).cross(line._vertices[4 * i + 2] - line._vertices[4 * i]) <= 0.0)
+	var first := (line._vertices[1] - line._vertices[0]).cross(line._vertices[2] - line._vertices[0])
+	_check(line.points.size() > 150 and apart == 0 and flipped in [0, line.points.size() - 2] and first != 0.0,
+			"Los tramos se juntan sin huecos ni triangulos del reves (%d puntos, %d sueltos, %d)" % [line.points.size(), apart, flipped])
+
+
+func _check_graphite_eraser() -> void:
+	await _hold_graphite()
+	_line(Vector2(200, 300), Vector2(900, 300), 0.6)
+	_line(Vector2(200, 420), Vector2(900, 420), 0.6)
+	var line: GraphiteLine = _lines()[0]
+	var full := line.gone
+	var calls := _calls()
+	await _click(_ui("EraseButton"))
+	_line(Vector2(550, 250), Vector2(550, 350), 0.3, 10)
+	_check(not _is_drawn(line, 550) and _is_drawn(line, 500) and _is_drawn(line, 600) and _is_drawn(line, 210) and _is_drawn(line, 890), "La goma se lleva solo el tramo que toca")
+	_check(not _lines()[1].gone.has(1) and _lines().size() == 2, "  y no el de la otra linea")
+	var hidden := 0
+	for i in line.points.size() - 1:
+		if line.gone[i] or line.gone[i + 1]:
+			hidden += int(line._vertices[4 * i] == line._vertices[4 * i + 3])
+		else:
+			hidden -= int(line._vertices[4 * i] == line._vertices[4 * i + 3])
+	_check(hidden >= line.gone.count(1), "  tampoco queda en la malla (%d tramos)" % hidden)
+	var cut := line.gone
+	_canvas.undo()
+	_check(line.gone == full and _is_drawn(line, 550), "Deshacer lo devuelve")
+	_canvas.redo()
+	_check(line.gone == cut, "  y Rehacer se lo vuelve a llevar")
+	_line(Vector2(180, 300), Vector2(560, 300), 0.3)
+	_check(not _is_drawn(line, 300) and _is_drawn(line, 700) and _lines().size() == 2, "Lo que queda sigue siendo la misma linea")
+	_line(Vector2(560, 300), Vector2(920, 300), 0.3)
+	_check(_lines().size() == 1, "  y con el ultimo tramo se va entera")
+	await _down_and_up("Grafito")
+	_check(_lines().size() == 1 and _calls() == calls, "  sin decirle nada al motor")
+
+	# Con simetría, el mismo tramo en todas las copias.
+	await _hold_graphite()
+	_canvas._fold = 4
+	_line(Vector2(200, 100), Vector2(500, 150), 0.6)
+	_canvas._fold = 1
+	await _click(_ui("EraseButton"))
+	_tap(Vector2(SIZE.x - 350, 125))
+	line = _lines()[0]
+	_check(line.copies.size() == 4 and not _is_drawn(line, 350) and _is_drawn(line, 250) and _is_drawn(line, 450), "Borrar en una copia lo borra en todas")
+	await _click(_ui("EraseButton"))
+
+
+## Cada pasada se queda con lo primero que toca del paisaje.
+func _check_graphite_catch() -> void:
+	await _hold_graphite()
+	var land: CanvasBackground.Landscape = _painting().landscape
+	await _click(_ui("Tools").get_child(LandShape.Tool.GRAPHITE))
+	_line(Vector2(700, 480), Vector2(900, 480), 0.6) # Quedará debajo
+	await _click(_ui("Tools").get_child(LandShape.Tool.HILL))
+	_line(Vector2(150, 300), Vector2(1000, 300), 0.6)
+	await _click(_ui("Tools").get_child(LandShape.Tool.GRAPHITE))
+	_line(Vector2(250, 420), Vector2(600, 420), 0.5)
+	var hill := land.shapes[1]
+	var below: GraphiteLine = land.shapes[0]
+	var line: GraphiteLine = land.shapes[2]
+	await _click(_ui("EraseButton"))
+	_tap(Vector2(400, 420 + 13)) # A 13 px: dentro del círculo, pero no encima
+	_check(hill in land.shapes and not _is_drawn(line, 400) and _is_drawn(line, 350), "Corregir una linea sobre una colina no borra la colina, tampoco desviandose unos px")
+	_line(Vector2(330, 420), Vector2(330, 560), 0.3, 20)
+	_check(hill in land.shapes and not _is_drawn(line, 330), "  ni si la pasada sigue por la colina")
+	_line(Vector2(780, 470), Vector2(820, 490), 0.3, 6)
+	_check(hill not in land.shapes and not below.gone.has(1), "Una linea tapada no cuenta: se va la colina, y la linea sigue entera")
+	_canvas.undo()
+	_line(Vector2(560, 560), Vector2(560, 380), 0.3, 30)
+	_check(hill not in land.shapes and line in land.shapes and _is_drawn(line, 560), "Si lo primero es la colina, la pasada se la lleva y no toca las lineas")
+	_canvas.undo()
+	_check(land.shapes == [below, hill, line], "  y Deshacer la devuelve a su sitio")
+	await _click(_ui("EraseButton"))
+	await _click(_ui("LandButton"))
+	_line(Vector2(300, 200), Vector2(800, 200), 0.6)
+	_check(_calls()[0] > 0 and _painting().strokes.size() == 1, "La musica sigue por encima")
+	var made := _look_of(_painting(), false)
+	_check(_same_look(made, _replay(_canvas.tape.reel({0: 64.0}))[-1]), "Volver a verla da lo mismo")
+
+
+func _check_graphite_limit() -> void:
+	await _hold_graphite()
+	var land: CanvasBackground.Landscape = _painting().landscape
+	for i in 260:
+		_line(Vector2(40 + 4 * i, 200), Vector2(60 + 4 * i, 260), 0.5, 4)
+	_check(land.count(true) == 256 and _ui("CountLabel").text == "256 líneas", "Caben 256 lineas")
+	await _frames(2)
+	_check(_canvas.get_node("%Toolbar").size.x <= SIZE.x - 24, "  y la barra sigue cabiendo (%.0f px)" % _canvas.get_node("%Toolbar").size.x)
+	await _click(_ui("Tools").get_child(LandShape.Tool.BLOT))
+	_line(Vector2(300, 400), Vector2(400, 420), 0.5)
+	_check(land.count(false) == 1 and _ui("CountLabel").text == "1 forma", "  aparte de las 64 formas")
+	await _click(_ui("ClearButton"))
+	_check(_painting().is_blank(), "La papelera se las lleva")
+	_canvas.undo()
+	_check(land.shapes.size() == 257, "  y Deshacer las devuelve")
+	await _start_blank()
+	_check(land._views[0].is_empty() or land._repaint_in >= 0, "Al vaciar no queda ninguna")
+
+
+## Con ventana: el grano, las puntas y un corte, en papel y de noche.
+func _check_graphite_look() -> void:
+	for skin: Array in [[Papers.SHEET, "papel"], [Papers.STARS, "noche"]]:
+		await _hold_graphite()
+		_painting().background.show_paper(skin[0], 0, Vector2.ZERO, true)
+		for nib in 3:
+			_canvas._graphite_nib = nib
+			_button(Vector2(90, 120 + 95 * nib), true)
+			for i in range(1, 151):
+				_motion(Vector2(90 + 3.2 * i, 120 + 95 * nib + 26 * sin(i * 0.13)), 0.05 + 0.9 * i / 150.0)
+			_button(Vector2(570, 120 + 95 * nib), false)
+			for i in 9: # Trama
+				_line(Vector2(620 + 13 * i, 90 + 95 * nib), Vector2(600 + 13 * i, 150 + 95 * nib), 0.15 + 0.09 * i, 8)
+			_tap(Vector2(780, 120 + 95 * nib))
+		_canvas._graphite_nib = Brushes.Nib.THICK
+		_button(Vector2(900, 200), true) # Vueltas cerradas y un pico
+		for i in range(1, 121):
+			_motion(Vector2(900, 200) + (8.0 + i * 0.5) * Vector2.from_angle(i * 0.33), 0.35)
+		_motion(Vector2(1080, 90), 0.35)
+		_motion(Vector2(1090, 260), 0.35)
+		_button(Vector2(1090, 260), false)
+		_canvas._graphite_nib = Brushes.Nib.NORMAL
+		await _click(_ui("EraseButton"))
+		_line(Vector2(400, 90), Vector2(400, 380), 0.2, 20)
+		await _click(_ui("EraseButton"))
+		_canvas.get_node("UI").visible = false # La barra sí se mueve
+		await _seconds(1.2)
+		var still := _screen()
+		var land: CanvasBackground.Landscape = _painting().landscape
+		var painted := land.texture(true).get_image()
+		await _seconds(0.5)
+		land._repaint_in = 0
+		await _seconds(0.1)
+		_check(not painted.is_invisible() and land.texture(true).get_image().get_data() == painted.get_data(), "El grano es fijo: repintado mas tarde, no cambia ni un pixel (%s)" % skin[1])
+		if skin[1] == "papel":
+			_check(still.get_pixel(400, 310).get_luminance() > 0.75, "  y donde ha pasado la goma se ve la hoja")
+		_canvas.get_node("UI").visible = true
+		await _shot("91_grafito_" + skin[1])
+	await _start_blank()
 
 
 ## Limpiar no deja restos, ni siquiera de lo que aún se está dibujando.
@@ -3661,7 +4058,7 @@ func _check_hints() -> void:
 			plain = plain and word not in bar.hint_of(control)[1]
 		plain = plain and control.tooltip_text.is_empty()
 	_canvas._set_land(false)
-	_check(told == bar._hints.size() and told == 29 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
+	_check(told == bar._hints.size() and told == 30 and inside, "Todos los botones tienen el suyo, dentro de la pantalla y sin tapar la barra")
 	_check(short and plain, "  breves y sin tecnicismos")
 	_hover(_ui("EraseButton"))
 	await _seconds(0.5)
@@ -4660,6 +5057,8 @@ func _paint_a_piece() -> void:
 		_button(to, false)
 		_audio.beat += 1.0
 		await _frames(1)
+	# La gruesa, en uno que no se borra: lo que se lleva la goma depende algo de los fotogramas, y más cuanto más ancho.
+	_canvas._nibs = [Brushes.Nib.NORMAL, Brushes.Nib.THICK, Brushes.Nib.FINE, Brushes.Nib.NORMAL] as Array[Brushes.Nib]
 	await _pick(0)
 	await draw.call(Vector2(150, 540), Vector2(900, 560), 0.8)
 	await _pick(3)
@@ -4675,6 +5074,17 @@ func _paint_a_piece() -> void:
 	_canvas._fold = 1
 	_canvas._set_land(true)
 	await draw.call(Vector2(100, 400), Vector2(1000, 420), 0.7)
+	_canvas._tool = LandShape.Tool.GRAPHITE
+	_canvas._graphite_nib = Brushes.Nib.THICK
+	_canvas._fold = 2
+	await draw.call(Vector2(150, 330), Vector2(500, 360), 0.7)
+	_canvas._fold = 1
+	_canvas._graphite_nib = Brushes.Nib.NORMAL
+	await draw.call(Vector2(700, 90), Vector2(860, 60), 0.4)
+	await _click(_ui("EraseButton"))
+	await draw.call(Vector2(300, 280), Vector2(330, 400), 0.4)
+	await _click(_ui("EraseButton"))
+	_canvas._tool = LandShape.Tool.BLOT
 	_canvas._set_land(false)
 	_canvas._set_shades(true)
 	await draw.call(Vector2(200, 170), Vector2(420, 200), 0.8)
@@ -4687,17 +5097,21 @@ func _paint_a_piece() -> void:
 	await _click(_ui("ModeButton"))
 	_canvas.get_node("%BalanceSheet").level_changed.emit(2, 0.5)
 	_canvas._change_paper(Papers.GARDEN, 0, Vector2(300, 300))
+	_canvas._nibs.fill(Brushes.Nib.NORMAL)
+	_canvas._show_brush()
 
 
 ## Todo lo que define cómo ha quedado una obra y qué está pidiendo al motor.
 func _look_of(painting: Painting, moving: bool) -> Array:
 	var look := [painting.background.paper, painting.history.size()]
 	for stroke in painting.strokes:
-		look.append([stroke.points, stroke.pressures, stroke.gone, stroke.shades, stroke.grain, stroke.copies, stroke.role, stroke.pigment, stroke.layer_id, stroke.mask()])
+		look.append([stroke.points, stroke.pressures, stroke.gone, stroke.shades, stroke.grain, stroke.copies, stroke.role, stroke.pigment, stroke.layer_id, stroke.mask(), stroke.nib])
 	if painting.drawing != null:
 		look.append([painting.drawing.points, painting.drawing.pressures])
 	for shape in painting.landscape.shapes:
-		look.append([shape.tool, shape.color, shape.points, shape.seed_value])
+		look.append([shape.tool, shape.color, shape.points, shape.seed_value, shape.pressures, shape.copies])
+		if shape is GraphiteLine:
+			look[-1].append_array([shape.nib, shape.gone, shape._vertices, shape._ends])
 	for layer in painting.pool.layers:
 		look.append([layer.id, layer.role, layer.shape() if layer.gesture != null else [], layer.mask(), layer.strokes.size()])
 		if moving:
@@ -5178,6 +5592,7 @@ func _check_open_work() -> void:
 	var opened: bool = _canvas.open_work(path)
 	var lasted := (Time.get_ticks_usec() - began) * 0.001
 	_check(opened, "Una obra guardada se abre (%.0f ms)" % lasted)
+	_check(_painting().strokes.map(func(stroke: MusicalStroke) -> int: return stroke.nib) == [Brushes.Nib.NORMAL, Brushes.Nib.FINE, Brushes.Nib.FINE, Brushes.Nib.THICK], "  con la punta de cada trazo")
 	_check(_same_look(made, _final_look()), "  igual, dato a dato: trazos, cortes, matices, copias, paisaje y capas (%d partes)" % made.size())
 	_check(_asked_of_engine() == asked, "  y el motor recibe las mismas capas (%d)" % asked.size())
 	_check(not _audio.playing and _canvas._waiting and _audio.variation_seed == 7 and _canvas.tape.seed_value == 7, "  en silencio, con su semilla")
@@ -5310,13 +5725,57 @@ func _check_broken_works() -> void:
 	WorkFile._append(extra, "NEWS", PackedByteArray([9, 9]))
 	extra.append_array(rest.slice(head_size))
 	_check(opens.call(extra) and (WorkFile.read(path) as WorkFile).takes == file.takes, "Un bloque desconocido se salta")
-	var later := bytes.duplicate()
-	var text := later.slice(8 + WorkFile.HEADER, 8 + head_size).get_string_from_utf8().replace('"format":1', '"format":2').to_utf8_buffer()
-	var newer := later.slice(0, 8)
-	WorkFile._append(newer, "HEAD", text)
-	newer.append_array(later.slice(8 + head_size))
+	var newer := _with_format(bytes, WorkFile.FORMAT + 1)
 	_check(opens.call(newer, true) and (WorkFile.read(path, true) as WorkFile).is_newer() and not opens.call(newer), "De una version posterior se ve la portada, pero no se abre")
 	_remove_works()
+
+
+## El mismo archivo, con otro número de formato en la cabecera.
+func _with_format(bytes: PackedByteArray, format: int) -> PackedByteArray:
+	var head_size := bytes.decode_u64(8 + 4) + WorkFile.HEADER
+	var text := bytes.slice(8 + WorkFile.HEADER, 8 + head_size).get_string_from_utf8()
+	var changed := text.replace('"format":%d' % WorkFile.FORMAT, '"format":%d' % format)
+	_check(changed != text, "Un archivo de formato %d" % format)
+	var other := bytes.slice(0, 8)
+	WorkFile._append(other, "HEAD", changed.to_utf8_buffer())
+	other.append_array(bytes.slice(8 + head_size))
+	return other
+
+
+## Una obra de formato 1, de antes de que hubiera puntas: se abre y se repite con la normal.
+func _check_old_work() -> void:
+	await _start_blank()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	await _pick(0)
+	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+	await _pick(1)
+	_line(Vector2(200, 420), Vector2(700, 400), 0.8)
+	await _frames(2)
+	var made := _final_look()
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var file := WorkFile.read(path) as WorkFile
+	_check(file.head.format == 2 and file.state.strokes.all(func(data: Dictionary) -> bool: return data.has("nib")), "Las obras de ahora son de formato 2, con la punta de cada trazo")
+	for data: Dictionary in file.state.strokes:
+		data.erase("nib")
+	for data: Dictionary in file.takes:
+		data.settings.erase("nib")
+	var old := _works().path_join("de antes.chroma-obra")
+	SafeFile.write(old, _with_format(file.to_bytes(), 1))
+	_canvas.wipe()
+	_check(_canvas.open_work(old) and _same_look(made, _final_look()), "Una de formato 1 se abre igual, con la punta normal")
+	var replayed: Array = _replay(_canvas.tape.reel({0: 64.0}))[-1]
+	replayed[1] = 0
+	_check(_same_look(made, replayed), "  y su cinta la repite")
+	_canvas.undo()
+	_line(Vector2(300, 520), Vector2(800, 520), 0.6)
+	_keeper().flush(true)
+	var again := WorkFile.read(old) as WorkFile
+	_check(again.head.format == 2 and again.state.strokes.size() == 3 and _canvas.open_work(old) and _painting().strokes.size() == 3, "  y al seguir pintando pasa a formato 2")
+	_keeper().folder = ""
+	_remove_works()
+	await _start_blank()
 
 
 ## Con ventana: la miniatura es lo que se ve en el lienzo, sin la barra, el cursor ni las guías.
@@ -5351,13 +5810,13 @@ func _check_cover() -> void:
 		var worst := 0.0
 		for y in range(0, int(cover.get_height() * 0.8), 8): # Más abajo está la barra
 			for x in range(0, cover.get_width() - 7, 8):
-				var a := screen.get_region(Rect2i(x, y, 8, 8))
-				var b := cover.get_region(Rect2i(x, y, 8, 8))
-				a.resize(1, 1, Image.INTERPOLATE_TRILINEAR)
-				b.resize(1, 1, Image.INTERPOLATE_TRILINEAR)
-				var d := a.get_pixel(0, 0) - b.get_pixel(0, 0)
-				worst = maxf(worst, maxf(absf(d.r), maxf(absf(d.g), absf(d.b))))
-		_check(worst < 0.12, "  y es lo que se ve en el lienzo (la mayor diferencia, %.3f)" % worst)
+				var d := Vector3.ZERO # De la media de la casilla
+				for i in 64:
+					var a := screen.get_pixel(x + i % 8, y + i / 8)
+					var b := cover.get_pixel(x + i % 8, y + i / 8)
+					d += Vector3(a.r - b.r, a.g - b.g, a.b - b.b) / 64.0
+				worst = maxf(worst, d.abs()[d.abs().max_axis_index()])
+		_check(worst < 0.07, "  y es lo que se ve en el lienzo (la mayor diferencia, %.3f)" % worst)
 		if not _shots.is_empty():
 			cover.save_png(_shots.path_join("miniatura_%s.png" % title))
 			await _shot("miniatura_%s_lienzo" % title)
@@ -5421,7 +5880,7 @@ func _open_book() -> void:
 
 ## Un trazo sin pasar por el lápiz, con la portada delante.
 func _line_on_canvas(from: Vector2, to: Vector2) -> void:
-	_painting().begin_stroke(0, 0, 1, from, 0.6)
+	_painting().begin_stroke(0, 0, Brushes.Nib.NORMAL, 1, from, 0.6)
 	for i in range(1, 21):
 		_painting().extend_to(from.lerp(to, i / 20.0), 0.6)
 	_painting().finish_drawing()

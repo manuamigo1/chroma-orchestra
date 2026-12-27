@@ -1,12 +1,15 @@
 extends Node
-## El paisaje mudo, por debajo de la música: las formas de land_shape.gd y sus dos versiones pintadas, la del
+## El paisaje mudo, por debajo de la música: las formas de land_shape.gd, las líneas de graphite_line.gd y sus dos versiones pintadas, la del
 ## fondo actual y la del que se va. Nunca habla con el puente de audio. Solo se vuelve a pintar cuando algo
 ## cambia; el resto del tiempo es una imagen quieta que lee el fondo.
 
 const LandShape := preload("res://scripts/land_shape.gd")
+const GraphiteLine := preload("res://scripts/graphite_line.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 const Papers := preload("res://scripts/papers.gd")
 
 const MAX_SHAPES := 64
+const MAX_LINES := 256 # De Grafito, aparte: no gastan una textura cada una
 const MASK_DETAIL := 0.5 # Resolución de las máscaras respecto a la pantalla
 const GRASS_DETAIL := 1.0 # Las briznas son finas
 
@@ -23,6 +26,8 @@ var _live := SubViewport.new() # La forma en curso, sola
 var _live_mask := SubViewport.new()
 var _live_view := ColorRect.new()
 var _live_node := Node2D.new()
+var _live_line := Node2D.new() # Si es de Grafito, directamente
+var _views: Array[Dictionary] = [{}, {}] # Por fondo: LandShape -> lo que la pinta
 var _soft := GradientTexture2D.new()
 var _repaint_in := -1 # Fotogramas hasta repintar: una máscara nueva tarda uno en estar lista
 var _live_shown := false
@@ -51,6 +56,23 @@ func _ready() -> void:
 				sketch.draw_mask(_live_node, _soft))
 	_live_view.material = _new_material()
 	_live.add_child(_live_view)
+	_live_line.material = _new_material(true)
+	_live_line.draw.connect(func() -> void: _draw_line(_live_line, sketch))
+	_live.add_child(_live_line)
+
+
+## Una forma sin nada pintado todavía. `nib`, su punta: solo la tiene el Grafito.
+static func new_shape(tool: LandShape.Tool, color: int, nib: Brushes.Nib, screen: Vector2, copies: Array[Transform2D]) -> LandShape:
+	if tool != LandShape.Tool.GRAPHITE:
+		return LandShape.new(tool, color, screen, copies)
+	var line := GraphiteLine.new(tool, color, screen, copies)
+	line.nib = nib
+	return line
+
+
+## Cuántas hay de Grafito o, si no, de las demás.
+func count(lines: bool) -> int:
+	return shapes.filter(func(shape: LandShape) -> bool: return (shape is GraphiteLine) == lines).size()
 
 
 func texture(front: bool) -> ViewportTexture:
@@ -78,6 +100,8 @@ func resize(size: Vector2, detail := 1.0) -> void:
 	for shape: LandShape in _masks.keys(): # También las borradas, que pueden volver
 		shape.fit(size)
 		_make_mask(shape)
+	for slot in 2:
+		_undress(slot)
 	_repaint_in = 2
 
 
@@ -85,15 +109,17 @@ func resize(size: Vector2, detail := 1.0) -> void:
 func dress(paper: int) -> void:
 	_front = 1 - _front
 	_papers[_front] = paper
+	_undress(_front)
 	_rebuild(_front)
 
 
-func update() -> void:
+## `both`: se ven a la vez el fondo que entra y el que se va. Si no, el otro no hace falta pintarlo: dress() lo hará.
+func update(both: bool) -> void:
 	if _repaint_in >= 0:
 		_repaint_in -= 1
 		if _repaint_in < 0:
-			_rebuild(0)
-			_rebuild(1)
+			_rebuild(_front)
+			_rebuild(1 - _front, both)
 			if sketch == null and _live_shown:
 				_live_shown = false
 
@@ -102,10 +128,11 @@ func update() -> void:
 
 
 ## False si no caben más. `copies`, dónde se repite (mirror.gd); `grain`, el azar de su aguada.
-func begin(tool: LandShape.Tool, color: int, pos: Vector2, pressure: float, copies: Array[Transform2D], grain := randf()) -> bool:
-	if shapes.size() >= MAX_SHAPES:
+func begin(tool: LandShape.Tool, color: int, nib: Brushes.Nib, pos: Vector2, pressure: float, copies: Array[Transform2D], grain := randf()) -> bool:
+	var line := tool == LandShape.Tool.GRAPHITE
+	if count(line) >= (MAX_LINES if line else MAX_SHAPES):
 		return false
-	sketch = LandShape.new(tool, color, _size, copies)
+	sketch = new_shape(tool, color, nib, _size, copies)
 	sketch.seed_value = 50.0 * grain
 	sketch.extend_to(pos, pressure)
 	_show_sketch()
@@ -126,6 +153,8 @@ func finish() -> LandShape:
 	if not shape.is_long_enough():
 		_live_shown = false
 		return null
+	if shape is GraphiteLine:
+		shape.close()
 	insert(shape, shapes.size())
 	return shape
 
@@ -140,7 +169,7 @@ func cancel() -> void:
 
 func insert(shape: LandShape, place: int) -> void:
 	shapes.insert(mini(place, shapes.size()), shape)
-	if not _masks.has(shape):
+	if not _masks.has(shape) and shape is not GraphiteLine:
 		_make_mask(shape)
 		_repaint_in = maxi(_repaint_in, 1)
 	else:
@@ -162,12 +191,35 @@ func forget(shape: LandShape) -> void:
 		_masks.erase(shape)
 
 
-## La de más arriba que haya ahí, o null.
+## La de más arriba que haya ahí, o null. El Grafito no cuenta.
 func shape_at(pos: Vector2, radius: float) -> LandShape:
 	for i in range(shapes.size() - 1, -1, -1):
-		if shapes[i].touches(pos, radius):
+		if shapes[i] is not GraphiteLine and shapes[i].touches(pos, radius):
 			return shapes[i]
 	return null
+
+
+## Lo que hay de Grafito a la vista en ese círculo: línea -> sus puntos. Lo que tapa una colina o una silueta, no.
+func lines_at(pos: Vector2, radius: float) -> Dictionary:
+	var found := {}
+	var above: Array[LandShape] = []
+	var is_covered := func(at: Vector2) -> bool:
+			return above.any(func(shape: LandShape) -> bool: return shape.touches(at, 0.0))
+	for i in range(shapes.size() - 1, -1, -1):
+		var shape := shapes[i]
+		if shape is GraphiteLine:
+			var some: PackedInt32Array = shape.points_in(pos, radius, is_covered)
+			if not some.is_empty():
+				found[shape] = some
+		elif shape.hides():
+			above.append(shape)
+	return found
+
+
+## Deja de una línea solo lo que no esté marcado.
+func show_only(line: GraphiteLine, left: PackedByteArray) -> void:
+	line.show_only(left)
+	_repaint_in = maxi(_repaint_in, 0)
 
 
 # --- Pintar ------------------------------------------------------------------------------
@@ -175,9 +227,15 @@ func shape_at(pos: Vector2, radius: float) -> LandShape:
 
 func _show_sketch() -> void:
 	_live_shown = true
-	_live_node.queue_redraw()
-	_dress_view(_live_view, sketch, _papers[_front], _live_mask.get_texture(), Rect2(Vector2.ZERO, _size))
-	_live_mask.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_live_line.visible = sketch is GraphiteLine
+	_live_view.visible = not _live_line.visible
+	if _live_line.visible:
+		_live_line.queue_redraw()
+		_dress_line(_live_line, sketch, _papers[_front])
+	else:
+		_live_node.queue_redraw()
+		_dress_view(_live_view, sketch, _papers[_front], _live_mask.get_texture(), Rect2(Vector2.ZERO, _size))
+		_live_mask.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_live.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -199,19 +257,57 @@ func _make_mask(shape: LandShape) -> void:
 	_masks[shape] = stage
 
 
-func _rebuild(slot: int) -> void:
+func _rebuild(slot: int, seen := true) -> void:
 	var stage := _stages[slot]
-	while stage.get_child_count() > shapes.size():
-		var spare := stage.get_child(-1)
-		stage.remove_child(spare)
-		spare.queue_free()
-	while stage.get_child_count() < shapes.size():
-		var view := ColorRect.new()
-		view.material = _new_material()
-		stage.add_child(view)
+	var views := _views[slot]
+	var here := {}
+	for shape in shapes:
+		here[shape] = true
+	for shape: LandShape in views.keys():
+		if not here.has(shape):
+			_drop_view(slot, shape)
 	for i in shapes.size():
-		_dress_view(stage.get_child(i), shapes[i], _papers[slot], _masks[shapes[i]].get_texture(), shapes[i].area())
-	stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+		var shape := shapes[i]
+		if not views.has(shape): # Una vez vestida, ya no cambia: solo su malla o su sitio
+			var view: CanvasItem = Node2D.new() if shape is GraphiteLine else ColorRect.new()
+			view.material = _new_material(shape is GraphiteLine)
+			views[shape] = view
+			stage.add_child(view)
+			if shape is GraphiteLine:
+				_dress_line(view, shape, _papers[slot])
+				view.draw.connect(_draw_line.bind(view, shape))
+			else:
+				_dress_view(view, shape, _papers[slot], _masks[shape].get_texture(), shape.area())
+		if views[shape].get_index() != i:
+			stage.move_child(views[shape], i)
+	if seen:
+		stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _undress(slot: int) -> void:
+	for shape: LandShape in _views[slot].keys():
+		_drop_view(slot, shape)
+
+
+func _drop_view(slot: int, shape: LandShape) -> void:
+	var view: CanvasItem = _views[slot][shape]
+	_views[slot].erase(shape)
+	_stages[slot].remove_child(view)
+	view.queue_free()
+
+
+func _draw_line(canvas: Node2D, line: LandShape) -> void:
+	if line is GraphiteLine and line.mesh.get_surface_count() > 0:
+		for copy in line.copies:
+			canvas.draw_mesh(line.mesh, null, copy)
+
+
+func _dress_line(view: Node2D, line: GraphiteLine, paper_id: int) -> void:
+	var paper := Papers.at(paper_id)
+	var paint: ShaderMaterial = view.material
+	paint.set_shader_parameter("pigment", Papers.raw(paper.land[line.color]))
+	paint.set_shader_parameter("night", 1.0 if paper.night else 0.0)
+	paint.set_shader_parameter("reach", GraphiteLine.HALF_WIDTHS[line.nib])
 
 
 func _dress_view(view: ColorRect, shape: LandShape, paper_id: int, mask: Texture2D, box: Rect2) -> void:
@@ -230,9 +326,9 @@ func _dress_view(view: ColorRect, shape: LandShape, paper_id: int, mask: Texture
 	paint.set_shader_parameter("night", 1.0 if paper.night else 0.0)
 
 
-static func _new_material() -> ShaderMaterial:
+static func _new_material(line := false) -> ShaderMaterial:
 	var paint := ShaderMaterial.new()
-	paint.shader = preload("res://shaders/landscape.gdshader")
+	paint.shader = preload("res://shaders/graphite.gdshader") if line else preload("res://shaders/landscape.gdshader")
 	Papers.dress_noise(paint)
 	return paint
 

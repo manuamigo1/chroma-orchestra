@@ -3,6 +3,7 @@ extends RefCounted
 ## que pasan nunca hay más de un compás. Lo que sobra se quita por compases enteros, así que todo entra en el mismo punto
 ## del compás en el que se hizo. No cambia la cinta.
 
+const Brushes := preload("res://scripts/brushes.gd")
 const Tape := preload("res://scripts/tape.gd")
 const Painting := preload("res://scripts/painting.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
@@ -274,9 +275,9 @@ func _play(painting: Painting, take: Tape.Take, what: Step, i: int, hurry: bool)
 			elif what == Step.EXTEND:
 				painting.extend_to(pos, pressure)
 			elif take.kind == Tape.Kind.STROKE:
-				painting.begin_stroke(with.brush, with.pigment, with.fold, pos, pressure, with.grain, with.center)
+				painting.begin_stroke(with.brush, with.pigment, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center)
 			else:
-				painting.begin_shape(with.tool, with.color, with.fold, pos, pressure, with.grain, with.center)
+				painting.begin_shape(with.tool, with.color, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center)
 		Tape.Kind.ERASE:
 			if what == Step.CLOSE:
 				painting.end_erase()

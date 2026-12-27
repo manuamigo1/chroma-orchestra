@@ -49,7 +49,9 @@ const PIGMENT_HINTS: Array[String] = ["tierras, notas firmes; toca para abrir la
 		"luces, notas que brillan; toca para abrir la caja"]
 const LAND_PIGMENT_HINT := "suaves, para que la música se vea; toca para abrir la caja"
 const TOOL_HINTS: Array[String] = ["una aguada libre", "pasadas anchas y suaves", "dibuja la cima y se rellena sola",
-		"arrastra y crece", "dibuja un contorno y se rellena solo"]
+		"arrastra y crece", "dibuja un contorno y se rellena solo", "para bocetar y perfilar; la goma lo borra por partes"]
+const TOOL_ICONS: Array[IconButton.Icon] = [IconButton.Icon.BLOT, IconButton.Icon.SKY, IconButton.Icon.HILL, IconButton.Icon.GRASS, IconButton.Icon.FIGURE,
+		IconButton.Icon.GRAPHITE]
 const MODE_HINTS: Array[String] = ["toca y empuja con el lápiz lo que has pintado", "empuja los trazos; toca para volver a pintar",
 		"toca para volver a pintar"]
 const SHADE_HINTS: Array[String] = ["pásala por encima de un trazo: lo moja y le da espacio", "pásalo por encima de un trazo: se repite y se aleja",
@@ -57,6 +59,7 @@ const SHADE_HINTS: Array[String] = ["pásala por encima de un trazo: lo moja y l
 ## Por simetría, en el orden de Mirror.FOLDS.
 const MIRROR_HINTS: Array[String] = ["lo que pintes se queda como lo pintas", "lo que pintes se repite al otro lado",
 		"lo que pintes se repite a los lados, arriba y abajo", "lo que pintes gira en seis pétalos", "lo que pintes gira en ocho pétalos"]
+const DROP_SIZES: Array[float] = [21.0, 30.0, 36.0] # px de la gota, según la punta cargada
 const CREATURE_ZOOM := 0.72
 
 const RECOLOR_TIME := 0.5
@@ -102,10 +105,9 @@ func _ready() -> void:
 			swatch.mark = Brushes.MEDIUM[id]
 			swatch.icon_size = 34.0
 			swatch.pressed.connect(brush_selected.emit.bind(id)))
-	_pigment_button.icon_size = 30.0
 	_pigment_button.pressed.connect(pigment_pressed.emit)
-	_fill(%Tools, 5, func(tool: IconButton, id: int) -> void:
-			tool.icon_kind = IconButton.Icon.BLOT + id as IconButton.Icon
+	_fill(%Tools, TOOL_ICONS.size(), func(tool: IconButton, id: int) -> void:
+			tool.icon_kind = TOOL_ICONS[id]
 			_explain(tool, LandShape.TITLES[id], TOOL_HINTS[id])
 			tool.pressed.connect(tool_selected.emit.bind(id)))
 	_fill(%Shades, Shades.COUNT, func(brush: IconButton, kind: int) -> void:
@@ -173,8 +175,9 @@ func _brush_title(brush: int) -> String:
 	return (Brushes.NIGHT_TITLES if _night > 0.5 else Brushes.TITLES)[brush]
 
 
-## La herramienta en uso y el pigmento que recuerda cada una.
-func show_brush(brush: int, pigments: Array[int]) -> void:
+## La herramienta en uso, el pigmento que recuerda cada una y su punta: la gota es tan grande como ella.
+func show_brush(brush: int, pigments: Array[int], nib: Brushes.Nib) -> void:
+	_pigment_button.icon_size = DROP_SIZES[nib]
 	_brush = brush
 	_pigments = pigments.duplicate()
 	_mark(%Swatches, brush)
@@ -182,8 +185,9 @@ func show_brush(brush: int, pigments: Array[int]) -> void:
 	_show_name()
 
 
-## Lo mismo en el paisaje: la herramienta muda y su color.
-func show_tool(tool: int, pigment: int) -> void:
+## Lo mismo en el paisaje: la herramienta muda, su color y su punta; -1 si no tiene.
+func show_tool(tool: int, pigment: int, nib: int) -> void:
+	_pigment_button.icon_size = DROP_SIZES[nib if nib >= 0 else Brushes.Nib.NORMAL]
 	_tool = tool
 	_land_pigment = pigment
 	_mark(%Tools, tool)
@@ -283,6 +287,7 @@ func _show_row() -> void:
 	%Tools.visible = _on_land
 	%Shades.visible = _on_shades
 	_pigment_button.visible = not _on_shades
+	%TouchButton.visible = not _on_land # El paisaje no suena, y su sitio hace falta
 
 
 func show_papers_open(open: bool) -> void:
@@ -417,9 +422,10 @@ func show_stroke_count(count: int, maximum: int, layers: int, max_layers: int) -
 			% [layers, max_layers, maximum])
 
 
-func show_shape_count(count: int, maximum: int) -> void:
-	_count_label.text = "1 forma" if count == 1 else "%d formas" % count
-	_explain(_count_label, "Paisaje", "las formas no suenan. Caben %d" % maximum)
+func show_shape_count(count: int, maximum: int, lines: bool) -> void:
+	var word := "línea" if lines else "forma"
+	_count_label.text = "1 " + word if count == 1 else "%d %ss" % [count, word]
+	_explain(_count_label, "Paisaje", "las %ss no suenan. Caben %d" % [word, maximum])
 
 
 func show_can_undo(can_undo: bool, can_redo: bool, can_clear: bool) -> void:

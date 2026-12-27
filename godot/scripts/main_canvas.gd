@@ -49,9 +49,11 @@ var tape := Tape.new() ## Lo que se ha hecho en este lienzo
 
 var _brush := Brushes.CHARCOAL
 var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El que recuerda cada herramienta
+var _nibs: Array[Brushes.Nib] = [Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL] # Y su punta
 var _on_land := false # Se pinta el paisaje y no la música
 var _tool := LandShape.Tool.BLOT
 var _land_pigments: Array[int] = LandShape.NATURAL_COLOR.duplicate() # El que recuerda cada una
+var _graphite_nib := Brushes.Nib.NORMAL # La única herramienta muda con punta
 var _on_shades := false # Se pintan matices sobre los trazos que ya hay
 var _shade := Shades.WATER
 var _fold := 1 # Copias de cada trazo nuevo (mirror.gd)
@@ -117,6 +119,7 @@ func _ready() -> void:
 			_open_only(_paints))
 	_paints.toggled.connect(_toolbar.show_paints_open)
 	_paints.pigment_chosen.connect(_on_pigment_chosen)
+	_paints.nib_chosen.connect(_on_nib_chosen)
 	_toolbar.mode_pressed.connect(func() -> void:
 			_set_mode(Mode.DEFORM if _mode == Mode.PAINT else Mode.PAINT))
 	_toolbar.shades_pressed.connect(func() -> void: _set_shades(not _on_shades))
@@ -156,6 +159,7 @@ func _ready() -> void:
 	_toolbar.tool_selected.connect(func(tool: int) -> void:
 			_tool = tool as LandShape.Tool
 			_show_brush()
+			_show_count()
 			_back_to_paint())
 	_toolbar.sound_pressed.connect(_toggle_sound)
 	_welcome.sound_pressed.connect(_toggle_sound)
@@ -581,11 +585,22 @@ func _on_pigment_chosen(pigment: int) -> void:
 	_back_to_paint()
 
 
-func _show_brush() -> void:
+func _on_nib_chosen(nib: Brushes.Nib) -> void:
 	if _on_land:
-		_toolbar.show_tool(_tool, _land_pigments[_tool])
+		_graphite_nib = nib
 	else:
-		_toolbar.show_brush(_brush, _pigments)
+		_nibs[_brush] = nib
+	_show_brush()
+	_back_to_paint()
+
+
+func _show_brush() -> void:
+	var nib := (_graphite_nib if _tool == LandShape.Tool.GRAPHITE else -1) if _on_land else _nibs[_brush]
+	if _on_land:
+		_toolbar.show_tool(_tool, _land_pigments[_tool], nib)
+	else:
+		_toolbar.show_brush(_brush, _pigments, _nibs[_brush])
+	_paints.show_nib(nib)
 	_paints.show_pigment(_land_pigments[_tool] if _on_land else _pigments[_brush])
 
 
@@ -666,8 +681,8 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		_painting.begin_erase(sample.pos, _eraser_cursor.radius, _on_land)
 	elif not _painting.is_drawing():
 		if began and _active_mode() == Mode.PAINT:
-			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _fold, sample.pos, sample.pressure) if _on_land
-					else _painting.begin_stroke(_brush, _pigments[_brush], _fold, sample.pos, sample.pressure)):
+			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, sample.pos, sample.pressure) if _on_land
+					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, sample.pos, sample.pressure)):
 				_toolbar.flash_count()
 			elif not _on_land:
 				_sound_first_touch()
@@ -773,10 +788,11 @@ func _finish_drawing() -> void:
 	_woken_by = null
 
 
-## El contador es el de lo que se está creando: trazos o formas.
+## El contador es el de lo que se está creando: trazos, formas o líneas de Grafito.
 func _show_count() -> void:
 	if _on_land:
-		_toolbar.show_shape_count(_painting.landscape.shapes.size(), Landscape.MAX_SHAPES)
+		var lines := _tool == LandShape.Tool.GRAPHITE
+		_toolbar.show_shape_count(_painting.landscape.count(lines), Landscape.MAX_LINES if lines else Landscape.MAX_SHAPES, lines)
 	else:
 		_toolbar.show_stroke_count(_painting.strokes.size(), Painting.MAX_STROKES,
 				_painting.pool.layers.size(), Painting.LayerPool.MAX_LAYERS)

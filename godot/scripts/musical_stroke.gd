@@ -82,6 +82,7 @@ var layer_id := -1 ## Capa del motor en la que suena; -1 = ninguna
 var role := 0 ## El instrumento, en el orden de role_layers.h
 var medium := 0 ## El material con el que se dibuja en papel
 var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
+var nib := Brushes.Nib.NORMAL ## La punta: solo cambia el ancho. Se pone antes de begin() o de remake()
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
@@ -807,13 +808,14 @@ func _measure(first: int, turned := first) -> void:
 	var cut_open := gone.has(1)
 	var until_cut := _until_cut() if cut_open else PackedFloat32Array()
 	var ink := INK_HALF_WIDTH[medium]
+	var span := Brushes.NIBS[nib]
 	for i in range(first, count):
 		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
 		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
 		# El pulso de la mano: nunca dos tramos exactamente iguales.
 		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
 		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)
-		var width := minf(pressures[i] / FULL_PRESSURE, 1.0) * hand * end
+		var width := lerpf(span.x, span.y, minf(pressures[i] / FULL_PRESSURE, 1.0)) * hand * end
 		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta
 		_light_widths[i] = maxf(LIGHT_HALF_WIDTH.x * tip + (LIGHT_HALF_WIDTH.y - LIGHT_HALF_WIDTH.x) * width, TIP_HALF_WIDTH)
 		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width

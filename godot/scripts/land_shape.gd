@@ -1,13 +1,13 @@
 extends RefCounted
-## Una forma del paisaje mudo: mancha, cielo, colina, hierba o silueta. Como los trazos musicales, es un
+## Una forma del paisaje mudo: mancha, cielo, colina, hierba o silueta; el Grafito es una línea (graphite_line.gd). Como los trazos musicales, es un
 ## objeto vectorial, pero no suena: no conoce el puente de audio ni tiene capa. Aquí está su geometría;
 ## el color lo pone shaders/landscape.gdshader según el fondo. Con simetría (mirror.gd), su máscara lleva también las
 ## copias: sigue siendo una sola forma.
 
-enum Tool { BLOT, SKY, HILL, GRASS, FIGURE }
+enum Tool { BLOT, SKY, HILL, GRASS, FIGURE, GRAPHITE } # Van en los archivos: no se reordenan
 
-const TITLES: Array[String] = ["Mancha", "Cielo", "Colina", "Hierba", "Silueta"]
-const NATURAL_COLOR: Array[int] = [5, 5, 6, 7, 8] # El de la caja que le va de entrada: uno de los del fondo
+const TITLES: Array[String] = ["Mancha", "Cielo", "Colina", "Hierba", "Silueta", "Grafito"]
+const NATURAL_COLOR: Array[int] = [5, 5, 6, 7, 8, 3] # El de la caja que le va de entrada: uno de los del fondo
 
 const MIN_STEP := 4.0 # px entre dos puntos
 const CLOSED_STEP := 6.0 # Lo mismo en las formas que se rellenan
@@ -132,6 +132,11 @@ func _draw_one(canvas: CanvasItem, soft: Texture2D) -> void:
 				canvas.draw_polygon(body, shades)
 
 
+## Lo que hay debajo no se ve.
+func hides() -> bool:
+	return tool in [Tool.HILL, Tool.FIGURE]
+
+
 ## Lo que necesita el shader para reflejar también la aguada: el centro y cuántos ejes.
 func mirror() -> Vector3:
 	if copies.size() == 1:
@@ -166,6 +171,8 @@ func _touches_one(pos: Vector2, radius: float) -> bool:
 			for body in _bodies:
 				if Geometry2D.is_point_in_polygon(pos, body):
 					return true
+				if radius <= 0.0:
+					continue
 				for i in body.size():
 					if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, body[i - 1], body[i])) < radius:
 						return true

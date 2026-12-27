@@ -174,7 +174,7 @@ func matter() -> Vector4:
 
 
 func update(delta: float, pulse: float) -> void:
-	landscape.update()
+	landscape.update(wave < 1.0)
 	if paper < 0:
 		return
 	_clock += delta

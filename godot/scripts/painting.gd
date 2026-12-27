@@ -20,6 +20,7 @@ const CanvasBackground := preload("res://scripts/canvas_background.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Landscape := preload("res://scripts/landscape.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 const Tape := preload("res://scripts/tape.gd")
 
 const MAX_STROKES := 128
@@ -37,6 +38,8 @@ const CLOCK_TURN := 3600.0 # s: a partir de aquí el ruido de los shaders perder
 const SEE_BUDGET := 6.0 # ms por paso en dibujar los trazos de una obra recién abierta: van apareciendo
 const REPLAY_CLOCK := 100.0 # s: por dónde empieza el reloj del fondo de una repetición. Siempre el mismo
 
+enum LandCatch { NONE, LINES, SHAPES }
+
 signal changed ## Hay otro número de trazos, de formas o de cosas que deshacer
 signal discarded(stroke: MusicalStroke) ## Era un roce
 signal erased_whole(at: Vector2) ## La goma se ha llevado algo entero
@@ -50,9 +53,13 @@ class Erasure:
 	var shapes: Array[LandShape] = [] # Las del paisaje, también en orden
 	var shape_places := PackedInt32Array()
 	var cuts := {} # Trazo -> cómo estaba antes de la pasada (MusicalStroke.gone)
+	var line_cuts := {} # Lo mismo de las líneas de Grafito (GraphiteLine.gone)
 
 	func has_music() -> bool:
 		return not strokes.is_empty() or not cuts.is_empty()
+
+	func has_land() -> bool:
+		return not shapes.is_empty() or not line_cuts.is_empty()
 
 	## Sin nada que devolver, salvo los cortes.
 	func empty() -> void:
@@ -72,7 +79,7 @@ class Shading:
 class Undone:
 	var entry: Object ## Lo que había en el historial
 	var taken: Erasure ## Si era un trazo o una forma, con qué capa y en qué sitio devolverlo
-	var after := {} ## Si era una pasada: trazo -> cómo lo había dejado (MusicalStroke.gone o .shades)
+	var after := {} ## Si era una pasada: trazo o línea -> cómo lo había dejado (gone o MusicalStroke.shades)
 
 @export var stroke_material: ShaderMaterial ## De noche
 @export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela
@@ -108,6 +115,7 @@ var _push := [false, Vector2.ZERO, 0.0, 0.0] # Apoyado, dónde, presión y veloc
 var erasing := false ## El contacto en curso borra
 var erasure: Erasure # Lo que lleva borrado
 var _erasing_land := false # y es el paisaje
+var _land_catch := LandCatch.NONE # y se queda con lo primero que toque de él
 var _eraser_pos := Vector2.ZERO
 var _eraser_radius := 0.0
 var _eraser_path := 0.0
@@ -276,14 +284,15 @@ func is_blank() -> bool:
 
 ## Empieza un trazo, todavía sin sonido. False si no caben más. `grain` es su azar: el mismo da el mismo dibujo. `center`
 ## es el de su simetría: el de la pantalla.
-func begin_stroke(brush: int, pigment: int, fold: int, pos: Vector2, pressure: float, grain := randf(),
+func begin_stroke(brush: int, pigment: int, nib: Brushes.Nib, fold: int, pos: Vector2, pressure: float, grain := randf(),
 		center := get_viewport_rect().get_center()) -> bool:
 	if strokes.size() >= MAX_STROKES or ribbons() + fold > MAX_RIBBONS:
 		return false
 	if tape != null:
-		tape.begin(Tape.Kind.STROKE, is_blank(), {brush = brush, pigment = pigment, fold = fold, grain = grain, center = center})
+		tape.begin(Tape.Kind.STROKE, is_blank(), {brush = brush, pigment = pigment, nib = nib, fold = fold, grain = grain, center = center})
 		tape.sample(pos, pressure)
 	drawing = _new_stroke(grain, fold, center, 2.0 * center) # Si la ventana ha cambiado desde entonces, al repetirlo sale igual
+	drawing.nib = nib
 	drawing.set_brush(brush, pigment, dressed().palette, dressed().ink)
 	drawing.begin(pos, pressure)
 	return true
@@ -316,13 +325,13 @@ func _sound_drawing() -> void:
 
 
 ## Empieza una forma del paisaje. False si no caben más.
-func begin_shape(tool: LandShape.Tool, color: int, fold: int, pos: Vector2, pressure: float, grain := randf(),
+func begin_shape(tool: LandShape.Tool, color: int, nib: Brushes.Nib, fold: int, pos: Vector2, pressure: float, grain := randf(),
 		center := get_viewport_rect().get_center()) -> bool:
 	var blank := is_blank()
-	if not landscape.begin(tool, color, pos, pressure, Mirror.copies(fold, center), grain):
+	if not landscape.begin(tool, color, nib, pos, pressure, Mirror.copies(fold, center), grain):
 		return false
 	if tape != null:
-		tape.begin(Tape.Kind.SHAPE, blank, {tool = tool, color = color, fold = fold, grain = grain, center = center})
+		tape.begin(Tape.Kind.SHAPE, blank, {tool = tool, color = color, nib = nib, fold = fold, grain = grain, center = center})
 		tape.sample(pos, pressure)
 	return true
 
@@ -562,6 +571,8 @@ func undo() -> void:
 		if back.entry is Erasure:
 			for stroke: MusicalStroke in back.entry.cuts:
 				back.after[stroke] = stroke.gone
+			for line: LandShape in back.entry.line_cuts:
+				back.after[line] = line.gone
 			_restore(back.entry)
 		elif back.entry is Shading:
 			for stroke: MusicalStroke in back.entry.before:
@@ -601,8 +612,11 @@ func redo() -> void:
 
 ## Repite una pasada de la goma, o la papelera, que se había deshecho.
 func _erase_again(again: Erasure, after: Dictionary) -> void:
-	for stroke: MusicalStroke in after:
-		stroke.show_only(after[stroke])
+	for cut: Object in after:
+		if cut is MusicalStroke:
+			cut.show_only(after[cut])
+		else:
+			landscape.show_only(cut, after[cut])
 	var gone := again.strokes.duplicate()
 	var shapes := again.shapes.duplicate()
 	again.empty()
@@ -706,7 +720,7 @@ func _clear_music() -> void:
 	sent_shapes.clear()
 	sent_masks.clear()
 	history = history.filter(func(entry: Object) -> bool:
-			return entry is LandShape or entry is Erasure and not entry.shapes.is_empty())
+			return entry is LandShape or entry is Erasure and entry.has_land())
 
 
 func _clear_land() -> void:
@@ -719,6 +733,7 @@ func _clear_land() -> void:
 			for shape: LandShape in entry.shapes:
 				landscape.forget(shape)
 			entry.shapes.clear()
+			entry.line_cuts.clear()
 	history = history.filter(func(entry: Object) -> bool:
 			return not entry is LandShape and not (entry is Erasure and not entry.has_music()))
 
@@ -735,6 +750,7 @@ func begin_erase(pos: Vector2, radius: float, on_land: bool) -> void:
 	_eraser_pos = pos
 	_eraser_path = 0.0
 	_since_shape = INF
+	_land_catch = LandCatch.NONE
 	if tape != null:
 		tape.begin(Tape.Kind.ERASE, false, {land = on_land})
 	erase_to(pos, radius)
@@ -750,7 +766,7 @@ func erase_to(pos: Vector2, radius: float) -> void:
 	for i in range(1, steps + 1):
 		var at := _eraser_pos.lerp(pos, float(i) / steps)
 		_since_shape += _eraser_pos.distance_to(pos) / steps
-		if _erase_shape(at) if _erasing_land else _erase_music(at):
+		if _erase_land(at) if _erasing_land else _erase_music(at):
 			erased = true
 	_eraser_path += _eraser_pos.distance_to(pos)
 	_eraser_pos = pos
@@ -765,7 +781,7 @@ func end_erase() -> void:
 	erasing = false
 	if erasure == null and _eraser_path < TAP_DISTANCE:
 		_since_shape = INF
-		if _erase_music(_eraser_pos) or _erase_shape(_eraser_pos):
+		if _erase_music(_eraser_pos) or _erase_land(_eraser_pos):
 			_erased_something()
 	_close_take(erasure)
 
@@ -787,6 +803,38 @@ func _erase_music(at: Vector2) -> bool:
 	if whole:
 		erased_whole.emit(at)
 	return erased
+
+
+## Del paisaje, la pasada se queda con lo primero que toca: si hay Grafito a la vista en cualquier parte del círculo, solo
+## recorta Grafito, para poder corregir una línea sin llevarse la colina sobre la que está; si no, borra formas enteras.
+func _erase_land(at: Vector2) -> bool:
+	if _land_catch != LandCatch.SHAPES:
+		var lines := landscape.lines_at(at, _eraser_radius)
+		if not lines.is_empty():
+			_land_catch = LandCatch.LINES
+			_cut_lines(lines, at)
+			return true
+		if _land_catch == LandCatch.LINES:
+			return false
+	if not _erase_shape(at):
+		return false
+	_land_catch = LandCatch.SHAPES
+	return true
+
+
+## De cada línea se van esos puntos; entera, solo cuando no queda nada de ella.
+func _cut_lines(lines: Dictionary, at: Vector2) -> void:
+	open_erasure()
+	var whole := false
+	for line: LandShape in lines:
+		if not erasure.line_cuts.has(line):
+			erasure.line_cuts[line] = line.gone
+		landscape.show_only(line, line.without(lines[line]))
+		if line.is_gone():
+			_take_shape(line, erasure)
+			whole = true
+	if whole:
+		erased_whole.emit(at)
 
 
 func _erase_shape(at: Vector2) -> bool:
@@ -842,6 +890,8 @@ func _restore(erasure: Erasure) -> void:
 		landscape.insert(erasure.shapes[i], erasure.shape_places[i])
 	for stroke: MusicalStroke in erasure.cuts:
 		stroke.show_only(erasure.cuts[stroke])
+	for line: LandShape in erasure.line_cuts:
+		landscape.show_only(line, erasure.line_cuts[line])
 	var reopened: Array[AudioLayer] = []
 	var woken: Array[AudioLayer] = [] # Un aviso por capa, no por trazo: en la cola del audio caben 64
 	for i in range(erasure.strokes.size() - 1, -1, -1):

@@ -3,6 +3,7 @@ extends RefCounted
 ## decide qué notas prefiere. El material es solo su dibujo: la plumilla (2) queda guardada, sin botón.
 
 enum { CHARCOAL, WATERCOLOR, PENCIL, DROPS }
+enum Nib { FINE, NORMAL, THICK } ## La punta: entre qué anchos se mueve la presión. No cambia lo que suena
 
 const Palette := preload("res://scripts/stroke_palette.gd")
 
@@ -11,6 +12,9 @@ const NIGHT_TITLES: Array[String] = ["Tiza", "Spray", "Lápiz", "Puntos"]
 const MEDIUM: Array[int] = [0, 1, 3, 4] ## El de shaders/strokes/ y el de su dibujo en la barra
 ## Con el que empieza cada una: el que suena a ella misma.
 const HOME_PIGMENT: Array[int] = [0, 6, 8, 7]
+
+## De cada punta, la parte del recorrido del material que va del roce al lápiz a fondo. La gruesa no pasa del ancho de la normal.
+const NIBS: Array[Vector2] = [Vector2(0.0, 0.2), Vector2(0.0, 1.0), Vector2(0.5, 1.0)]
 
 const _ROLE: Array[int] = [0, 1, 3, 2] # De role_layers.h: cello, viola, clarinete y arpa
 const _CELESTA := 4
