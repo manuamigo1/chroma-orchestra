@@ -5615,9 +5615,9 @@ void test_piece_file(const SceneSpec& spec, const Scene& scene) {
             most = std::max(most, asked.size());
         }
     }
-    check(wrong == 0 && notes == 603 && foreign == 50, "Pieza: el preludio entero, nota a nota, con sus duraciones y sus notas ajenas al acorde", text("%d notas, %d ajenas, %d partes distintas", notes, foreign, wrong));
-    check(most > 128 && most <= MidiPattern::kMaxEvents && scene.parts[1].max_polyphony == 3 && scene.parts[0].max_polyphony == 3 && scene.parts[3].max_polyphony == 1,
-          "  caben en un patron: la viola, a dos y tres voces", text("%d notas la que mas", static_cast<int>(most)));
+    check(wrong == 0 && notes == 213 && foreign == 50, "Pieza: el preludio entero, nota a nota, con sus duraciones y sus notas ajenas al acorde", text("%d notas, %d ajenas, %d partes distintas", notes, foreign, wrong));
+    check(most > 16 && scene.parts[1].max_polyphony == 3 && scene.parts[0].max_polyphony == 3 && scene.parts[3].max_polyphony == 1,
+          "  la viola, a dos y tres voces; el cello, en divisi donde baja", text("%d notas la que mas", static_cast<int>(most)));
 
     const std::string written = write_scene(spec);
     const auto again = parse_scene(written, error);
@@ -5639,6 +5639,11 @@ void test_piece_file(const SceneSpec& spec, const Scene& scene) {
     check(accepted == 0, "Pieza: rechaza lo que no entiende", text("%d aceptadas", accepted));
     int played = 0;
     std::string crowd;
+    for (int i = 0; i < 256; ++i) crowd += "note viola " + std::to_string(i / 128.0) + " 0.01 60 80\n";
+    const auto full = parse_scene(head + chord + crowd, error);
+    const auto full_scene = full ? arrange_scene(*full, error) : std::nullopt;
+    check(full_scene && full_scene->parts[1].pattern.size() == 256, "Pieza: caben 256 notas en un papel");
+    crowd.clear();
     for (int i = 0; i < 257; ++i) crowd += "note viola " + std::to_string(i / 128.0) + " 0.01 60 80\n";
     for (const std::string& notes_of : {std::string("note viola 0 1 47 80\n"), std::string("note clarinet 0 1 92 80\n"), std::string("note viola 4 1 60 80\n"), std::string("note viola 0 0 60 80\n"), crowd}) {
         const auto bad = parse_scene(head + chord + notes_of, error);
@@ -5707,7 +5712,24 @@ void test_piece_audio(const SceneSpec& spec, const Scene& scene) {
             }
         }
     }
-    check(chords > 200 && weak == 0, "Pieza: la mano izquierda suena en la viola y el cello, con todas sus voces", text("%d notas, %d dudosas", chords, weak));
+    check(chords > 100 && weak == 0, "Pieza: la mano izquierda suena en la viola y el cello, con todas sus voces", text("%d notas, %d dudosas", chords, weak));
+
+    // El arreglo aprobado: la cuerda acompaña y el clarinete manda, también en el clímax (beats 64 a 74).
+    const auto melody = a_weighted(song);
+    auto strings = a_weighted(channel(play_part(scene, 0, 0.0, 104.0), 0));
+    const auto violas = a_weighted(channel(play_part(scene, 1, 0.0, 104.0), 0));
+    for (std::size_t i = 0; i < strings.size(); ++i) strings[i] += violas[i];
+    const auto below = [&](double from, double to) {
+        const auto power = [&](const std::vector<double>& x) {
+            double sum = 0.0;
+            for (auto i = static_cast<std::size_t>(from * beat_s * kSampleRate); i < static_cast<std::size_t>(to * beat_s * kSampleRate); ++i) sum += x[i] * x[i];
+            return sum;
+        };
+        return 10.0 * std::log10(power(strings) / power(melody));
+    };
+    const double calm = below(4.0, 48.0), growing = below(52.0, 64.0), climax = below(64.0, 74.0), after = below(76.0, 90.0);
+    check(std::max({calm, growing, climax}) < -3.0 && after < -2.0 && std::min({calm, growing, climax, after}) > -12.0, "Pieza: la cuerda, por debajo del clarinete tambien en el climax",
+          text("%.1f, %.1f, %.1f y %.1f dB(A)", calm, growing, climax, after));
 
     // Escrita quiere decir escrita: ni la semilla ni la forma del trazo la cambian.
     const auto plain = play_part(scene, 3, 0.0, 24.0);

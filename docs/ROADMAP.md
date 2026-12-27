@@ -164,7 +164,7 @@ Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cer
 
 #### Slice 16a — Rehacer
 
-**Implementado, pendiente de probar con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
+**Completado y probado con la Wacom.** Cómo ha quedado, en `CLAUDE.md`.
 
 - **Decidido:** simétrico a Deshacer, para trazos, goma, matices, paisaje y papelera. Botón junto a Deshacer, Ctrl+Y y Ctrl+Mayús+Z.
 - **Decidido:** la pila se vacía cuando algo nuevo entra en el historial o al cambiar de obra; no con un roce descartado, una goma que no encuentra nada, empujar, los niveles, el fondo o el bioma.
@@ -205,7 +205,7 @@ Que dibujar sea más cómodo, sin cambiar cómo suena lo que ya hay. Diseño cer
 
 #### La goma de los trazos, igual en cada repetición
 
-**Completado.** Lo que se llevaba la goma en un trazo musical dependía del ritmo de los fotogramas, porque el ancho junto a un corte se rehacía una vez por fotograma. Ahora se mide antes de cada toque.
+**Completado y probado con la Wacom.** Lo que se llevaba la goma en un trazo musical dependía del ritmo de los fotogramas, porque el ancho junto a un corte se rehacía una vez por fotograma. Ahora se mide antes de cada toque.
 - **Decidido:** `DRAWING_VERSION` sube a 2. Una cinta anterior puede repetirse con algún corte un punto (8 px) distinto; abrir la obra no cambia nada.
 
 ### Slice 17 — «La gran ola», obra de prueba
@@ -216,20 +216,22 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
 - **Decidido:** dos piezas separadas.
   - **Datos musicales:** una lista de eventos tipo MIDI, con tiempo, nota, duración, velocidad y acorde activo. No saben nada del dibujo.
   - **Traductor:** convierte esos eventos en trazos. El mismo formato servirá después para dibujar con MIDI.
-- **17a, completado como base técnica:** los datos y el motor (`CLAUDE.md`). Escuchado: afinación, cromatismos y estructura, bien; el arreglo no convence.
+- **17a, completado y aprobado de oído:** los datos, el motor y el arreglo (`CLAUDE.md`).
   - **Decidido:** la conversión a relativas al acorde se hace en el hilo de control, al preparar la escena.
   - **Fuente:** Mutopia n.º 921 (edición Peters de Scholtz, 1900), dominio público. El `.mid` no se versiona; el `.chroma-piece`, sí. Para rehacerlo hay que volver a bajarlo: `https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-4a/Chop-28-4a.mid`.
   - **Lo que no recoge del MIDI:** los cambios de tempo (un tempo por escena) y los reguladores dentro de una nota.
-- **Antes del 17b, replantear el arreglo de Chopin para esta orquesta:** lo primero de la próxima sesión, y se aprueba de oído antes de dibujar nada.
-  - **Por qué:** copiar a viola y cello las 500 corcheas del piano, y sin rubato, no funciona. Enteras suenan a órgano y se pierde el pulso; al 70 %, a acordeón que bombea, mecánico y áspero en el clímax. No es cuestión del porcentaje de `--detach` ni del motor. Lo que mejor suena son los acordes largos del final.
-  - **Decidido:** viola y cello dejan de repetir corcheas.
-  - **A probar:** acordes suaves sostenidos en la cuerda, con el pulso en arpa o celesta; o cuerda sostenida, más baja, debajo del clarinete.
-  - **A tener en cuenta:** en el clímax (1:20-1:28), viola y cello juntos quedaban de 2 a 3 dB por encima del clarinete. Hoy `import_piece.py` solo escribe cello, viola y clarinete; el formato y el motor ya admiten notas de arpa y celesta.
+  - **Decidido, el arreglo:** clarinete, viola y cello escritos, con la cuerda en notas largas y el clarinete por delante también en el clímax. Arpa y celesta quedan libres. Se comparó con otro que llevaba el pulso de las corcheas en el arpa.
+  - **Descartado:** repetir en viola y cello las 500 corcheas del piano. Enteras sonaban a órgano; al 70 %, a acordeón.
 - **17b, sin empezar:** el puente, el traductor y el dibujo.
   - El puente tiene que entregar las notas de la pieza, y la obra guardada (`work.gd`), conservarlas.
   - Al reproducirla en el cuaderno, saltarse los 3,75 s de silencio del principio (los 3 primeros beats, antes de la anacrusa). Solo la primera vez: al volver de la B a la A forman parte del compás, y sobre ellos resuena el último acorde.
   - Un instrumento con parte escrita solo puede tener una capa: dos tocarían lo mismo a la vez (`layer_pool.gd`).
   - El traductor convierte las notas en trazos, y un script pinta con ellos la estampa.
+  - **Decidido, arpa y celesta contenidas:** en la prueba, la celesta desde el segundo 0 sonaba a caja de música, y el preludio es sombrío. En la obra los trazos se acumulan sin borrarse, así que arpa y celesta entran más tarde y con contención, para conservar el arranque oscuro. La celesta, suave y esporádica: por ejemplo, como espuma de la ola o en pasajes concretos.
+  - **De partida:** con su nivel normal, el arpa improvisando tapaba al clarinete; en la prueba aprobada iba a 0,5 en «Equilibrio».
+- **Decidido, dos modelos para el cuaderno histórico:**
+  - **Partitura literal:** «La gran ola» con Chopin. Las notas están escritas y modulan las curvas guía del dibujo.
+  - **Generativo:** otras obras, como Van Gogh con Beethoven, podrán ir sin partitura. La posición real de los trazos en el cuadro decide lo que suena sobre los acordes de la obra.
 - **Si convence, para las demás (propuesta, sin decidir):** «La noche estrellada» con el Claro de luna de Beethoven, los nenúfares de Monet con el preludio en do de Bach, y un jardín con el canon de Pachelbel. Irían en la última hoja del cuaderno, con su autor en lugar del día, sin poder arrancarse, y pintar encima guardaría una copia.
 
 ## Futuro, a discutir

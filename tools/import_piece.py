@@ -1,7 +1,7 @@
 """Convierte una obra en MIDI en una pieza de Chroma Orchestra: sus notas, una a una, y el acorde que suena en cada momento.
 
 Uso: python tools/import_piece.py obra.mid --out godot/pieces/obra.chroma-piece --name "Preludio" --key E:min
-         --melody 1 --accompaniment 2 [--sections 13,13] [--tempo 48] [--detach 0.7] [--source "de dónde sale"]
+         --melody 1 --accompaniment 2 [--sections 13,13] [--tempo 48] [--sustain] [--source "de dónde sale"]
 
 A diferencia de import_progressions.py, lo que se importa se toca tal como está escrito; nadie improvisa encima. Solo vale
 para música libre de derechos: a diferencia de los *.chroma-scene, las piezas sí se versionan.
@@ -9,8 +9,8 @@ para música libre de derechos: a diferencia de los *.chroma-scene, las piezas s
 Reparto: la voz de arriba de la pista de la melodía es el clarinete; la de abajo del acompañamiento, el cello, que
 toca en divisi lo que la viola no alcanza; y lo que quede en medio, la viola. Arpa y celesta no tienen parte: improvisan sobre los acordes, como en cualquier escena.
 
-Ninguna nota se cambia de altura ni de sitio; con --detach, las corcheas pegadas del acompañamiento se acortan (un arco las
-funde en un colchón; un piano, no). Las que no están en su acorde (apoyaturas, notas de paso) se guardan igual, y solo se avisa de
+Ninguna nota se cambia de altura. Con --sustain, las corcheas repetidas del acompañamiento, que son de piano, se funden en
+notas largas de arco, más suaves que la melodía; sin él, cada una queda en su sitio y con su duración. Las que no están en su acorde (apoyaturas, notas de paso) se guardan igual, y solo se avisa de
 cuántas son. Las que su instrumento no alcanza se quitan si la misma nota suena a la vez una o más octavas por encima, y
 se dice cuáles; si no, la pieza no se importa. La anacrusa ocupa un compás entero, con el silencio que tenga delante.
 
@@ -41,6 +41,9 @@ BAR = 4  # Negras. El motor solo cuenta así
 MAX_CHORDS, MAX_NOTES, MAX_BARS = 48, 256, 16  # Por sección; las notas, por instrumento. Los de dsp_core
 MAX_FILE_BYTES = 1 << 20
 RANGES = {"cello": (35, 76), "viola": (48, 88), "clarinet": (50, 91)}  # Lo que saben tocar las voces de dsp_core
+# Con --sustain: cuánta fuerza del piano llega a la cuerda y su techo, para que la melodía mande también en el clímax; lo que
+# conservan los acordes que ya eran largos, y las voces de la viola. Aprobado de oído con el preludio de Chopin.
+STRING_SHARE, STRING_CEILING, LONG_SHARE, VIOLA_VOICES = 0.54, 32, 0.65, 3
 MOST_VOICES = {"cello": 3, "viola": 6}  # El clarinete toca una: si se pisan dos (un mordente), la nueva suelta a la otra
 NOTE_NAMES = ("Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "Sib", "Si")
 LETTERS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -149,6 +152,11 @@ def split_voices(melody, accompaniment):
             parts["cello"].append(below.pop(0))
         for note in above + below:
             parts["viola" if note.midi >= RANGES["viola"][0] else "cello"].append(note)
+    check_parts(parts)
+    return parts, dropped
+
+
+def check_parts(parts):
     for name, notes in parts.items():
         notes.sort()
         low, high = RANGES[name]
@@ -157,20 +165,58 @@ def split_voices(melody, accompaniment):
                 raise ImportProblem(f"{pitch_name(note.midi)}, en el beat {number(note.beat)}, no cabe en {name}")
         if most_together(notes) > MOST_VOICES.get(name, len(notes)):
             raise ImportProblem(f"{name} tendría que tocar {most_together(notes)} notas a la vez")
-    return parts, dropped
 
 
-def detach(parts, share):
-    """(partes, cuántas acorta). Las corcheas del acompañamiento que acaban justo donde ataca otra se sueltan antes: el arco
-    respira y se oye el pulso. Ni la melodía ni las notas largas cambian, y todas las voces de un acorde se sueltan a la vez."""
-    hand = parts["cello"] + parts["viola"]
-    attacks, shorter = {note.beat for note in hand}, 0
+def sustain(parts, chords):
+    """(partes, octavas dobladas que se quitan). Las corcheas de cada acorde, fundidas en una nota larga: de un acorde a otro
+    solo se mueve la voz que cambia, y el arco se renueva en cada compás, que es donde la cuerda puede crecer."""
+    hand = sorted(parts["cello"] + parts["viola"])
+    spans = []
+    for chord in chords:
+        start, end = chord.beat, chord.beat + chord.beats
+        while start < end:
+            stop = min(end, (start // BAR + 1) * BAR)
+            spans.append((start, stop))
+            start = stop
+    drawn, tied, doubled = {"cello": [], "viola": []}, {}, []
+    for start, end in spans:
+        inside = [note for note in hand if start <= note.beat < end]
+        voices = {}  # altura -> sus notas; las que atacan a medio acorde entran cuando les toca y duran hasta el final
+        for note in inside:
+            voices.setdefault(note.midi, []).append(note)
+        end = min(end, max((note.beat + note.beats for note in inside), default=end))
+        pitches = sorted(voices)
+        high = [midi for midi in pitches[1:] if midi >= RANGES["viola"][0]]
+        for midi in reversed(high[:]):  # La octava de arriba se acerca a la melodía
+            if len(high) > VIOLA_VOICES and midi - 12 in high:
+                high.remove(midi)
+                doubled.append(voices[midi][0])
+        now = {}
+        for midi in pitches:
+            name = "viola" if midi in high else "cello"
+            if voices[midi][0] in doubled:
+                continue
+            first, velocities = voices[midi][0].beat, [note.velocity for note in voices[midi]]
+            long = [note for note in voices[midi] if note.beats > GRID]
+            until = long[-1].beat + long[-1].beats if long else end
+            bow = tied.get((name, midi))
+            if bow and bow["until"] == first and first % BAR and not long:
+                bow["until"] = until
+                bow["velocities"] += velocities
+            else:
+                bow = {"midi": midi, "from": first, "until": until, "velocities": velocities, "long": bool(long)}
+                drawn[name].append(bow)
+            now[name, midi] = bow
+        tied = now
     changed = dict(parts)
-    for name in ("cello", "viola"):
-        changed[name] = [note._replace(beats=note.beats * share) if note.beats <= GRID and note.beat + note.beats in attacks else note
-                         for note in parts[name]]
-        shorter += sum(new != old for new, old in zip(changed[name], parts[name]))
-    return changed, shorter
+    for name, bows in drawn.items():
+        changed[name] = sorted(Note(bow["from"], bow["until"] - bow["from"], bow["midi"], bow_velocity(bow)) for bow in bows)
+    return changed, doubled
+
+
+def bow_velocity(bow):
+    mean = sum(bow["velocities"]) / len(bow["velocities"])
+    return max(1, round(LONG_SHARE * mean) if bow["long"] else min(STRING_CEILING, round(STRING_SHARE * mean)))
 
 
 def most_together(notes):
@@ -248,7 +294,7 @@ def strangers(section):
 # --- Todo junto -------------------------------------------------------------------------
 
 
-def convert(path, melody_track, accompaniment_track, bars=None, tempo=None, share=None):
+def convert(path, melody_track, accompaniment_track, bars=None, tempo=None, sustained=False):
     if path.stat().st_size > MAX_FILE_BYTES:
         raise ImportProblem("archivo demasiado grande")
     midi = mido.MidiFile(path)
@@ -268,9 +314,6 @@ def convert(path, melody_track, accompaniment_track, bars=None, tempo=None, shar
     parts, dropped = split_voices(melody, accompaniment)
     for note in dropped:
         report.append(f"sin {pitch_name(note.midi)} en el beat {number(note.beat)}: queda su octava, más arriba")
-    if share is not None:
-        parts, shorter = detach(parts, Fraction(share).limit_denominator(1000))
-        report.append(f"{shorter} corcheas del acompañamiento, al {share:.0%} de su duración")
     last = max(note.beat for note in melody + accompaniment)
     total = int(last // BAR) + 1
     bars = bars or [total]
@@ -283,8 +326,15 @@ def convert(path, melody_track, accompaniment_track, bars=None, tempo=None, shar
         end = start + BAR * length
         chords = read_chords(melody, accompaniment, Fraction(start), Fraction(end))
         own = {name: [note._replace(beat=note.beat - start) for note in notes if start <= note.beat < end] for name, notes in parts.items()}
+        letter = "AB"[len(sections)]
+        if sustained:
+            before = len(own["cello"]) + len(own["viola"])
+            own, doubled = sustain(own, chords)
+            check_parts(own)
+            report.append(f"sección {letter}: {before} notas del acompañamiento, fundidas en {len(own['cello']) + len(own['viola'])}")
+            for note in doubled:
+                report.append(f"sección {letter}: sin {pitch_name(note.midi)} en el beat {number(note.beat)}: queda su octava, más abajo")
         sections.append(Section(chords, own))
-        letter = "AB"[len(sections) - 1]
         if len(chords) > MAX_CHORDS:
             raise ImportProblem(f"sección {letter}: {len(chords)} acordes; caben {MAX_CHORDS}")
         for name, notes in own.items():
@@ -311,18 +361,11 @@ def read_key(text):
     return kind, [(tonic + step) % 12 for step in SCALES[kind]]
 
 
-def share_of(text):
-    value = float(text)
-    if not 0.1 <= value <= 1:
-        raise argparse.ArgumentTypeError("entre 0.1 y 1")
-    return value
-
-
-def write_piece(piece, name, key, source="", share=None):
+def write_piece(piece, name, key, source="", sustained=False):
     kind, pitches = read_key(key)
     lines = ["chroma-piece 1"] + ([f"# {source}"] if source else []) + ["# Escrita por tools/import_piece.py"]
-    if share is not None:
-        lines.append(f"# Las corcheas seguidas del acompañamiento, al {share:.0%} de lo que dice el original (--detach {share:g})")
+    if sustained:
+        lines.append("# Las corcheas repetidas del acompañamiento, fundidas en notas largas y más suaves (--sustain)")
     lines += [f"name {name}", f"mode {'CMajor' if kind == 'maj' else 'AMinor'}", "key " + " ".join(map(str, pitches)),
               f"tempo {number(piece.tempo)}", f"meter {piece.meter[0]} {piece.meter[1]}"]
     if len(piece.sections) == 2:
@@ -346,12 +389,12 @@ def main(arguments=None):
     parser.add_argument("--accompaniment", type=int, required=True)
     parser.add_argument("--sections", type=lambda text: [int(bars) for bars in text.split(",")], help="compases de A y de B: 13,13")
     parser.add_argument("--tempo", type=float, help="negras por minuto; si falta, el del archivo")
-    parser.add_argument("--detach", type=share_of, help="cuánto duran las corcheas seguidas del acompañamiento: 0.7; si falta, enteras")
+    parser.add_argument("--sustain", action="store_true", help="funde las corcheas repetidas del acompañamiento en notas largas, más suaves")
     parser.add_argument("--source", default="", help="una línea: la edición, la licencia y la dirección")
     options = parser.parse_args(arguments)
     try:
-        piece = convert(options.midi, options.melody, options.accompaniment, options.sections, options.tempo, options.detach)
-        text = write_piece(piece, options.name, options.key, options.source, options.detach)
+        piece = convert(options.midi, options.melody, options.accompaniment, options.sections, options.tempo, options.sustain)
+        text = write_piece(piece, options.name, options.key, options.source, options.sustain)
     except (ImportProblem, OSError, EOFError, ValueError) as problem:
         print(f"{options.midi.name}: {problem}", file=sys.stderr)
         return 1

@@ -78,17 +78,42 @@ class PieceTest(unittest.TestCase):
         piece = self.convert([(0, 2, 69, 127), (2, 2, 71, 127)], chords(0, 1), controls=[(0, 64), (2, 100)])
         self.assertEqual([note.velocity for note in piece.sections[0].parts["clarinet"]], [64, 100])
 
-    def test_detach(self):
-        melody = [(0, 0.5, 69, 90), (0.5, 0.5, 69, 90), (1, 7, 71, 90)]
-        accompaniment = chords(0, 1) + [(4, 2, 45, 60), (4, 2, 52, 60), (6, 0.5, 45, 60), (6, 0.5, 52, 60)]  # Tras la última, silencio
-        whole, short = (self.convert(melody, accompaniment, share=share).sections[0] for share in (None, 0.7))
-        self.assertEqual(short.parts["clarinet"], whole.parts["clarinet"])
-        self.assertEqual(short.chords, whole.chords)
+    def sustained(self, melody, accompaniment, **options):
+        piece = self.convert(melody, accompaniment, sustained=True, **options)
+        return piece, [{name: [(float(n.beat), float(n.beats), n.midi) for n in section.parts[name]] for name in ("cello", "viola")} for section in piece.sections]
+
+    def test_sustain(self):
+        # Am, Am con Sol en medio y otra vez Am en el compás siguiente: solo se mueve una voz, y el arco se renueva en el compás.
+        eighths = [(0.5 * i, 0.5, midi, 60) for i in range(16) for midi in (45, 55 if 4 <= i < 8 else 57, 60)]
+        melody = [(0, 4, 69, 90), (4, 4, 71, 90)]
+        plain, (piece, (parts,)) = self.convert(melody, eighths), self.sustained(melody, eighths)
+        self.assertEqual(parts["cello"], [(0, 4, 45), (4, 4, 45)])
+        self.assertEqual(parts["viola"], [(0, 2, 57), (0, 4, 60), (2, 2, 55), (4, 4, 57), (4, 4, 60)])
+        self.assertEqual(piece.sections[0].parts["clarinet"], plain.sections[0].parts["clarinet"])
+        self.assertEqual(piece.sections[0].chords, plain.sections[0].chords)
+        # Nada cruza de una sección a otra.
+        _, sections = self.sustained(melody, eighths, bars=[1, 1])
+        self.assertEqual([section["cello"] for section in sections], [[(0, 4, 45)], [(0, 4, 45)]])
+
+    def test_sustain_rests(self):
+        # Un bajo a solo y detrás su acorde; un silencio, que se respeta, y un acorde que ya era largo.
+        song = [(0, 0.5, 45, 60)] + [(0.5 * i, 0.5, midi, 60) for i in (1, 2, 3) for midi in (52, 57)] + [(4, 3, midi, 60) for midi in (45, 52, 57)]
+        _, (parts,) = self.sustained([(0, 8, 69, 90)], song)
+        self.assertEqual(parts["cello"], [(0, 2, 45), (4, 3, 45)])
+        self.assertEqual(parts["viola"], [(0.5, 1.5, 52), (0.5, 1.5, 57), (4, 3, 52), (4, 3, 57)])
+
+    def test_sustain_octaves(self):
+        # Cinco notas: la viola se queda en tres voces y pierde la octava doblada de arriba. El bajo doblado se queda.
+        piece, (parts,) = self.sustained([(0, 4, 76, 90)], chords(0, 1, (35, 47, 57, 60, 66, 69)))
+        self.assertEqual(parts, {"cello": [(0, 4, 35), (0, 4, 47)], "viola": [(0, 4, 57), (0, 4, 60), (0, 4, 66)]})
+        self.assertTrue(any("sin La4 en el beat 0" in line for line in piece.report), piece.report)
+
+    def test_sustain_dynamics(self):
+        # La cuerda crece de compás en compás, siempre por debajo de la melodía y con un techo; los acordes largos bajan menos.
+        song = chords(0, 1, velocity=40) + chords(4, 1, velocity=50) + chords(8, 1, velocity=110) + [(12, 4, midi, 60) for midi in (45, 52, 57)]
+        piece, _ = self.sustained([(0, 16, 69, 60)], song)
         for name in ("cello", "viola"):
-            before, after = whole.parts[name], short.parts[name]
-            self.assertEqual([note._replace(beats=0) for note in after], [note._replace(beats=0) for note in before])
-            self.assertEqual({float(note.beats) for note in after if note.beat < 4}, {0.35})
-            self.assertEqual([float(note.beats) for note in after if note.beat >= 4], [2, 0.5])
+            self.assertEqual(sorted({(float(n.beat), n.velocity) for n in piece.sections[0].parts[name]}), [(0, 22), (4, 27), (8, 32), (12, 39)])
 
     def test_upbeat(self):
         # Una negra antes del compás 1: queda al final de un compás propio, y el acorde de detrás lo cubre.

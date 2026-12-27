@@ -333,7 +333,7 @@ Solo Godot. Donde contradiga a los Slices 10 y 14a (volver con el dibujo a media
 - **Tests en silencio (`tests/quiet.gd`):** el puente de verdad sale siempre de ahí, callado desde antes de abrir el dispositivo; nunca crearlo a mano ni devolverle el sonido. `audio_bridge_check.gd` falla si algún test de la carpeta se lo salta. Vale también para los scripts de usar y tirar.
 - **No tocar sin pedirlo:** el lienzo nuevo desde la portada y el sitio de las etiquetas están validados con la Wacom.
 
-## Slice 16a, implementado («Rehacer»), pendiente de probar con la Wacom
+## Slice 16a, completado («Rehacer»), probado con la Wacom
 Solo Godot. Primera tanda del Slice 16.
 - **Pila (`undone` en `painting.gd`):** los mismos objetos del historial, con lo que hace falta para devolverlos. Un trazo o una forma va en una `Erasure`, así que vuelve por `_restore()`; las pasadas de goma y de matices guardan también cómo quedó cada trazo.
 - **Mientras espera:** no suena ni ocupa capa; Deshacer la apaga en el motor (`remove_stroke`) si era su último trazo. Solo queda un nodo oculto.
@@ -362,21 +362,23 @@ Solo Godot. Donde contradiga a los Slices 10 y 11 (cinco herramientas de paisaje
 - **Tests:** grupos `grosor` y `grafito`; puntas y Grafito van también en la pieza de `cinta`, `obras` y `rehacer`.
 - **No tocar sin pedirlo:** los anchos de las tres puntas, el tacto y el tinte del Grafito y la goma sobre el paisaje están validados con la Wacom.
 
-## Slice 17a, completado («Piezas escritas») como base técnica
-Solo `dsp_core` y `tools/`: el preludio op. 28 n.º 4 de Chopin suena nota a nota. El lienzo aún no lo usa (Slice 17b). El arreglo, con las corcheas del piano en viola y cello, no convence de oído y hay que rehacerlo antes del 17b (`docs/ROADMAP.md`): no tomar `chopin_op28_4.chroma-piece` por aprobado.
+## Slice 17a, completado («Piezas escritas»), aprobado de oído con A/B
+Solo `dsp_core` y `tools/`: el preludio op. 28 n.º 4 de Chopin suena escrito, con la melodía nota a nota. El lienzo aún no lo usa (Slice 17b).
 - **Archivo (`.chroma-piece`):** una escena con `tempo`, `meter`, `key` y sus notas (`note <papel> <beat> <beats> <midi> <velocidad>`). Lo lee `parse_scene()`, y el formato está en `scene_file.cpp`. Solo compases de cuatro negras. A diferencia de las escenas del pack, se versiona (`godot/pieces/`): solo música libre de derechos, con su procedencia en un comentario.
-- **Importador:** `python tools/import_piece.py <midi> --out … --name … --key E:min --melody 1 --accompaniment 2 --sections 13,13 --detach 0.7 --source …`. Deduce los acordes del acompañamiento y nunca cambia una nota: de las ajenas a su acorde solo avisa. Una que ni el cello alcance se quita solo si suena también una octava más arriba, y lo dice. Los matices salen de la velocidad y del CC7.
-- **Articulación (`--detach 0.7`):** las corcheas seguidas del acompañamiento duran el 70 % de lo escrito. En el MIDI van pegadas (es piano) y con arco sonaban a órgano, sin pulso; así, a acordeón: tampoco vale. La melodía, las notas largas y los acordes no cambian; sin la opción, todo queda entero.
+- **Importador:** `python tools/import_piece.py <midi> --out … --name … --key E:min --melody 1 --accompaniment 2 --sections 13,13 --sustain --source …`. Deduce los acordes del acompañamiento y nunca cambia una nota de altura: de las ajenas a su acorde solo avisa. Una que ni el cello alcance se quita solo si suena también una octava más arriba, y lo dice. Los matices salen de la velocidad y del CC7.
+- **Cuerdas largas (`--sustain`, `sustain()`):** funde las corcheas repetidas del acompañamiento, que con arco sonaban a órgano o a acordeón. Entre acordes solo se mueve la voz que cambia; el arco se renueva en cada compás, y así crece la cuerda. Los silencios y los acordes largos se conservan. Si la viola pasa de 3 voces, pierde la octava doblada de arriba. Sin la opción, todas las notas quedan como en el MIDI.
+- **Equilibrio:** la cuerda toca al 54 % de la fuerza del piano, con un techo de 32, y los acordes largos, al 65 %. Queda de 3 a 7 dB(A) por debajo del clarinete, también en el clímax; en los acordes finales manda ella. Lo vigila el grupo `pieza`.
 - **Reparto:** clarinete, la melodía; cello, la voz grave (en *divisi* si la viola no baja); viola, el resto, a 2 o 3 voces.
 - **De absolutas a relativas (`piece.cpp`, `relate_note()`):** exacto al semitono: nota del acorde, paso de su escala o paso más `alteration`. Las absolutas solo existen en el archivo y en el hilo de control. Lo que no cabe en su instrumento se rechaza; no se mueve de octava.
 - **Papel escrito (`Scene::written`):** toca su parte sin respiración: ni la semilla ni el gesto la cambian. La goma sí la calla y, al salir del hueco, lo sostenido vuelve en rampa. Una capa que nace en un silencio espera. Los papeles sin parte (arpa y celesta) improvisan sobre los acordes. Con partes escritas no actúa el arco (`arc.h`).
 - **Límites:** 256 notas por patrón y 48 acordes por sección (antes, 128 y 16); una `Scene` ocupa 111 KB y copiarla cuesta unos 5 µs. El cello baja hasta Si1 (antes, Do2).
 - **Celesta:** si un acorde no le cabe a tres notas sin rozarse, toca una menos; antes se rechazaba la escena.
 - **Sin partes escritas:** idéntico bit a bit; `kSoundVersion` no cambia.
-- **Tests:** grupo `pieza` de `dsp_test` (escribe el render) y `python tools/test_import_piece.py`.
+- **Tests:** grupo `pieza` de `dsp_test` (escribe el render, solo con clarinete, viola y cello) y `python tools/test_import_piece.py`.
+- **No tocar sin pedirlo:** el arreglo de `chopin_op28_4.chroma-piece` y su equilibrio están aprobados de oído.
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 17b («La gran ola»):** la obra de prueba, pintada por script a partir de la pieza del 17a. Antes, otro arreglo de Chopin para esta orquesta.
+- **Slice 17b («La gran ola»):** la obra de prueba, pintada por script a partir de la pieza del 17a, con arpa y celesta contenidas.
 - **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.
