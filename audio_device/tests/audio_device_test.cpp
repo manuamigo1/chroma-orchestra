@@ -620,6 +620,7 @@ void test_replay() {
 
 void test_live(AudioBackend backend) {
     AudioDevice audio;
+    audio.set_muted(true); // Antes de abrir: por la salida real no sale nada
     if (!audio.start(backend)) {
         std::printf("       %s\n", audio.last_error().c_str());
         check(false, "Dispositivo: abre");

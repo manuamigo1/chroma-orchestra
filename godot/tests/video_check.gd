@@ -4,6 +4,7 @@ extends SceneTree
 ## godot --path godot --script res://tests/video_check.gd -- --out=<vídeo.mp4> [--shots=<carpeta>]
 ## Deja al lado un .txt con lo que se dibujó, para `video_writer_test ver <vídeo> <texto>`.
 
+const Quiet := preload("res://tests/quiet.gd")
 const Replay := preload("res://scripts/replay.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Film := preload("res://scripts/film.gd")
@@ -61,7 +62,7 @@ func _open_app() -> void:
 	var memory := folder + ".cfg"
 	DirAccess.make_dir_absolute(folder)
 	FileAccess.open(folder.path_join("una.chroma-scene"), FileAccess.WRITE).store_string(SCENE)
-	_canvas = load("res://scenes/main_canvas.tscn").instantiate()
+	_canvas = Quiet.canvas()
 	_canvas.scenes_folder = folder
 	_canvas.memory_path = memory
 	_canvas.works_folder = "" # Nunca la del usuario
@@ -71,8 +72,6 @@ func _open_app() -> void:
 	DirAccess.remove_absolute(folder.path_join("una.chroma-scene"))
 	DirAccess.remove_absolute(folder)
 	_audio = _canvas.get_node("AudioBridge")
-	_audio.set_muted(true)
-	_canvas._muted = true
 	_check(_canvas._biomes.size() == 6 and _canvas._biomes[5].title == "Folk", "La escena de la prueba se carga")
 	_canvas._on_biome_chosen(_canvas._biomes[5]) # Con el lienzo vacío entra sin sonar
 	await _seconds(0.6)

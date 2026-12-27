@@ -1,6 +1,8 @@
 extends SceneTree
-## Comprobación automática y silenciosa del puente contra el dispositivo real.
+## Comprobación automática del puente contra el dispositivo real, siempre en silencio (quiet.gd).
 ## godot --headless --path godot --script res://tests/audio_bridge_check.gd
+
+const Quiet := preload("res://tests/quiet.gd")
 
 var _failures := 0
 
@@ -8,6 +10,7 @@ var _failures := 0
 func _initialize() -> void:
 	_check(ProjectSettings.get_setting("audio/driver/driver") == "Dummy", "Driver de Godot: Dummy")
 	_check(ClassDB.class_exists("AudioBridge"), "AudioBridge registrada")
+	_check(Quiet.loud_tests().is_empty(), "Ningun test puede sonar por los altavoces %s" % [Quiet.loud_tests()])
 	if _failures == 0:
 		await _check_bridge()
 	print("TODO CORRECTO" if _failures == 0 else "HAY FALLOS")
@@ -16,7 +19,7 @@ func _initialize() -> void:
 
 func _check_bridge() -> void:
 	# Sin tipo estático: así el script compila aunque falte la extensión.
-	var audio: Node = ClassDB.instantiate("AudioBridge")
+	var audio: Node = Quiet.bridge()
 	root.add_child(audio)
 	_check(audio.start_audio(), "start_audio")
 	var layer: int = audio.add_demo_stroke()
@@ -33,7 +36,7 @@ func _check_bridge() -> void:
 		audio.set_layer_pan(id, 0.0, id / 11.0)
 		audio.update_layer_modulation(id, 0.5, 0.5, 0.0, 0.5, 0.5) # Expresión 0: no suena
 	audio.set_layer_sends(0, 1.0, 0.5, 0.2) # Sobre una capa callada
-	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, casi inaudible
+	audio.update_layer_modulation(1, 0.5, 0.0, 0.02, 0.0, 0.0) # Salvo la viola, muy floja
 
 	await create_timer(0.2).timeout
 	_check(audio.get_clock_beat() == 0.0, "En Stop el reloj no avanza")
@@ -75,7 +78,6 @@ func _check_bridge() -> void:
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
 func _check_all_back(audio: Node) -> void:
-	audio.set_muted(true) # Los niveles se miden igual
 	for id in 12:
 		audio.remove_stroke(id)
 	var back := true
@@ -98,7 +100,6 @@ func _check_all_back(audio: Node) -> void:
 	_check(faint > 0.001, "  y las doce vuelven a sonar (la mas floja, %.4f)" % faint)
 	for id in 12:
 		audio.update_layer_modulation(id, 0.5, 0.0, 0.0, 0.0, 0.0)
-	audio.set_muted(false)
 
 
 func _check_scenes(audio: Node) -> void:
@@ -135,8 +136,6 @@ func _check_scenes(audio: Node) -> void:
 		await process_frame
 	var late: float = audio.get_clock_beat() - bar
 	_check(audio.get_active_scene() == 5 and late >= 0.0 and late < 0.25, "Entra en la frontera de compás (+%.2f beats)" % late)
-	audio.set_muted(true) # Existe y no para nada
-	audio.set_muted(false)
 	audio.set_playing(false)
 	audio.set_scene(2)
 	await create_timer(0.1).timeout
@@ -171,7 +170,7 @@ func _check_sections(audio: Node) -> void:
 
 ## Un .wav de verdad, con la música en marcha y el altavoz en silencio.
 func _check_export() -> void:
-	var audio: Node = ClassDB.instantiate("AudioBridge")
+	var audio: Node = Quiet.bridge()
 	root.add_child(audio)
 	audio.start_audio()
 	var folder := OS.get_temp_dir().path_join("chroma_puente_%d" % OS.get_process_id())
@@ -179,7 +178,6 @@ func _check_export() -> void:
 	var path := folder.path_join("canción.wav")
 	_check(not audio.start_export(path), "Sin trazos no hay nada que exportar")
 	audio.set_scene(1)
-	audio.set_muted(true)
 	for role in 5:
 		audio.add_stroke(role, role, 0.4 * role - 0.8)
 		audio.update_layer_modulation(role, 0.6, 0.35, 0.55, 0.0, 0.0)
@@ -223,10 +221,9 @@ func _check_export() -> void:
 
 ## Una pieza escrita paso a paso, como hace la repetición: se oye en lugar del motor, se recorre y se guarda en vídeo.
 func _check_replay() -> void:
-	var audio: Node = ClassDB.instantiate("AudioBridge")
+	var audio: Node = Quiet.bridge()
 	root.add_child(audio)
 	audio.start_audio()
-	audio.set_muted(true) # Ni la repetición ni el vídeo cuentan con el altavoz
 	audio.add_stroke(0, 1, 0.0)
 	audio.set_playing(true)
 	var short: Dictionary = audio.load_scene("chroma-scene 1\nname Corta\nmode CMajor\nbpm 120\nsection A\nchord 4 0 0 0 4 7\nsection B\nchord 4 5 5 5 9 0\nform A B")
