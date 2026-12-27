@@ -83,6 +83,7 @@ var role := 0 ## El instrumento, en el orden de role_layers.h
 var medium := 0 ## El material con el que se dibuja en papel
 var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
 var nib := Brushes.Nib.NORMAL ## La punta: solo cambia el ancho. Se pone antes de begin() o de remake()
+var is_free := false ## Pintado a mano en una pieza que hace callar a su instrumento a ratos: mientras exista, no calla
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa

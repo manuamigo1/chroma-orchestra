@@ -257,10 +257,9 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
   - **Celesta:** revisar o bajar ligeramente su presencia en la segunda entrada (~1:32 a 1:38, beats 76 a 81), donde queda un poco expuesta.
 - **17c, después de los retoques:** la última hoja del cuaderno, protegida: con su autor en lugar del día, sin poder arrancarse, y pintar encima guarda una copia. **Decidido:** se abre pintándose sola, en «Volver a ver».
   - **Lo que cambia en el sonido:** cada garra es ahora un trazo que se une al clarinete y le da su acento, así que en la B queda como mucho 0,6 dB más fuerte.
-- **Ajuste rápido tras el 17c, sin empezar: que las gotas suenen al momento.** Al pintar con Gotas (arpa o celesta) encima de «La gran ola», fuera de sus tramos `play` no suena nada hasta que la pieza llega a ellos, y parece un fallo de respuesta. Visto con la Wacom.
-  - **Qué hacer:** en cuanto se pinte con arpa o celesta sobre una copia, dejar de aplicar los tramos: con `Engine::set_cues(false)`, que ya existe y está probado, o con un desbloqueo por instrumento.
-  - **A decidir:** `set_cues(false)` libera a los dos a la vez y en toda la pieza, también a las gotas originales de la ola. Por instrumento, pintar con uno no cambia al otro.
-  - **Lo que falta:** `set_cues` no está en el puente. El cambio tiene que ir también en la cinta, la partitura, la obra guardada y «Guardar»; si no, repetida, reabierta o exportada sonaría distinta. La obra protegida conserva sus tramos.
+- **17d, completado y probado con la Wacom (2026-12-27): las gotas suenan al momento.** Antes, al pintar con arpa o celesta encima de «La gran ola» no sonaba nada hasta llegar a un tramo `play`. El resumen está en `CLAUDE.md`.
+  - **Decidido:** por instrumento, y deducido de una marca en el trazo (`free`). Si se borran o deshacen todos los marcados, vuelven los tramos.
+  - **Descartado, quitar las líneas `play` de la copia:** sería otra escena; cambiarla en marcha reinicia la pieza, y al repetirla las gotas originales sonarían libres desde el principio.
 - **Decidido, dos modelos para el cuaderno histórico:**
   - **Partitura literal:** «La gran ola» con Chopin. Las notas están escritas y modulan las curvas guía del dibujo.
   - **Generativo:** otras obras, como Van Gogh con Beethoven, podrán ir sin partitura. La posición real de los trazos en el cuadro decide lo que suena sobre los acordes de la obra.
@@ -278,6 +277,10 @@ Nada de esto está decidido. Se habla antes de planificarlo.
 
 - **Obras en ventanas de otro tamaño:** el lienzo mide lo que la ventana, y una obra se abre a su tamaño, pegada arriba a la izquierda. La ola (1152 x 648) ocupa dos tercios de una ventana de 1728 x 972; en una menor, se corta. Hay que decidir si todo lienzo pasa a tener un tamaño propio que se ajusta a la pantalla, o si solo se escala al abrir una obra. Conviene antes del hito móvil, donde cada pantalla es distinta.
 - **Otras herramientas:** mover trazos ya pintados.
+- **Romper simetrías con la goma (prioridad baja):** hoy, borrar en una copia borra lo mismo en todas, también con la simetría apagada. Visto con la Wacom.
+  - **Por qué:** las copias son un solo trazo, con unos solos puntos y una sola marca de borrado (`gone`).
+  - **Qué haría falta:** una marca por copia, o separar el trazo al borrarlo, y decidir qué pasa con la `phase_mask`, los matices, el empuje reflejado, Deshacer y el archivo.
+  - Las cintas ya grabadas se repetirían de otra manera: exige subir `DRAWING_VERSION` o marcar en cada pasada cómo borraba.
 - **Borrado parcial en Paisaje:** hoy la goma se lleva la forma entera. Que borre solo por donde pasa, como en los trazos, en el césped y en las formas con textura (mancha, cielo, colina y silueta). Visto con la Wacom.
   - El césped es lo más sencillo: ya guarda el pie y la punta de cada brizna, y bastaría con quitar las que toca.
   - Las demás son una máscara que el shader convierte en aguada: habría que restarle el paso de la goma, y decidir si el corte saca borde húmedo como el resto del contorno.

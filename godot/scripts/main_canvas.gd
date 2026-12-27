@@ -85,6 +85,7 @@ var _scene := 0 # La que suena
 var _section := 0 # Y su sección: 0 = A, 1 = B
 var _keeper := WorkKeeper.new()
 var _admiring := -1.0 # Lo que falta para que se pinte sola la obra de la app que se acaba de abrir; -1 si no toca
+var _cued := PackedInt32Array() # Los papeles que en esta escena solo tocan en sus tramos
 var _opening_scene := false # El motor aún no ha dicho que ya está en la escena de la obra que se ha abierto
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
@@ -700,7 +701,8 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	elif not _painting.is_drawing():
 		if began and _active_mode() == Mode.PAINT:
 			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, sample.pos, sample.pressure) if _on_land
-					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, sample.pos, sample.pressure)):
+					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, sample.pos, sample.pressure, randf(),
+							get_viewport_rect().get_center(), Brushes.role_of(_brush, _pigments[_brush]) in _cued)):
 				_toolbar.flash_count()
 			elif not _on_land:
 				_sound_first_touch()
@@ -893,6 +895,7 @@ func _ask_scene(id: int) -> void:
 func _follow_score() -> void:
 	var scene: Dictionary = _audio.get_scenes()[_scene]
 	_painting.pool.written = scene.get("written", PackedInt32Array())
+	_cued = scene.get("cued", PackedInt32Array())
 	tape.opening = scene.get("opening", 0.0)
 
 

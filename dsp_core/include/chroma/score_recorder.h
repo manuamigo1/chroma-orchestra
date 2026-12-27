@@ -25,6 +25,7 @@ public:
     bool set_mask(std::size_t layer, std::uint32_t mask); // Con 0, como remove_layer()
     LayerModulation* modulation(std::size_t layer) noexcept; // null si la capa no existe
     void set_level(Instrument instrument, float level);
+    void set_cues(int role, bool enabled);
 
     void advance(double seconds); // Antes anota las modulaciones que hayan cambiado
     void finish(double beats);    // La pieza dura esto, sin contar la cola

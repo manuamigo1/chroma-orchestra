@@ -40,9 +40,10 @@ struct ScoreEvent {
     struct SetMask { std::size_t layer; std::uint32_t mask; };
     struct Modulate { std::size_t layer; ModulationValues modulation; };
     struct SetLevel { Instrument instrument; float level; };
+    struct SetCues { int role; bool enabled; }; // Engine::set_cues()
 
     double beat = 0.0; // Del reloj maestro, desde el principio de la partitura
-    std::variant<SetScene, AddLayer, RemoveLayer, TouchLayer, SetGesture, SetMask, Modulate, SetLevel> action;
+    std::variant<SetScene, AddLayer, RemoveLayer, TouchLayer, SetGesture, SetMask, Modulate, SetLevel, SetCues> action;
 };
 
 struct Score {

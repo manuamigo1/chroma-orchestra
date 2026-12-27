@@ -149,6 +149,11 @@ void AudioBridge::set_instrument_level(int role, float level) {
     audio_->set_instrument_level(chroma::role_layer(role).instrument, level);
 }
 
+void AudioBridge::set_role_cues(int role, bool enabled) {
+    ERR_FAIL_INDEX_MSG(role, chroma::kRoleCount, "El instrumento no existe.");
+    ERR_FAIL_COND_MSG(!audio_->set_cues(role, enabled), "Cola de audio llena: orden descartada.");
+}
+
 std::int64_t AudioBridge::get_variation_seed() const { return audio_->variation_seed(); }
 
 void AudioBridge::set_variation_seed(std::int64_t seed) {
@@ -189,6 +194,11 @@ const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const c
         info["written"] = written;
         info["opening"] = chroma::opening_beat(scene);
     }
+    PackedInt32Array cued; // Los papeles que solo tocan en sus tramos
+    for (int role = 0; role < chroma::kRoleCount; ++role) {
+        if (scene.cues[static_cast<std::size_t>(role)].any()) cued.push_back(role);
+    }
+    if (!cued.is_empty()) info["cued"] = cued;
     const bool own = scenes_->size() < static_cast<std::size_t>(chroma::kOwnSceneCount);
     scenes_->push_back({scene, info, own ? String() : String::utf8(chroma::write_scene(spec).c_str()), list_notes(spec, scene)});
     return scenes_->back().info;
@@ -342,6 +352,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &AudioBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("set_instrument_level", "role", "level"), &AudioBridge::set_instrument_level);
+    ClassDB::bind_method(D_METHOD("set_role_cues", "role", "enabled"), &AudioBridge::set_role_cues);
     ClassDB::bind_method(D_METHOD("start_export", "path"), &AudioBridge::start_export);
     ClassDB::bind_method(D_METHOD("start_score_export", "score", "path"), &AudioBridge::start_score_export);
     ClassDB::bind_method(D_METHOD("cancel_export"), &AudioBridge::cancel_export);

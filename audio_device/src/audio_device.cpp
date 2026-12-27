@@ -23,16 +23,17 @@ constexpr double kFadeOutSeconds = 0.005;
 constexpr double kMuteSeconds = 0.03;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene, SetSeed };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene, SetSeed, SetCues };
 
 struct Command {
     CommandType type = CommandType::Stop;
-    std::uint8_t layer = 0;
+    std::uint8_t layer = 0; // En SetCues, el papel
     std::uint8_t slot = 0; // Posición en stroke_slots o, en SetScene, en scene_slots
     double bpm = 0.0;
     LayerGesture gesture; // Unos pocos números: viajan en la propia cola
     std::uint32_t mask = 0;
     std::uint32_t seed = 0;
+    bool enabled = false;
 };
 
 // Los datos de un trazo o de una escena no viajan por la cola: el hilo de control rellena
@@ -82,6 +83,7 @@ struct AudioDevice::Impl {
     std::array<LayerConfig, Engine::kMaxLayers> sent{}; // Lo que toca cada capa ocupada, con su gesto y su máscara
     std::array<std::uint32_t, Engine::kMaxLayers> birth{}; // Y su turno de llegada
     std::uint32_t births = 0;
+    std::array<bool, kRoleCount> heeds_cues{true, true, true, true, true};
     std::uint32_t seed = std::random_device{}();
     double bpm = 120.0;
     ma_context context{};
@@ -140,6 +142,7 @@ struct AudioDevice::Impl {
                     break;
                 case CommandType::SetBpm: engine.set_bpm(command.bpm); break;
                 case CommandType::SetSeed: engine.set_variation(true, command.seed); break;
+                case CommandType::SetCues: engine.set_cues(command.layer, command.enabled); break;
                 case CommandType::SetScene: {
                     SceneSlot& slot = scene_slots[command.slot];
                     engine.set_scene(slot.scene);
@@ -390,6 +393,13 @@ bool AudioDevice::clear_strokes() {
     return true;
 }
 
+bool AudioDevice::set_cues(int role, bool enabled) {
+    if (role < 0 || role >= kRoleCount) return false;
+    if (!impl_->send({.type = CommandType::SetCues, .layer = static_cast<std::uint8_t>(role), .enabled = enabled})) return false;
+    impl_->heeds_cues[static_cast<std::size_t>(role)] = enabled;
+    return true;
+}
+
 LayerModulation* AudioDevice::modulation(int layer) {
     if (layer < 0 || layer >= static_cast<int>(Engine::kMaxLayers)) return nullptr;
     const auto index = static_cast<std::size_t>(layer);
@@ -411,6 +421,9 @@ Score AudioDevice::snapshot(const Scene& scene) const {
     for (int i = 0; i < kInstrumentCount; ++i) {
         const auto instrument = static_cast<Instrument>(i);
         score.events.push_back({0.0, ScoreEvent::SetLevel{instrument, s.engine.instrument_level(instrument).load(std::memory_order_relaxed)}});
+    }
+    for (int role = 0; role < kRoleCount; ++role) {
+        if (!s.heeds_cues[static_cast<std::size_t>(role)]) score.events.push_back({0.0, ScoreEvent::SetCues{role, false}});
     }
     std::vector<std::size_t> order; // Cada capa improvisa según el turno en que llegó
     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) {

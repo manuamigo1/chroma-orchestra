@@ -283,6 +283,20 @@ func set_instrument_level(role: int, level: float) -> void:
 	instrument_levels[role] = level
 
 
+## Los papeles que no esperan a sus tramos, y en qué orden se ha pedido con las capas: [papel, activos, capas que había].
+var freed := PackedInt32Array()
+var cue_orders := []
+
+
+func set_role_cues(role: int, enabled: bool) -> void:
+	errors += int(role < 0 or role > 4 or enabled != (role in freed)) # Solo se manda lo que cambia
+	cue_orders.append([role, enabled, layers.size()])
+	if enabled:
+		freed.remove_at(freed.find(role))
+	else:
+		freed.append(role)
+
+
 func start_export(path: String) -> bool:
 	if layers.is_empty() or export_state == 1:
 		return false
@@ -353,12 +367,18 @@ func load_scene(text: String) -> Dictionary:
 		var parts := ["cello", "viola", "harp", "clarinet", "celesta"]
 		var written := PackedInt32Array()
 		var opening := INF
+		var cued := PackedInt32Array()
 		for line in text.get_slice("section B", 0).split("\n"):
 			if line.begins_with("note "):
 				var role := parts.find(line.get_slice(" ", 1))
 				if role not in written:
 					written.append(role)
 				opening = minf(opening, line.get_slice(" ", 2).to_float())
+		for role in parts.size():
+			if ("\nplay %s " % parts[role]) in text:
+				cued.append(role)
+		if not cued.is_empty():
+			info.cued = cued
 		var notes := []
 		var from := 0.0
 		var beats := 0.0

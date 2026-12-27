@@ -18,7 +18,8 @@ extends RefCounted
 ## Los tres últimos son var_to_bytes() comprimido con Zstandard, con su tamaño delante en 8 bytes. Un bloque desconocido se
 ## salta. Se cambia FORMAT cuando una versión anterior ya no sepa leer lo escrito; añadir datos o bloques no lo exige.
 ##
-## Formato 2: la punta de cada trazo (`nib`) y el Grafito del paisaje. En los de formato 1, toda punta es la normal.
+## Formato 2: la punta de cada trazo (`nib`) y el Grafito del paisaje. En los de formato 1, toda punta es la normal. `free`, en un
+## trazo, es opcional: solo está si es verdad (MusicalStroke.is_free).
 
 const EXTENSION := "chroma-obra"
 const FORMAT := 2

@@ -335,7 +335,8 @@ func _check_piece() -> void:
 	var info: Dictionary = audio.load_scene(text)
 	_check(info.beats == 104.0 and Array(info.get("written", [])) == [0, 1, 3] and info.get("opening", 0.0) == 3.0,
 			"La pieza dice que papeles estan escritos y donde empieza %s" % [info])
-	_check(audio.get_scenes().slice(0, 5).all(func(scene: Dictionary) -> bool: return not scene.has("written")), "  y las demas escenas, que no lo son")
+	_check(Array(info.get("cued", [])) == [2, 4], "  y que papeles tienen tramos")
+	_check(audio.get_scenes().slice(0, 5).all(func(scene: Dictionary) -> bool: return not scene.has("written") and not scene.has("cued")), "  y las demas escenas, que no lo son")
 
 	var expected := []
 	var plays := 0
@@ -401,6 +402,48 @@ func _check_piece() -> void:
 	_check(loudest > 300, "  que suena desde el primer cuarto de segundo (pico %.3f)" % (loudest / 32768.0))
 	_check(audio.get_active_scene() == info.id and is_equal_approx(audio.get_clock_beat(), 3.0), "  y el motor en vivo no se entera")
 	score.free()
+
+	# Fuera de sus tramos el arpa calla, en la partitura y en el motor, hasta que se la suelta.
+	var harp := func(free: bool) -> int:
+			var alone: Node = audio.new_score()
+			alone.set_scene(info.id)
+			if free:
+				alone.set_role_cues(2, false)
+			alone.add_stroke(0, 2, 0.0)
+			while alone.get_clock_beat() < 8.0:
+				alone.advance(1.0 / 30.0)
+			alone.finish(8.0)
+			audio.start_score_export(alone, path)
+			while audio.get_export_state() == 1:
+				await process_frame
+			alone.free()
+			return _loudest_in(FileAccess.get_file_as_bytes(path))
+	var tied: int = await harp.call(false)
+	var loose: int = await harp.call(true)
+	_check(tied == 0 and loose > 300, "En una partitura, set_role_cues suelta al arpa (picos %d y %d)" % [tied, loose])
+	audio.add_stroke(0, 2, 0.0)
+	audio.set_playing(true)
+	await create_timer(0.8).timeout
+	var before: float = audio.get_layer_levels()[0]
+	audio.set_role_cues(2, false)
+	audio.touch_layer(0)
+	await create_timer(0.3).timeout
+	var after: float = audio.get_layer_levels()[0]
+	_check(before == 0.0 and after > 0.01, "  y en vivo, al momento (%.3f y %.3f)" % [before, after])
+	audio.set_playing(false)
+	_check(audio.start_export(path), "  tambien al guardar la foto del lienzo")
+	while audio.get_export_state() == 1:
+		await process_frame
+	var photo := FileAccess.get_file_as_bytes(path)
+	_check(_loudest_in(photo.slice(0, 44 + 6 * 48000 * 4)) > 300, "  que suena desde el principio")
 	audio.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)
+
+
+## El pico de un .wav de los que escribe el motor, en 16 bits.
+func _loudest_in(bytes: PackedByteArray) -> int:
+	var loudest := 0
+	for i in range(44, bytes.size() - 5, 6):
+		loudest = maxi(loudest, absi(bytes.decode_s16(i + 1)))
+	return loudest

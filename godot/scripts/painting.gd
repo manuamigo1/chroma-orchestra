@@ -104,6 +104,7 @@ var history := []
 var undone: Array[Undone] = [] ## Lo que puede devolver Rehacer; al final, lo primero que vuelve
 var pool := LayerPool.new()
 var sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
+var _free_roles := PackedInt32Array() # Los que no esperan a sus tramos, según sabe el motor
 var sent_masks := {} # Y de su máscara; las que faltan están enteras
 var materials: Array[ShaderMaterial] = [] ## Todo lo que pinta trazos
 
@@ -283,16 +284,20 @@ func is_blank() -> bool:
 
 
 ## Empieza un trazo, todavía sin sonido. False si no caben más. `grain` es su azar: el mismo da el mismo dibujo. `center`
-## es el de su simetría: el de la pantalla.
+## es el de su simetría: el de la pantalla. `free`: su instrumento deja de esperar a los tramos de la pieza (_send_cues).
 func begin_stroke(brush: int, pigment: int, nib: Brushes.Nib, fold: int, pos: Vector2, pressure: float, grain := randf(),
-		center := get_viewport_rect().get_center()) -> bool:
+		center := get_viewport_rect().get_center(), free := false) -> bool:
 	if strokes.size() >= MAX_STROKES or ribbons() + fold > MAX_RIBBONS:
 		return false
 	if tape != null:
-		tape.begin(Tape.Kind.STROKE, is_blank(), {brush = brush, pigment = pigment, nib = nib, fold = fold, grain = grain, center = center})
+		var settings := {brush = brush, pigment = pigment, nib = nib, fold = fold, grain = grain, center = center}
+		if free:
+			settings.free = true
+		tape.begin(Tape.Kind.STROKE, is_blank(), settings)
 		tape.sample(pos, pressure)
 	drawing = _new_stroke(grain, fold, center, 2.0 * center) # Si la ventana ha cambiado desde entonces, al repetirlo sale igual
 	drawing.nib = nib
+	drawing.is_free = free
 	drawing.set_brush(brush, pigment, dressed().palette, dressed().ink)
 	drawing.begin(pos, pressure)
 	return true
@@ -436,6 +441,7 @@ func _start_sound(stroke: MusicalStroke) -> void:
 	var role := stroke.role
 	var reach := JOIN_DISTANCE * stroke.canvas.x
 	var layer := pool.find(role, stroke.points[0], reach)
+	_send_cues(stroke)
 	if layer != null:
 		stroke.start_from_rest()
 		layer.join(stroke)
@@ -468,6 +474,21 @@ func _silence(stroke: MusicalStroke) -> void:
 			sent_shapes.erase(layer.id)
 			sent_masks.erase(layer.id)
 			audio.remove_stroke(layer.id)
+	_send_cues()
+
+
+## Una pieza puede hacer callar a un instrumento fuera de sus tramos. Lo que se pinta a mano encima (`is_free`) tiene que sonar
+## al momento: mientras quede algo, aunque sea un trozo, el instrumento entero no hace caso a los suyos. Va antes que la capa de
+## `arriving`, el trazo que está a punto de sonar, para que nazca sonando.
+func _send_cues(arriving: MusicalStroke = null) -> void:
+	var free := PackedInt32Array()
+	for stroke in strokes + ([drawing] if drawing != null and drawing.layer_id >= 0 else []) + ([arriving] if arriving != null else []):
+		if stroke.is_free and stroke.role not in free:
+			free.append(stroke.role)
+	for role in LayerPool.ROLES:
+		if (role in free) != (role in _free_roles):
+			audio.set_role_cues(role, role not in free)
+	_free_roles = free
 
 
 ## Manda al motor la forma de las capas que han cambiado y los tramos que les ha quitado la goma. Todo es del
@@ -536,6 +557,7 @@ func remake_stroke(grain: float, fold: int, center: Vector2, canvas: Vector2) ->
 func sound_all() -> void:
 	sent_shapes.clear()
 	sent_masks.clear()
+	_send_cues()
 	for layer in pool.layers.duplicate():
 		layer.place()
 		if not audio.add_stroke(layer.id, layer.role, layer.pan):
@@ -719,6 +741,7 @@ func _clear_music() -> void:
 	pool.layers.clear()
 	sent_shapes.clear()
 	sent_masks.clear()
+	_send_cues()
 	history = history.filter(func(entry: Object) -> bool:
 			return entry is LandShape or entry is Erasure and entry.has_land())
 
@@ -900,6 +923,7 @@ func _restore(erasure: Erasure) -> void:
 		strokes.insert(erasure.places[i], stroke)
 		stroke.restore(dressed().palette, dressed().ink)
 		stroke.layer_id = -1
+		_send_cues()
 		if layer == null:
 			continue
 		if layer in pool.layers:

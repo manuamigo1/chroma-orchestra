@@ -71,6 +71,11 @@ void ScoreBridge::set_instrument_level(int role, float level) {
     recorder_->set_level(chroma::role_layer(role).instrument, level);
 }
 
+void ScoreBridge::set_role_cues(int role, bool enabled) {
+    ERR_FAIL_INDEX_MSG(role, chroma::kRoleCount, "El instrumento no existe.");
+    recorder_->set_cues(role, enabled);
+}
+
 PackedFloat32Array ScoreBridge::get_layer_levels() const {
     PackedFloat32Array none;
     none.resize(static_cast<std::int64_t>(chroma::kLayerCount));
@@ -95,6 +100,7 @@ void ScoreBridge::_bind_methods() {
                          &ScoreBridge::update_layer_modulation, DEFVAL(0.0f), DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("set_layer_sends", "layer_id", "water", "echo", "breeze"), &ScoreBridge::set_layer_sends);
     ClassDB::bind_method(D_METHOD("set_instrument_level", "role", "level"), &ScoreBridge::set_instrument_level);
+    ClassDB::bind_method(D_METHOD("set_role_cues", "role", "enabled"), &ScoreBridge::set_role_cues);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &ScoreBridge::get_clock_beat);
     ClassDB::bind_method(D_METHOD("get_section"), &ScoreBridge::get_section);
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &ScoreBridge::get_layer_levels);

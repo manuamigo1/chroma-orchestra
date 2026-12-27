@@ -18,7 +18,7 @@ inline constexpr double kBeatsPerBar = 4.0;
 
 // Tramos en los que toca un papel que improvisa (`play` en un .chroma-piece), en beats de su sección. Con alguno, calla fuera
 // de ellos en toda la escena; sin ninguno, improvisa siempre. Solo los mira Engine::follow_mask(): para no hacerles caso,
-// Engine::set_cues(false), o quitarlos de SceneSpec.
+// Engine::set_cues(papel, false), o quitarlos de SceneSpec.
 struct RoleCues {
     static constexpr std::size_t kMaxCues = 8; // Por sección
     struct Cue {

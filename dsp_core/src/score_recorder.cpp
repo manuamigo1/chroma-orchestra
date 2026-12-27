@@ -74,6 +74,8 @@ LayerModulation* ScoreRecorder::modulation(std::size_t layer) noexcept {
 
 void ScoreRecorder::set_level(Instrument instrument, float level) { write(ScoreEvent::SetLevel{instrument, level}); }
 
+void ScoreRecorder::set_cues(int role, bool enabled) { write(ScoreEvent::SetCues{role, enabled}); }
+
 void ScoreRecorder::write_modulations() {
     for (std::size_t i = 0; i < used_.size(); ++i) {
         if (!used_[i]) continue;

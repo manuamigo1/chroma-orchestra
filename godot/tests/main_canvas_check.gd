@@ -198,6 +198,7 @@ func _initialize() -> void:
 		await _check_piece_layers()
 		await _check_piece_work()
 		_check_piece_tape()
+		await _check_piece_cues()
 	if _runs("ola"):
 		_check_wave_gestures()
 		await _check_wave_painted()
@@ -5197,6 +5198,9 @@ func _look_of(painting: Painting, moving: bool) -> Array:
 
 
 ## La repite en una obra aparte, con su propio puente, a paso fijo. Devuelve cómo estaba a mitad y al final.
+var _replayed_cues := [] # Lo que ha pedido la última repetición sobre los tramos (FakeAudioBridge.cue_orders)
+
+
 func _replay(reel: Reel) -> Array:
 	var stage := SubViewport.new()
 	stage.size = SIZE
@@ -5224,6 +5228,7 @@ func _replay(reel: Reel) -> Array:
 		if step % 40 == 7:
 			looks.append(_look_of(painting, true))
 	looks.append(_look_of(painting, false))
+	_replayed_cues = bridge.cue_orders
 	_check(bridge.errors == 0 and reel.is_over(), "La repeticion llega al final sin ordenes invalidas")
 	stage.free()
 	return looks
@@ -6208,6 +6213,14 @@ func _check_classics() -> void:
 	_canvas.undo()
 	_keeper().flush(true)
 	_check(_files().size() == 1 and (WorkFile.read(copy) as WorkFile).state.strokes.size() == file.state.strokes.size() + 1, "  que sigue en el mismo archivo")
+	await _pick(2)
+	_line(Vector2(300, 60), Vector2(500, 70), 0.6)
+	_keeper().flush(true)
+	var drops := func(of: WorkFile) -> int: return of.state.strokes.filter(func(data: Dictionary) -> bool: return data.has("free")).size()
+	_check(Array(_audio.freed) == [2] and drops.call(WorkFile.read(copy)) == 1 and drops.call(file) == 0, "Con sus gotas, el arpa deja de esperar a sus tramos, solo en la copia")
+	_canvas.undo()
+	_check(_audio.freed.is_empty(), "  y al deshacerlas, vuelve a ellos")
+	_keeper().flush(true)
 	_canvas._on_cover_chosen()
 	await _frames(2)
 	_check(book._entries.size() == 1 and book._entries[0].path == copy, "En el cuaderno esta delante, con su dia")
@@ -6377,6 +6390,122 @@ func _check_piece_work() -> void:
 	_canvas._waiting = false
 	_audio.set_playing(true)
 	await _frames(2)
+
+
+## Los tramos (`play`) callan al arpa y a la celesta. Lo que se pinta a mano con una de ellas la suelta, mientras quede algo.
+func _check_piece_cues() -> void:
+	var id: int = await _start_piece()
+	var painting := _painting()
+	await _wait_until(func() -> bool: return painting.background.wave >= 1.0 and painting.background.paper == painting.dressed().paper, 5.0)
+	_audio.cue_orders.clear()
+	var freed := func() -> Array:
+			var roles := Array(_audio.freed)
+			roles.sort()
+			return roles
+	_check(Array(_canvas._cued) == [2, 4], "La pieza dice que arpa y celesta tienen tramos")
+	painting.begin_stroke(Brushes.DROPS, PICKS[2][1], Brushes.Nib.NORMAL, 1, Vector2(300, 200), 0.5, 0.3)
+	painting.sound_drawing()
+	painting.extend_to(Vector2(400, 210), 0.5)
+	painting.finish_drawing()
+	_check(painting.strokes.size() == 1 and not painting.strokes[0].is_free and _audio.cue_orders.is_empty(), "Lo que trae la obra respeta sus tramos")
+	await _pick(1)
+	_line(Vector2(700, 500), Vector2(900, 510), 0.6)
+	_check(freed.call() == [], "  y pintar con otro instrumento no los toca")
+
+	# Al apoyar el lápiz, y antes de que nazca su capa.
+	await _pick(2)
+	_button(Vector2(900, 100), true)
+	_motion(Vector2(908, 101), 0.6)
+	_check(freed.call() == [2] and _audio.cue_orders == [[2, false, 2]] and _audio.layers.size() == 3, "Con el lapiz aun apoyado, el arpa ya no espera, y la celesta si")
+	_button(Vector2(908, 101), false)
+	_check(freed.call() == [] and painting.strokes.size() == 2, "  y un roce descartado la devuelve a sus tramos")
+	_canvas._sound_on_touch = false
+	_button(Vector2(300, 215), true)
+	for x in range(310, 420, 10):
+		_motion(Vector2(x, 215), 0.6)
+	_check(freed.call() == [], "Sin «Al tocar», espera a que se termine el trazo")
+	_button(Vector2(420, 215), false)
+	_canvas._sound_on_touch = true
+	_check(freed.call() == [2] and _layers_playing(2).size() == 1, "  y al unirse a una capa callada, la suelta entera")
+	_canvas.undo()
+	_check(freed.call() == [], "Deshacer la devuelve a sus tramos")
+	_canvas.redo()
+	_check(freed.call() == [2], "  y Rehacer la suelta")
+	_canvas.undo()
+
+	# Con simetría es un solo trazo; con la goma, un trazo con huecos.
+	_canvas._fold = 4
+	_line(Vector2(260, 90), Vector2(500, 95), 0.6)
+	_canvas._fold = 1
+	var stroke: MusicalStroke = painting.strokes[-1]
+	_check(painting.strokes.size() == 3 and stroke.copies.size() == 4 and stroke.is_free and freed.call() == [2], "Con simetria, todas sus copias son el mismo trazo libre")
+	await _click(_ui("EraseButton"))
+	var far := func(at: Vector2) -> Vector2: return stroke.copies[1] * at
+	_line(far.call(Vector2(380, 70)), far.call(Vector2(380, 115)), 0.5, 10) # Desde una copia
+	await _frames(1)
+	var left := stroke.gone.count(0)
+	_check(painting.strokes[-1] == stroke and stroke.gone.has(1) and left > 0 and stroke.gone[0] == 0 and stroke.gone[-1] == 0 and freed.call() == [2],
+			"Partido en dos por la goma, desde una copia, los dos trozos siguen libres")
+	_line(Vector2(245, 91), Vector2(350, 92), 0.99, 20)
+	await _frames(1)
+	_check(stroke in painting.strokes and stroke.gone.count(0) < left and freed.call() == [2], "  y con un solo trozo, tambien")
+	_line(Vector2(515, 95), Vector2(340, 92), 0.99, 30)
+	await _frames(1)
+	_check(stroke not in painting.strokes and painting.strokes.size() == 2 and freed.call() == [], "Sin ninguno vivo, vuelven los tramos")
+	_canvas.undo()
+	_check(freed.call() == [2], "  y al recuperar el ultimo, se van")
+	_canvas.undo()
+	_canvas.undo()
+	_check(not stroke.gone.has(1) and freed.call() == [2], "  igual que con el trazo entero")
+	await _click(_ui("EraseButton"))
+
+	_audio.beat += 1.0
+	await _frames(1)
+	await _pick(4)
+	_line(Vector2(850, 300), Vector2(1000, 310), 0.6)
+	await _frames(1)
+	_check(freed.call() == [2, 4], "La celesta se suelta con lo suyo")
+	_canvas.wipe()
+	_check(freed.call() == [], "La papelera los devuelve a los dos")
+	_canvas.undo()
+	_check(freed.call() == [2, 4], "  y deshacerla, los suelta")
+
+	# Repetida, guardada y vuelta a abrir.
+	_state() # Deja las capas en orden: la papelera las devuelve al revés
+	var made := _final_look()
+	var replayed: Array = _replay(_tape_reel())[-1]
+	replayed[1] = 0
+	_check(_same_look(made, replayed) and _replayed_cues.map(func(order: Array) -> Array: return order.slice(0, 2)) == [[2, false], [4, false]],
+			"Volver a verla los suelta a los dos, cada uno con su trazo %s" % [_replayed_cues])
+	_keeper().folder = _works()
+	_canvas.tape.changes += 1
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var file: WorkFile = WorkFile.read(path)
+	_check(file.head.format == 2 and file.state.strokes.map(func(data: Dictionary) -> bool: return data.get("free", false)) == [false, false, true, true],
+			"En el archivo solo van marcados los suyos, con el formato de siempre")
+	await _start_blank()
+	_check(freed.call() == [], "Un lienzo en blanco no suelta a nadie")
+	_check(_canvas.open_work(path) and freed.call() == [2, 4] and _canvas._scene == id, "Al abrirla, siguen sueltos")
+	_check(_audio.cue_orders.slice(-2).all(func(order: Array) -> bool: return order[2] == 0), "  desde antes de que haya capas")
+	replayed = _replay(_tape_reel())[-1]
+	replayed[1] = 0
+	_check(_same_look(made, replayed) and _replayed_cues.size() == 2, "  y su cinta tambien lo recuerda")
+	_keeper().folder = ""
+	_remove_works()
+	_canvas.clear()
+	_check(freed.call() == [] and _audio.errors == 0, "Ninguna orden de mas, ni repetida")
+
+	_audio.set_scene(0)
+	_audio.beat += 4.0
+	_canvas._playing = true
+	_canvas._waiting = false
+	_audio.set_playing(true)
+	await _frames(2)
+	await _pick(2)
+	_line(Vector2(300, 200), Vector2(420, 210), 0.6)
+	_check(painting.strokes.size() == 1 and not painting.strokes[0].is_free and freed.call() == [], "En una escena sin tramos, nada de esto")
+	_canvas.clear()
 
 
 ## La repetición empieza en la primera nota, y lo que se quita son compases enteros.

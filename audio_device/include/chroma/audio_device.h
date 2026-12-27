@@ -75,6 +75,8 @@ public:
     // queda nada: equivale a remove_stroke() y la capa queda libre.
     bool set_layer_mask(int layer, std::uint32_t mask);
     bool clear_strokes();
+    // Si un papel hace caso a los tramos de la escena (Engine::set_cues). Antes de añadir la capa que deba nacer sonando.
+    bool set_cues(int role, bool enabled);
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.
     LayerModulation* modulation(int layer); // nullptr si la capa no existe

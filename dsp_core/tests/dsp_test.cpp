@@ -5805,16 +5805,60 @@ void test_piece_cues(const Scene& scene) {
         auto engine = make_breathing_engine(played);
         engine->modulation(0).reverb_send = 0.0f;
         engine->set_layer(0, role_layer(2));
-        if (off_at == 0) engine->set_cues(false);
+        if (off_at == 0) engine->set_cues(2, false);
         const auto frame_of = [&](double beat) { return static_cast<std::uint32_t>(beat * beat_s * kSampleRate / kGrid) * kGrid; };
         return render(*engine, frame_of(30.0), {512}, [&](Engine& e, std::uint32_t frame) {
-            if (off_at > 0 && frame == frame_of(off_at)) e.set_cues(false);
+            if (off_at > 0 && frame == frame_of(off_at)) e.set_cues(2, false);
         });
     };
     const auto always = run(free, -1);
-    check(run(scene, 0) == always && level(always, 0.0, 4.0) > -45.0, "Tramos: apagados con set_cues(false), identico bit a bit a la pieza sin ellos");
+    check(run(scene, 0) == always && level(always, 0.0, 4.0) > -45.0, "Tramos: apagados con set_cues(), identico bit a bit a la pieza sin ellos");
     const auto released = run(scene, 9);
     check(level(released, 0.0, 9.0) < -90.0 && level(released, 9.0, 13.0) > -45.0, "  y a mitad, la capa vuelve en el acto", text("%.0f y %.0f dBFS", level(released, 0.0, 9.0), level(released, 9.0, 13.0)));
+
+    // Como en el lienzo: el arpa y la celesta de la obra, calladas, y alguien pinta con una de las dos en el beat 9.
+    enum class Hand { Joins, Opens };
+    const auto painted = [&](int role, int heard, Hand hand) {
+        auto engine = make_breathing_engine(scene);
+        for (std::size_t i = 0; i < 2; ++i) engine->modulation(i).reverb_send = 0.0f;
+        engine->modulation(3).reverb_send = 0.0f;
+        if (hand == Hand::Joins || heard != role) engine->set_layer(0, role_layer(heard));
+        const auto frame_of = [&](double beat) { return static_cast<std::uint32_t>(beat * beat_s * kSampleRate / kGrid) * kGrid; };
+        return render(*engine, frame_of(16.0), {512}, [&](Engine& e, std::uint32_t frame) {
+            if (frame != frame_of(9.0)) return;
+            e.set_cues(role, false);
+            if (hand == Hand::Joins) e.touch_layer(0);
+            else if (heard == role) e.set_layer(3, role_layer(role));
+        });
+    };
+    for (const int role : {2, 4}) {
+        for (const Hand hand : {Hand::Joins, Hand::Opens}) {
+            const auto out = painted(role, role, hand);
+            check(level(out, 0.0, 8.95) < -90.0 && level(out, 9.0, 9.5) > -50.0, // Entra en la rejilla, un instante antes del 9
+                  (std::string(role == 2 ? "Tramos: el arpa" : "Tramos: la celesta") + (hand == Hand::Joins ? ", pintada sobre su capa callada," : ", pintada en una capa nueva,") + " suena al momento").c_str(),
+                  text("%.0f y %.0f dBFS", level(out, 0.0, 8.95), level(out, 9.0, 9.5)));
+            check_no_clicks(out, "  sin clicks");
+        }
+        check(level(painted(role, 6 - role, Hand::Opens), 0.0, 16.0) < -90.0, "  y no despierta a la otra");
+    }
+
+    // En la partitura de una repetición: se suelta en el beat 10 y vuelve a sus tramos en el 18.
+    ScoreRecorder recorder(kBreathSeed);
+    recorder.set_scene(scene);
+    recorder.add_layer(0, role_layer(2), 0.0f);
+    recorder.modulation(0)->reverb_send = 0.0f;
+    recorder.advance(recorder.seconds_at(10.0));
+    recorder.set_cues(2, false);
+    recorder.advance(recorder.seconds_at(18.0) - recorder.seconds());
+    recorder.set_cues(2, true);
+    recorder.advance(1.0);
+    recorder.finish(28.0);
+    const double start = opening_beat(scene); // Aquí el primer instante es el de la primera nota
+    const auto replayed = play_score(recorder.score(), {4096});
+    check(level(replayed, 0.0, 10.0 - start - 0.1) < -90.0 && level(replayed, 10.0 - start, 14.0 - start) > -45.0 && level(replayed, 24.0 - start, 28.0 - start) < -60.0,
+          "Tramos: en una partitura se sueltan y vuelven en su beat",
+          text("%.0f, %.0f y %.0f dBFS", level(replayed, 0.0, 10.0 - start - 0.1), level(replayed, 10.0 - start, 14.0 - start), level(replayed, 24.0 - start, 28.0 - start)));
+    check(play_score(recorder.score(), {1, 37, 211, 480, 7, 128}) == replayed, "  y no depende del bloque");
 }
 
 // El reloj, al entrar parada, empieza en la primera nota escrita. Los compases no se mueven.

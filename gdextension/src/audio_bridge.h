@@ -54,6 +54,7 @@ public:
     // Nivel de un instrumento, por su papel (de 0 a 4), en [0, 1.35]; 1 = el natural. A 0 tampoco
     // llega nada suyo a la sala ni a los matices.
     void set_instrument_level(int role, float level);
+    void set_role_cues(int role, bool enabled); // Con false, el instrumento no espera a sus tramos (`play`)
     double get_clock_beat() const;
     std::int64_t get_variation_seed() const; // La de la respiracion: la misma da siempre la misma musica
     void set_variation_seed(std::int64_t seed); // Sin capas: las que haya vuelven a empezar

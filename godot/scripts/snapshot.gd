@@ -24,6 +24,8 @@ static func take(painting: Painting) -> Dictionary:
 			points = stroke.points, pressures = stroke.pressures, gone = stroke.gone, shades = stroke.shades,
 			gesture = _gesture_data(stroke.gesture),
 		})
+		if stroke.is_free:
+			strokes[-1].free = true
 	var layers := []
 	for layer in painting.pool.layers:
 		var members := PackedInt32Array()
@@ -46,6 +48,7 @@ static func put(painting: Painting, state: Dictionary) -> void:
 	for data: Dictionary in state.strokes:
 		var stroke := painting.remake_stroke(data.grain, data.fold, data.center, data.canvas)
 		stroke.nib = data.get("nib", Brushes.Nib.NORMAL) # Las de formato 1 no la traen
+		stroke.is_free = data.get("free", false)
 		stroke.be_made_of(data.role, data.medium, data.pigment, biome.palette, biome.ink)
 		var shades: Array[PackedFloat32Array] = []
 		shades.assign(data.shades)

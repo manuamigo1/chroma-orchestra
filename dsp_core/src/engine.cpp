@@ -433,7 +433,10 @@ std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
         for (std::uint64_t i = 0; i < kBits && ((mask >> (bit % kBits)) & 1u) == static_cast<std::uint32_t>(open); ++i) ++bit;
         change = std::min(end_of(bit - 1), section_end);
     }
-    if (cues_ && has_scene_ && has_role(layer) && scene_.cues[static_cast<std::size_t>(layer.config.role)].any()) open &= in_cue(layer, change);
+    if (has_scene_ && has_role(layer)) {
+        const auto role = static_cast<std::size_t>(layer.config.role);
+        if (heeds_cues_[role] && scene_.cues[role].any()) open &= in_cue(layer, change);
+    }
     if (open != layer.muted) return change;
     layer.muted = !open;
     if (!open && sustains(layer.config.instrument)) release_held(layer_index);

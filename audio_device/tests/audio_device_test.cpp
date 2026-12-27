@@ -408,6 +408,22 @@ void test_snapshot() {
     check(layers.size() == 3 && layers[0].layer == 5 && layers[1].layer == 2 && layers[2].layer == 8, "Foto: las capas vivas, en el orden en que llegaron");
     check(score.layers[0].gesture.register_shift == 4 && score.layers[2].phase_mask == 0x00FFFFFFu && viola == 0.5f && harp == 1.0f, "Foto: gestos, goma y niveles");
 
+    // Los tramos de una pieza (Scene::cues): solo se apunta lo que cambia, y antes que las capas.
+    const auto cues_in = [](const Score& from) {
+        std::vector<std::pair<int, bool>> found; // Papel, y si va delante de todas las capas
+        bool layers_yet = false;
+        for (const ScoreEvent& event : from.events) {
+            layers_yet |= std::holds_alternative<ScoreEvent::AddLayer>(event.action);
+            if (const auto* cues = std::get_if<ScoreEvent::SetCues>(&event.action)) found.emplace_back(cues->role, !layers_yet && !cues->enabled);
+        }
+        return found;
+    };
+    const bool none = cues_in(score).empty();
+    check(audio.set_cues(2, false) && !audio.set_cues(5, false) && !audio.set_cues(-1, false), "Tramos: solo de papeles que existen");
+    const auto freed = cues_in(audio.snapshot(scene));
+    audio.set_cues(2, true);
+    check(none && freed == std::vector<std::pair<int, bool>>{{2, true}} && cues_in(audio.snapshot(scene)).empty(), "Foto: el instrumento que no espera a sus tramos, delante de las capas");
+
     // Que suene igual que el motor en vivo lo comprueba dsp_test, bit a bit.
     audio.set_muted(false);
     OfflineRenderer hushed(score), open(audio.snapshot(scene));

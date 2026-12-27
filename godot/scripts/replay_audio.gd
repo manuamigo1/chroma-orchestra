@@ -70,3 +70,7 @@ func set_layer_sends(_id: int, _water: float, _echo: float, _breeze: float) -> v
 
 func set_instrument_level(_role: int, _level: float) -> void:
 	pass
+
+
+func set_role_cues(_role: int, _enabled: bool) -> void:
+	pass

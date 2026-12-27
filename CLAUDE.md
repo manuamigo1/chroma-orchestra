@@ -379,7 +379,7 @@ Solo `dsp_core` y `tools/`: el preludio op. 28 n.º 4 de Chopin suena escrito, c
 
 ## Slice 17b, completado («La gran ola»), aprobado como prueba de concepto
 La ola de Hokusai, pintada por script a partir de las notas del 17a: una obra como otra cualquiera, con su cinta.
-- **Tramos (`play <papel> <beat> <beats>`):** en un `.chroma-piece`, por sección y hasta 8. Un papel que improvisa y tiene alguno calla fuera de ellos; sin ninguno, improvisa siempre. Van en `Scene::cues` y solo se consultan en `follow_mask()`. `Engine::set_cues(false)` los ignora todos, también en marcha: idéntico bit a bit a la pieza sin ellos. Aún no está en el puente. El importador los admite con `--play A:harp:28:11`.
+- **Tramos (`play <papel> <beat> <beats>`):** en un `.chroma-piece`, por sección y hasta 8. Un papel que improvisa y tiene alguno calla fuera de ellos; sin ninguno, improvisa siempre. Van en `Scene::cues` y solo se consultan en `follow_mask()`. `Engine::set_cues(papel, false)` ignora los de un papel, también en marcha: idéntico bit a bit a la pieza sin ellos. El importador los admite con `--play A:harp:28:11`.
 - **Silencio inicial (`opening_beat()`):** parado, el reloj de una pieza espera en su primera nota (el beat 3), no en el 0. Se adelanta la posición, no el origen: los compases no se mueven y, en la segunda vuelta, el silencio sigue. Motor, `ScoreRecorder`, `OfflineRenderer`, `tape.gd` (`opening`) y `reel.gd` empiezan en el mismo beat.
 - **Sin partitura ni tramos:** idéntico bit a bit; `kSoundVersion` y `DRAWING_VERSION` no cambian.
 - **Puente:** las escenas que son piezas traen `written` (papeles) y `opening`; las demás no tienen esas claves. `get_scene_notes(id)` da las notas en orden y `start_score_export(partitura, ruta)`, el `.wav` de una repetición.
@@ -403,9 +403,18 @@ Solo Godot. Donde contradiga al Slice 15 (sin obras, el botón del cuaderno no e
 - **Tests:** `cuaderno`, `ola` y `paisaje`.
 - **No tocar sin pedirlo:** las garras, los remeros, el sonido de la ola, la hoja protegida y la copia están validados con la Wacom.
 
+## Slice 17d, completado («Gotas que suenan al momento»), probado con la Wacom
+En una pieza con tramos (`play`), pintar a mano con arpa o celesta suelta a ese instrumento: deja de callar fuera de ellos.
+- **La marca (`is_free` en `musical_stroke.gd`, `free` en la cinta y en el archivo):** la pone solo `main_canvas.gd`, si el papel del trazo está en `cued` (`get_scenes()`). Los trazos de la propia obra no la llevan.
+- **Lo demás se deduce (`_send_cues()` en `painting.gd`):** mientras quede vivo un trazo marcado, aunque sea un trozo, el papel entero no espera a sus tramos, tampoco en las gotas de la obra; el otro instrumento no cambia. Goma, papelera, Deshacer y Rehacer no guardan nada aparte.
+- **Orden:** `set_role_cues(papel, activos)` va antes que la capa, para que nazca sonando.
+- **Coherencia:** `ScoreEvent::SetCues` en la partitura (Volver a ver y vídeo, desde que se pintó el trazo) y en la foto (`.wav`, desde el principio).
+- **Sin marca:** todo como antes. `FORMAT`, `DRAWING_VERSION` y `kSoundVersion` no cambian, y la ola no se rehace.
+- **Tests:** `pieza` de `dsp_test`, `audio_device_test`, `audio_bridge_check.gd`, y `pieza` y `cuaderno` del lienzo.
+- **No tocar sin pedirlo:** el desbloqueo por instrumento está validado con la Wacom.
+
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Ajuste rápido, lo primero:** que las gotas de arpa y celesta suenen al momento al pintar sobre una copia de «La gran ola». Detalle en `docs/ROADMAP.md`.
 - **Obras en ventanas de otro tamaño:** hoy una obra se abre a su tamaño, en la esquina. Detalle en `docs/ROADMAP.md`.
 - **A discutir, sin decidir:** respuesta continua tipo arco de cello, dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

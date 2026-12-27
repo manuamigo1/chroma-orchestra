@@ -67,8 +67,11 @@ public:
     // Respiración de las capas con papel (breath.h), activa por defecto. La misma semilla da
     // el mismo render; sin variación, cada parte se repite tal como está escrita.
     void set_variation(bool enabled, std::uint32_t seed = 1) noexcept;
-    // Si se hace caso a los tramos de la escena (RoleCues), como al empezar. Sin ellos, arpa y celesta improvisan siempre.
-    void set_cues(bool enabled) noexcept { cues_ = enabled; } // follow_mask() se entera antes de la próxima muestra
+    // Si un papel hace caso a sus tramos (RoleCues), como al empezar. Sin ellos improvisa siempre. Vale para todas sus capas
+    // y dura hasta que se cambie, también con otra escena.
+    void set_cues(int role, bool enabled) noexcept {
+        if (role >= 0 && role < kRoleCount) heeds_cues_[static_cast<std::size_t>(role)] = enabled; // follow_mask() se entera antes de la próxima muestra
+    }
     // Cambia el tempo sin saltar de beat; las notas ya iniciadas conservan su duración.
     bool set_bpm(double bpm) noexcept;
     // Cambia armonía, tempo y patrones a la vez, en la siguiente frontera de compás; en
@@ -222,7 +225,7 @@ private:
     OnsetCrowd crowd_; // Entre todas las capas
     std::uint32_t mirror_counter_ = 0; // Aparte: un reflejo no cambia el azar de las demás notas
     bool variation_ = true;
-    bool cues_ = true;
+    std::array<bool, kRoleCount> heeds_cues_{true, true, true, true, true};
     std::uint32_t seed_ = 1;
     std::uint32_t births_ = 0;    // Capas creadas: cada una tiene su propia semilla
     float travel_decay_ = 1.0f, agitation_decay_ = 1.0f;

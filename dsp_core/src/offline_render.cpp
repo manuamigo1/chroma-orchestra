@@ -61,6 +61,7 @@ void OfflineRenderer::apply(const ScoreEvent& event) {
             if (e.layer < Engine::kMaxLayers) e.modulation.write_to(engine.modulation(e.layer));
         },
         [&](const ScoreEvent::SetLevel& e) { engine.instrument_level(e.instrument) = e.level; },
+        [&](const ScoreEvent::SetCues& e) { engine.set_cues(e.role, e.enabled); },
     }, event.action);
 }
 

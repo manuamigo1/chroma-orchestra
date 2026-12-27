@@ -34,6 +34,7 @@ public:
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression, float tremolo, float pitch_wobble);
     void set_layer_sends(int layer_id, float water, float echo, float breeze);
     void set_instrument_level(int role, float level);
+    void set_role_cues(int role, bool enabled); // Con false, el instrumento no espera a sus tramos (`play`)
     double get_clock_beat() const { return recorder_->beat(); }
     int get_section() const { return recorder_->section_at(recorder_->seconds()); }
     godot::PackedFloat32Array get_layer_levels() const; // Ceros: aún no suena nada
