@@ -16,8 +16,9 @@ const GRASS_DETAIL := 1.0 # Las briznas son finas
 var shapes: Array[LandShape] = [] ## De la más antigua, debajo, a la más reciente
 var sketch: LandShape ## La que se está dibujando
 
-var _size := Vector2.ONE
-var _detail := 1.0 # Píxeles por cada uno del lienzo
+var _canvas := Vector2.ONE # El tamaño de la obra: de él depende la geometría
+var _view := Rect2(Vector2.ZERO, Vector2.ONE) # Lo que se ve de ella, con los márgenes: es lo que se pinta
+var _detail := 1.0 # Píxeles por cada unidad de la obra
 var _papers: Array[int] = [0, 0]
 var _front := 0
 var _stages: Array[SubViewport] = [] # El paisaje pintado, con cada fondo
@@ -63,10 +64,10 @@ func _ready() -> void:
 
 
 ## Una forma sin nada pintado todavía. `nib`, su punta: solo la tiene el Grafito.
-static func new_shape(tool: LandShape.Tool, color: int, nib: Brushes.Nib, screen: Vector2, copies: Array[Transform2D]) -> LandShape:
+static func new_shape(tool: LandShape.Tool, color: int, nib: Brushes.Nib, canvas: Vector2, copies: Array[Transform2D]) -> LandShape:
 	if tool != LandShape.Tool.GRAPHITE:
-		return LandShape.new(tool, color, screen, copies)
-	var line := GraphiteLine.new(tool, color, screen, copies)
+		return LandShape.new(tool, color, canvas, copies)
+	var line := GraphiteLine.new(tool, color, canvas, copies)
 	line.nib = nib
 	return line
 
@@ -89,17 +90,21 @@ func is_live() -> bool:
 	return _live_shown
 
 
-func resize(size: Vector2, detail := 1.0) -> void:
-	_size = size
-	_detail = detail
+## `canvas`, el tamaño de la obra; `view`, lo que se ve de ella, en `pixels`.
+func fit(canvas: Vector2, view: Rect2, pixels: Vector2i) -> void:
+	_canvas = canvas
+	_view = view
+	var detail := Vector2(pixels) / view.size
+	_detail = detail.x
 	for stage: SubViewport in _stages + [_live]:
-		stage.size = (size * detail).ceil()
-		stage.size_2d_override = Vector2i.ZERO if detail == 1.0 else Vector2i(size.round())
-		stage.size_2d_override_stretch = true
-	_live_mask.size = (size * detail * MASK_DETAIL).ceil()
-	_live_node.scale = Vector2.ONE * detail * MASK_DETAIL
+		stage.size = pixels
+		stage.canvas_transform = Transform2D(0.0, detail, 0.0, -view.position * detail)
+	_live_mask.size = (Vector2(pixels) * MASK_DETAIL).ceil()
+	_live_node.scale = Vector2(_live_mask.size) / view.size
+	_live_node.position = -view.position * _live_node.scale
+	if sketch != null:
+		_show_sketch()
 	for shape: LandShape in _masks.keys(): # También las borradas, que pueden volver
-		shape.fit(size)
 		_make_mask(shape)
 	for slot in 2:
 		_undress(slot)
@@ -137,7 +142,7 @@ func begin(tool: LandShape.Tool, color: int, nib: Brushes.Nib, pos: Vector2, pre
 	var line := tool == LandShape.Tool.GRAPHITE
 	if count(line) >= (MAX_LINES if line else MAX_SHAPES):
 		return false
-	sketch = new_shape(tool, color, nib, _size, copies)
+	sketch = new_shape(tool, color, nib, _canvas, copies)
 	sketch.seed_value = 50.0 * grain
 	sketch.extend_to(pos, pressure)
 	_show_sketch()
@@ -179,6 +184,12 @@ func insert(shape: LandShape, place: int) -> void:
 		_repaint_in = maxi(_repaint_in, 1)
 	else:
 		_repaint_in = maxi(_repaint_in, 0)
+
+
+## Las mismas formas que otro paisaje, para pintarlas en otra ventana: aquí nadie las cambia.
+func share(other: Array[LandShape]) -> void:
+	for shape in other:
+		insert(shape, shapes.size())
 
 
 ## Devuelve su sitio, por si vuelve.
@@ -239,7 +250,7 @@ func _show_sketch() -> void:
 		_dress_line(_live_line, sketch, _papers[_front])
 	else:
 		_live_node.queue_redraw()
-		_dress_view(_live_view, sketch, _papers[_front], _live_mask.get_texture(), Rect2(Vector2.ZERO, _size))
+		_dress_view(_live_view, sketch, _papers[_front], _live_mask.get_texture(), _view)
 		_live_mask.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_live.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -247,7 +258,7 @@ func _show_sketch() -> void:
 ## La máscara de una forma terminada: solo su trozo, y para siempre.
 func _make_mask(shape: LandShape) -> void:
 	forget(shape)
-	var area := shape.area()
+	var area := shape.area(_view)
 	var detail := GRASS_DETAIL if shape.tool == LandShape.Tool.GRASS else MASK_DETAIL
 	var stage := SubViewport.new()
 	_prepare(stage, false)
@@ -283,7 +294,7 @@ func _rebuild(slot: int, seen := true) -> void:
 				_dress_line(view, shape, _papers[slot])
 				view.draw.connect(_draw_line.bind(view, shape))
 			else:
-				_dress_view(view, shape, _papers[slot], _masks[shape].get_texture(), shape.area())
+				_dress_view(view, shape, _papers[slot], _masks[shape].get_texture(), shape.area(_view))
 		if views[shape].get_index() != i:
 			stage.move_child(views[shape], i)
 	_due[slot] = _due[slot] or seen
@@ -317,7 +328,7 @@ func _dress_line(view: Node2D, line: GraphiteLine, paper_id: int) -> void:
 
 func _dress_view(view: ColorRect, shape: LandShape, paper_id: int, mask: Texture2D, box: Rect2) -> void:
 	var paper := Papers.at(paper_id)
-	var area := shape.area()
+	var area := shape.area(_view)
 	view.position = area.position
 	view.size = area.size
 	var paint: ShaderMaterial = view.material

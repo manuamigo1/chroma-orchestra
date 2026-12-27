@@ -10,6 +10,7 @@ const Brushes := preload("res://scripts/brushes.gd")
 const Shades := preload("res://scripts/shades.gd")
 const StrokeShades := preload("res://scripts/stroke_shades.gd")
 const Mirror := preload("res://scripts/mirror.gd")
+const LandShape := preload("res://scripts/land_shape.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline. Igual que en stroke_deform.gdshader
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -97,6 +98,7 @@ var copies: Array[Transform2D] = [Transform2D.IDENTITY] ## Dónde se repite su d
 var pace := Pace.LIVE ## Se pone antes de begin()
 var canvas := Vector2.ZERO ## Las medidas del lienzo en el que se pinta, antes de begin(): de ellas dependen su paneo y su gesto
 var mirror_center := Vector2.ZERO ## El de su simetría
+var room := Vector2.ZERO ## Lo que se sale de la obra por cada lado, de lo que se veía al pintarlo (Painting.room)
 var sends := Vector3.ZERO ## Lo que manda por ello a cada bus del motor, en [0, 1]
 
 var _finished := false
@@ -437,6 +439,18 @@ func finish() -> void:
 
 func center() -> Vector2:
 	return _bounds.get_center()
+
+
+## Lo que se sale de una obra de `size` por el lado que más, con sus copias y sin contar lo que quede fuera de `seen`.
+func room_in(seen: Rect2, size: Vector2) -> Vector2:
+	var most := Vector2.ZERO
+	if Rect2(Vector2.ZERO, size).encloses(seen):
+		return most
+	for i in points.size():
+		var reach := maxf(_light_widths[i], _ink_widths[i])
+		for copy in copies:
+			most = most.max(LandShape.overhang(Rect2(copy * points[i], Vector2.ZERO).grow(reach), seen, size))
+	return most
 
 
 func is_long_enough() -> bool:

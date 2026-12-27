@@ -44,13 +44,25 @@ static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Diction
 			for part in SAMPLES:
 				data[part] = take.get(part)
 		file.takes.append(data)
-	var canvas := painting.get_viewport_rect().size
+	var canvas := painting.canvas
 	file.head = {
 		sound = audio.get_sound_version(), drawing = DRAWING_VERSION, cpu = Engine.get_architecture_name(), system = OS.get_name(),
 		seed = tape.seed_value, canvas = [canvas.x, canvas.y], biome = painting.dressed().key, title = painting.dressed().title,
 		strokes = painting.strokes.size(), shapes = painting.landscape.shapes.size(), saved = int(Time.get_unix_time_from_system()),
 	}
+	if painting.room != Vector2.ZERO:
+		file.head.room = [painting.room.x, painting.room.y]
 	return file
+
+
+## El tamaño de una obra, por su cabecera.
+static func canvas_of(head: Dictionary) -> Vector2:
+	return Vector2(head.canvas[0], head.canvas[1])
+
+
+## Y lo que hay pintado en sus márgenes. Solo está si hay algo.
+static func room_of(head: Dictionary) -> Vector2:
+	return Vector2(head.room[0], head.room[1]) if head.has("room") else Vector2.ZERO
 
 
 ## Repetir su cinta aquí podría no dar exactamente lo mismo. Abrirla sí: lo que se abre es su estado final.

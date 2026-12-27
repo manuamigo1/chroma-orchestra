@@ -19,7 +19,7 @@ extends RefCounted
 ## salta. Se cambia FORMAT cuando una versión anterior ya no sepa leer lo escrito; añadir datos o bloques no lo exige.
 ##
 ## Formato 2: la punta de cada trazo (`nib`) y el Grafito del paisaje. En los de formato 1, toda punta es la normal. `free`, en un
-## trazo, es opcional: solo está si es verdad (MusicalStroke.is_free).
+## trazo, es opcional: solo está si es verdad (MusicalStroke.is_free). También `room`, en trazos y formas: lo pintado en los márgenes.
 
 const EXTENSION := "chroma-obra"
 const FORMAT := 2

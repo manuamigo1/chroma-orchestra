@@ -213,13 +213,15 @@ func _process(delta: float) -> void:
 	var pen := _stylus.current
 	_painting.playing = _playing
 	_painting.levels = _balance.levels
-	_painting.push(pen.is_down and is_deforming(), pen.pos, pen.pressure, pen.velocity.length())
+	_painting.push(pen.is_down and is_deforming(), _painting.from_window(pen.pos), pen.pressure, pen.velocity.length() / _painting.zoom)
 	_painting.advance(delta)
 	_update_scene(delta)
 	var erasing := _active_mode() == Mode.ERASE
 	_eraser_cursor.wet = _on_shades and not erasing
 	_eraser_cursor.update(delta, (erasing or _on_shades and _active_mode() == Mode.PAINT) and not _welcome.is_waiting()
-			and (pen.is_down or _stylus.can_hover), _stylus.hover_pos, _painting.erasing or _painting.shading != null)
+			and (pen.is_down or _stylus.can_hover), _painting.from_window(_stylus.hover_pos), _painting.erasing or _painting.shading != null)
+	_guides.canvas = _painting.canvas
+	_guides.view = _painting.view
 	_guides.update(delta, _fold > 1 and _active_mode() == Mode.PAINT and not _on_shades and not _welcome.is_waiting(),
 			_background.darkness())
 	_update_balance(delta)
@@ -390,7 +392,9 @@ func open_work(path: String) -> bool:
 	_show_biome(biome, Vector2.ZERO, true)
 	_background.show_paper(file.state.paper, file.state.tint, Vector2.ZERO, true)
 	_picker.show_paper(file.state.paper, file.state.tint, biome)
+	_painting.frame(Work.canvas_of(file.head))
 	Snapshot.put(_painting, file.state)
+	_painting.fit() # Ya se sabe si hay algo en los márgenes
 	_painting.sound_all()
 	tape.resume(Work.takes_of(file, ids, _biomes), int(file.head.seed), _audio.get_scenes()[_scene].bpm)
 	_painting.tape = tape
@@ -423,6 +427,7 @@ func _put_away() -> void:
 	_painting.clear(false)
 	_painting.clear(true)
 	_painting.history.clear()
+	_painting.fit() # En blanco, vuelve a medir lo que la ventana
 	_background.hour = 0.0 # Toda pieza empieza por la A
 	_hold_music()
 
@@ -670,6 +675,7 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		return
 	var began := sample.is_down and not _was_down
 	_was_down = sample.is_down
+	var pos := _painting.from_window(sample.pos)
 	if began:
 		_open_only(null)
 	if sample.eraser and _shown_mode != Mode.ERASE:
@@ -682,32 +688,32 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	if _painting.erasing:
 		if sample.is_down:
 			_eraser_cursor.press(sample.pressure)
-			_painting.erase_to(sample.pos, _eraser_cursor.radius)
+			_painting.erase_to(pos, _eraser_cursor.radius)
 		else:
 			_painting.end_erase()
 	elif _painting.shading != null:
 		if sample.is_down:
 			_shade_with(sample.pressure)
-			_painting.shade_to(sample.pos, _shade_pressure, _eraser_cursor.radius)
+			_painting.shade_to(pos, _shade_pressure, _eraser_cursor.radius)
 		elif not _painting.end_shade():
 			_toolbar.announce_missed(_shade, _active_mode() == Mode.ERASE)
 	elif began and _on_shades and _active_mode() in [Mode.PAINT, Mode.ERASE]:
 		_shade_pressure = sample.pressure
 		_shade_with(sample.pressure)
-		_painting.begin_shade(_shade, _active_mode() == Mode.ERASE, sample.pos, _shade_pressure, _eraser_cursor.radius)
+		_painting.begin_shade(_shade, _active_mode() == Mode.ERASE, pos, _shade_pressure, _eraser_cursor.radius)
 	elif began and _active_mode() == Mode.ERASE:
 		_eraser_cursor.press(sample.pressure)
-		_painting.begin_erase(sample.pos, _eraser_cursor.radius, _on_land)
+		_painting.begin_erase(pos, _eraser_cursor.radius, _on_land)
 	elif not _painting.is_drawing():
 		if began and _active_mode() == Mode.PAINT:
-			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, sample.pos, sample.pressure) if _on_land
-					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, sample.pos, sample.pressure, randf(),
-							get_viewport_rect().get_center(), Brushes.role_of(_brush, _pigments[_brush]) in _cued)):
+			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, pos, sample.pressure) if _on_land
+					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, pos, sample.pressure, randf(),
+							0.5 * _painting.canvas, Brushes.role_of(_brush, _pigments[_brush]) in _cued)):
 				_toolbar.flash_count()
 			elif not _on_land:
 				_sound_first_touch()
 	elif sample.is_down:
-		_painting.extend_to(sample.pos, sample.pressure)
+		_painting.extend_to(pos, sample.pressure)
 	else:
 		_finish_drawing()
 
@@ -928,16 +934,16 @@ func _update_scene(delta: float) -> void:
 
 
 ## El lienzo cambia de bioma: el fondo entra desde `origin` y los trazos, que siguen vivos, toman los colores
-## nuevos en una ola que sale de ahí.
+## nuevos en una ola que sale de ahí. Aquí los orígenes son de la ventana, donde está la barra.
 func _dress(biome: SceneLibrary.Biome, origin: Vector2) -> void:
 	_toolbar.show_creature(biome)
 	if _background.biome != biome:
 		_show_biome(biome, origin)
-	_painting.recolor(biome, origin)
+	_painting.recolor(biome, _painting.from_window(origin))
 
 
 func _show_biome(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -> void:
-	_painting.show_biome(biome, origin, at_once)
+	_painting.show_biome(biome, _painting.from_window(origin), at_once)
 	_toolbar.show_palette(biome.palette, biome.ink)
 	_paints.show_palette(biome.palette, biome.ink)
 	_balance.show_palette(biome.palette, biome.ink)
@@ -946,7 +952,7 @@ func _show_biome(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -
 
 ## Otro fondo para el mismo bioma: la música no se entera.
 func _change_paper(id: int, tint: int, origin: Vector2) -> void:
-	_painting.show_paper(id, tint, origin)
+	_painting.show_paper(id, tint, _painting.from_window(origin))
 	_picker.show_paper(id, tint, _background.biome)
 
 

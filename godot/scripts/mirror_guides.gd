@@ -10,10 +10,19 @@ const STEP := 9.0 # px entre dos puntos de la línea
 const INK: Array[Color] = [Color("3a2f45"), Color(1.0, 0.93, 0.85)]
 
 var fold := 1
+var canvas := Vector2.ZERO: ## El tamaño de la obra: su centro es el de la simetría
+	set(value):
+		if canvas != value:
+			canvas = value
+			queue_redraw()
+var view := Rect2(): ## Lo que se ve de ella: llegan hasta el borde
+	set(value):
+		if view != value:
+			view = value
+			queue_redraw()
 
 var _level := 0.0
 var _fresh := 0.0
-var _size := Vector2.ZERO
 
 
 func show_fold(value: int) -> void:
@@ -31,18 +40,15 @@ func update(delta: float, wanted: bool, night: float) -> void:
 	if not visible:
 		return
 	modulate = Color(INK[0].lerp(INK[1], night), _level * (lerpf(FAINT.x, FAINT.y, night) + FRESH * _fresh))
-	if _size != get_viewport_rect().size:
-		_size = get_viewport_rect().size
-		queue_redraw()
 
 
 func _draw() -> void:
-	var center := get_viewport_rect().get_center()
+	var center := 0.5 * canvas
 	@warning_ignore("integer_division")
 	var axes := fold / 2
 	for k in 2 * axes: # Cada medio eje, desde el centro
 		var way := Vector2.from_angle(0.5 * PI + PI * k / axes)
-		var reach := center / way.abs().max(Vector2.ONE * 0.0001)
+		var reach := 0.5 * view.size / way.abs().max(Vector2.ONE * 0.0001) # La vista está centrada en la obra
 		var line := PackedVector2Array()
 		var shades := PackedColorArray()
 		for i in range(1, ceili(minf(reach.x, reach.y) / STEP) + 1):

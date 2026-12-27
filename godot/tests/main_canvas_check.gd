@@ -42,7 +42,7 @@ const ScorePainter := preload("res://scripts/score_painter.gd")
 const GreatWave := preload("res://scripts/great_wave.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -202,6 +202,16 @@ func _initialize() -> void:
 	if _runs("ola"):
 		_check_wave_gestures()
 		await _check_wave_painted()
+	if _runs("ventana"):
+		await _check_window_fit()
+		await _check_window_pen()
+		await _check_window_margins()
+		await _check_window_hills()
+		await _check_window_works()
+		await _check_window_replay()
+		if DisplayServer.get_name() != "headless":
+			await _check_window_look()
+			await _check_window_cover()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -261,7 +271,7 @@ func _check_drawing() -> void:
 		mean += stroke.points[i].x / (stroke.points.size() - 1)
 		if i > 1:
 			sharpest = maxf(sharpest, absf((stroke.points[i - 1] - stroke.points[i - 2]).angle_to(segment)))
-	_check(worst < 0.01 and sharpest < deg_to_rad(20), "Curva suave con puntos cada 8 px")
+	_check(worst < 0.01 and sharpest < deg_to_rad(20), "Curva suave con puntos cada 8 px (%.3f, %.0f grados)" % [worst, rad_to_deg(sharpest)])
 	var thickest: float = Array(stroke.pressures).max()
 	_check(stroke.pressures[3] < 0.35 and thickest > 0.8, "La presion del lapiz llega al trazo")
 	await _seconds(2.5)
@@ -986,7 +996,7 @@ func _check_mirror_land() -> void:
 				var at := copy * inside
 				if not screen.grow(-12.0).has_point(at):
 					continue
-				if land.shape_at(at, 6.0) != shape or not shape.area().has_point(at):
+				if land.shape_at(at, 6.0) != shape or not shape.area(_painting().view).has_point(at):
 					fails.append("%dx %s: la goma no la encuentra en %s" % [fold, LandShape.TITLES[tool], at])
 				if shown and not _soaked(empty, painted, at):
 					fails.append("%dx %s: no se ve en %s" % [fold, LandShape.TITLES[tool], at])
@@ -4598,7 +4608,7 @@ func _start_blank() -> void:
 	_audio.set_playing(true)
 	await _seconds(0.4)
 	_canvas._show_count()
-	_check(_nodes() == 0 and _painting().history.is_empty() and _painting().undone.is_empty(), "En blanco")
+	_check(_nodes() == 0 and _painting().history.is_empty() and _painting().undone.is_empty(), "En blanco" if _nodes() == 0 else "En blanco (%d %s %s)" % [_nodes(), _painting().history, _painting().undone])
 
 
 ## La obra y lo que tiene pedido el motor. Las capas no tienen orden: aquí van por su sitio en el motor.
@@ -4810,10 +4820,13 @@ func _check_redo_forgets() -> void:
 	await _click(_ui("Tools").get_child(LandShape.Tool.HILL))
 	_line(Vector2(300, 320), Vector2(700, 330), 0.6)
 	_canvas.undo()
-	land.resize(Vector2(1300, 900))
+	await _resize_to(Vector2i(900, 900))
 	_canvas.redo()
-	_check(land.shapes.size() == 1 and land.shapes[0]._screen == Vector2(1300, 900), "Una colina rehecha en otra ventana llega hasta el suelo")
-	land.resize(Vector2(SIZE))
+	await _frames(2)
+	var hill := land.shapes[0] if land.shapes.size() == 1 else null
+	_check(hill != null and hill.area(_painting().view).end.y >= _painting().view.end.y - 0.01 and _painting().canvas == Vector2(SIZE),
+			"Una colina rehecha en otra ventana llega hasta el borde de abajo")
+	await _resize_to(SIZE)
 
 
 func _check_redo_tape() -> void:
@@ -6618,3 +6631,472 @@ func _check_wave_painted() -> void:
 		painting.audio.queue_free()
 		painting.get_parent().queue_free()
 	await _frames(1)
+
+
+# --- Ventanas de otro tamaño ------------------------------------------------------------
+
+
+const WINDOWS := {"mayor": Vector2i(1500, 850), "menor": Vector2i(640, 360), "4:3": Vector2i(800, 600), "ultrapanoramica": Vector2i(1500, 640)}
+
+
+func _resize_to(size: Vector2i) -> void:
+	if DisplayServer.get_name() == "headless":
+		root.content_scale_size = size
+	else:
+		root.size = size
+	await _frames(3)
+
+
+## Un trazo dado en unidades de la obra, desde la ventana que haya.
+func _line_in_work(from: Vector2, to: Vector2, pressure: float, steps := 40) -> void:
+	_line(_painting().to_window(from), _painting().to_window(to), pressure, steps)
+
+
+## Lo mismo, punto a punto, salvo el redondeo de ir y volver de la ventana.
+func _same_points(a: PackedVector2Array, b: PackedVector2Array, slack := 0.05) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i].distance_to(b[i]) > slack:
+			return false
+	return true
+
+
+func _check_window_fit() -> void:
+	await _start_blank()
+	var painting := _painting()
+	_check(root.canvas_transform == Transform2D.IDENTITY and painting.zoom == 1.0 and painting.view == Rect2(Vector2.ZERO, SIZE)
+			and painting.canvas == Vector2(SIZE), "En la ventana en la que nace, la obra no se escala ni se mueve")
+	for title: String in WINDOWS:
+		await _resize_to(WINDOWS[title])
+		_check(painting.canvas == Vector2(WINDOWS[title]) and root.canvas_transform == Transform2D.IDENTITY, "Con el lienzo vacio, la obra mide lo que la ventana (%s)" % title)
+	await _resize_to(SIZE)
+	await _paint_a_piece()
+	var look := _final_look()
+	var asked := str(_asked_of_engine())
+	_check(painting.room == Vector2.ZERO, "Sin margenes a la vista no se guarda ninguno")
+	for title: String in WINDOWS:
+		var window: Vector2i = WINDOWS[title]
+		await _resize_to(window)
+		var zoom := minf(window.x / float(SIZE.x), window.y / float(SIZE.y))
+		var shown := Rect2(painting.to_window(Vector2.ZERO), painting.canvas * painting.zoom)
+		_check(painting.canvas == Vector2(SIZE) and is_equal_approx(painting.zoom, zoom) and Rect2(Vector2.ZERO, window).grow(0.1).encloses(shown)
+				and shown.get_center().distance_to(0.5 * window) <= 1.0, "Pintada, se encaja entera y centrada (%s: x %.3f)" % [title, painting.zoom])
+		var over := root.canvas_transform * painting.view
+		_check(over.position.length() < 0.01 and over.size.distance_to(window) < 0.01 and painting.view.grow(0.01).encloses(Rect2(Vector2.ZERO, SIZE)),
+				"  y se ve lo que cabe en la ventana, con los margenes (%s)" % painting.view)
+		var background := painting.background
+		_check(background._day.size == Vector2(window) and background.night_sheet.get_rect().is_equal_approx(painting.view)
+				and background.night_stage.canvas_transform == root.canvas_transform and background.landscape._stages[0].size == window, "  el fondo la llena")
+		_check(_canvas.get_node("%Toolbar").get_global_transform_with_canvas().get_scale() == Vector2.ONE, "  y la barra no escala")
+	_check(_same_look(look, _final_look()) and str(_asked_of_engine()) == asked, "Cambiar de ventana no toca ni el dibujo ni lo que suena")
+	await _resize_to(SIZE)
+	_check(root.canvas_transform == Transform2D.IDENTITY and painting.view == Rect2(Vector2.ZERO, SIZE), "Y de vuelta a la suya, ni escala ni se mueve")
+
+	# Con algo que deshacer o rehacer, la obra sigue siendo la misma.
+	await _start_blank()
+	_line(Vector2(300, 200), Vector2(600, 260), 0.6)
+	_canvas.undo()
+	await _resize_to(WINDOWS["4:3"])
+	_check(painting.canvas == Vector2(SIZE), "Vacia, pero con algo que rehacer, conserva su tamano")
+	_canvas.redo()
+	_canvas.wipe()
+	await _frames(2)
+	_check(painting.canvas == Vector2(SIZE), "  y tambien tras la papelera")
+	_painting().clear(false)
+	_check(painting.canvas == Vector2(WINDOWS["4:3"]) and painting.zoom == 1.0, "  sin nada que pueda volver, toma el de la ventana")
+	await _resize_to(SIZE)
+
+
+func _check_window_pen() -> void:
+	var painting := _painting()
+	var paths: Array[PackedVector2Array] = []
+	var cuts: Array[PackedByteArray] = []
+	var lands: Array[PackedVector2Array] = []
+	var pushes: Array[Vector2] = []
+	for title: String in ["la suya"] + WINDOWS.keys():
+		await _resize_to(SIZE)
+		await _start_blank()
+		await _pick(3)
+		_line(Vector2(60, 60), Vector2(120, 60), 0.5) # Fija el tamaño
+		if WINDOWS.has(title):
+			await _resize_to(WINDOWS[title])
+		_line_in_work(Vector2(300, 200), Vector2(800, 300), 0.6)
+		paths.append(painting.strokes[-1].points)
+		_canvas._set_mode(_canvas.Mode.ERASE)
+		var at := painting.to_window(Vector2(550, 250))
+		_button(at, true)
+		_motion(at + Vector2(1, 0), 0.5)
+		await _frames(2)
+		var cursor: Node2D = _canvas._eraser_cursor
+		if WINDOWS.has(title) and title == "menor":
+			_check(cursor.get_global_transform_with_canvas().origin.distance_to(at + Vector2(1, 0)) < 0.5
+					and absf(cursor.radius * cursor.get_global_transform_with_canvas().get_scale().x - cursor.radius * painting.zoom) < 0.01, "El cursor de la goma esta bajo el lapiz y crece o encoge con la obra")
+		_button(at + Vector2(1, 0), false)
+		cuts.append(painting.strokes[-1].gone)
+		_canvas._set_mode(_canvas.Mode.DEFORM)
+		while painting.field.strength > 0.0:
+			await _frames(1)
+		var from := painting.to_window(Vector2(760, 285))
+		_button(from, true)
+		for i in 6:
+			_motion(from + Vector2(0, 4 * i) * painting.zoom, 0.8)
+			await _frames(1)
+		pushes.append(painting.field.position)
+		_button(from, false)
+		_canvas._set_mode(_canvas.Mode.PAINT)
+		_canvas._set_land(true)
+		_canvas._tool = LandShape.Tool.HILL
+		_line_in_work(Vector2(200, 400), Vector2(700, 380), 0.6)
+		lands.append(painting.landscape.shapes[-1].points)
+		_canvas._tool = LandShape.Tool.BLOT
+		_canvas._set_land(false)
+	var titles := ["la suya"] + WINDOWS.keys()
+	for i in range(1, titles.size()):
+		_check(_same_points(paths[0], paths[i]) and _same_points(lands[0], lands[i]), "El mismo gesto deja el mismo trazo y la misma forma (%s)" % titles[i])
+		_check(cuts[0].count(1) > 0 and absi(cuts[0].count(1) - cuts[i].count(1)) <= 1, "  la goma se lleva lo mismo (%d y %d puntos)" % [cuts[0].count(1), cuts[i].count(1)])
+		_check(pushes[0].distance_to(pushes[i]) < 1.0, "  y el empuje cae en el mismo sitio")
+
+	# La ventana cambia a mitad de un trazo.
+	await _resize_to(SIZE)
+	await _start_blank()
+	_button(Vector2(300, 200), true)
+	for i in range(1, 11):
+		_motion(Vector2(300 + 20 * i, 200), 0.6)
+	await _resize_to(WINDOWS["4:3"])
+	for i in range(11, 21):
+		_motion(painting.to_window(Vector2(300 + 20 * i, 200)), 0.6)
+	_button(painting.to_window(Vector2(700, 200)), false)
+	var straight := painting.strokes.size() == 1
+	for point in painting.strokes[0].points if straight else PackedVector2Array():
+		straight = straight and absf(point.y - 200.0) < 0.1 and point.x >= 299.9 and point.x < 700.1
+	_check(straight and painting.canvas == Vector2(SIZE), "Redimensionar a mitad de un trazo no lo rompe")
+	await _resize_to(SIZE)
+
+
+func _check_window_margins() -> void:
+	var painting := _painting()
+	for title: String in ["ultrapanoramica", "4:3"]:
+		var axis := 0 if title == "ultrapanoramica" else 1
+		await _resize_to(SIZE)
+		await _start_blank()
+		await _pick(3)
+		_line(Vector2(500, 300), Vector2(560, 300), 0.5)
+		await _resize_to(WINDOWS[title])
+		var view := painting.view
+		var zoom := painting.zoom
+		var edge := view.position + Vector2(12, 12)
+		_line_in_work(edge, edge + (Vector2(20, 300) if axis == 0 else Vector2(300, 20)), 0.6)
+		await _frames(2)
+		var stroke := painting.strokes[-1]
+		_check(stroke.points[0].distance_to(edge) < 0.1 and stroke.points[0][axis] < 0.0, "Se pinta tambien en los margenes, sin recortar (%s: %s)" % [title, stroke.points[0].round()])
+		var layer: FakeAudioBridge.Layer = _audio.layers[stroke.layer_id]
+		_check(stroke.pan >= -1.0 and stroke.pan <= 1.0 and absi(layer.register_shift) <= 7 and layer.cycle in [0.0, 1.0, 2.0, 4.0, 8.0] and _audio.errors == 0,
+				"  y al motor no le llega nada fuera de sus limites (paneo %.2f, registro %d, motivo %.0f)" % [stroke.pan, layer.register_shift, layer.cycle])
+		_check(stroke.room[axis] > 0.0 and stroke.room[1 - axis] == 0.0 and painting.room == stroke.room and painting.zoom == zoom and painting.view == view,
+				"  guarda cuanto se sale (%s) y la vista no se mueve" % stroke.room)
+		var asked := str(_asked_of_engine())
+		await _resize_to(SIZE)
+		var whole := Rect2(Vector2.ZERO, SIZE).grow_individual(painting.room.x, painting.room.y, painting.room.x, painting.room.y)
+		_check(painting.zoom < 1.0 and painting.view.grow(0.01).encloses(whole) and painting.view.has_point(stroke.points[0])
+				and painting.view.get_center().distance_to(0.5 * SIZE) < 0.01, "En la suya se encoge un poco para que entre, y sigue centrada (x %.3f)" % painting.zoom)
+		_canvas.undo()
+		await _frames(2)
+		_check(painting.room == Vector2.ZERO and root.canvas_transform == Transform2D.IDENTITY, "  sin ese trazo, el margen desaparece")
+		_canvas.redo()
+		await _frames(2)
+		_check(painting.room == stroke.room and painting.zoom < 1.0 and str(_asked_of_engine()) == asked, "  y vuelve con el")
+		painting.erasure = null
+		painting.erase_stroke(stroke)
+		painting.erasure = null
+		painting._erased_something()
+		await _frames(2)
+		_check(painting.room == Vector2.ZERO and painting.zoom == 1.0, "  borrado entero, tambien se va")
+
+	# Lo que no se vio no cuenta: ni lo que se sale de la ventana ni las copias que caen fuera.
+	await _resize_to(SIZE)
+	await _start_blank()
+	await _pick(3)
+	_button(Vector2(60, 300), true)
+	for i in range(1, 11):
+		_motion(Vector2(60 - 20 * i, 300), 0.6)
+	_button(Vector2(-140, 300), false)
+	_check(painting.strokes[-1].points[-1].x < -100.0 and painting.strokes[-1].room == Vector2.ZERO, "Un trazo que se sale de la ventana no pide margen")
+	_canvas._fold = 8
+	_line(Vector2(100, 200), Vector2(180, 300), 0.6)
+	_check(painting.strokes[-1].copies.size() == 8 and painting.strokes[-1].room == Vector2.ZERO, "  ni las copias a 8x que no se veian")
+	await _resize_to(WINDOWS["4:3"])
+	var margin := -painting.view.position.y
+	_line_in_work(Vector2(200, 250), Vector2(260, 300), 0.6)
+	var star := painting.strokes[-1]
+	var worst := 0.0
+	for copy in star.copies:
+		for point in star.points:
+			var at := copy * point
+			if painting.view.has_point(at):
+				worst = maxf(worst, maxf(-at.y, at.y - SIZE.y))
+	_check(worst > 0.0 and star.room.y >= worst and star.room.y <= margin + 0.001 and star.room.x == 0.0, "  y si se ven, si (%.0f de %.0f px)" % [star.room.y, margin])
+	_check(star.mirror_center == 0.5 * Vector2(SIZE) and star.copies == Mirror.copies(8, 0.5 * Vector2(SIZE)), "La simetria es la del centro de la obra")
+	await _frames(2)
+	var guides: Node2D = _canvas._guides
+	_check(guides.canvas == Vector2(SIZE) and guides.view == painting.view, "  y sus guias llegan hasta los margenes")
+	_canvas._fold = 1
+	await _resize_to(SIZE)
+
+
+func _check_window_hills() -> void:
+	var painting := _painting()
+	var land := painting.landscape
+	for fold: int in [1, 4, 8]:
+		await _resize_to(SIZE)
+		await _start_blank()
+		_canvas._set_land(true)
+		_canvas._tool = LandShape.Tool.HILL
+		_canvas._fold = fold
+		_line(Vector2(5, 420), Vector2(1147, 400), 0.6)
+		_line(Vector2(300, 480), Vector2(800, 460), 0.6)
+		var side := land.shapes[0]
+		var alone := land.shapes[1]
+		var before := var_to_str([side._bodies, alone._bodies])
+		var area := side.area(painting.view)
+		_check(Rect2(Vector2.ZERO, SIZE).encloses(area), "Colinas a %dx: en su ventana no ocupan mas que ella" % fold)
+		var inside := 0
+		for x in range(1, SIZE.x, 36):
+			for y in range(1, SIZE.y, 36):
+				for part in side._skirt + alone._skirt:
+					inside += int(Geometry2D.is_point_in_polygon(Vector2(x, y), part))
+		_check(inside == 0, "  lo que se anade queda siempre fuera de la obra")
+		for title: String in WINDOWS:
+			await _resize_to(WINDOWS[title])
+			var view := painting.view
+			var reaches := true
+			for i in 21: # Por todo el borde de abajo, y por los lados hasta la altura a la que se dibujó
+				reaches = reaches and side.touches(Vector2(lerpf(view.position.x + 1.0, view.end.x - 1.0, i / 20.0), view.end.y - 1.0), 0.0)
+				var y := lerpf(425.0, view.end.y - 1.0, i / 20.0)
+				reaches = reaches and side.touches(Vector2(view.position.x + 1.0, y), 0.0) and side.touches(Vector2(view.end.x - 1.0, y), 0.0)
+			reaches = reaches and alone.touches(Vector2(550, view.end.y - 1.0), 0.0)
+			_check(reaches and view.grow(2.0).encloses(side.area(view)) and side.area(view).end.y >= view.end.y - 0.01, "  llegan al borde de la ventana (%s: %s de %s)" % [title, side.area(view), view])
+		_check(var_to_str([side._bodies, alone._bodies]) == before, "  y su contorno no cambia")
+		_check(side.room == Vector2.ZERO and alone.room == Vector2.ZERO, "  ni piden margen por ello")
+	# Pintada ya desde un margen.
+	_canvas._fold = 1
+	await _resize_to(SIZE)
+	await _start_blank()
+	_canvas._set_land(true)
+	_canvas._tool = LandShape.Tool.HILL
+	_line(Vector2(400, 500), Vector2(600, 500), 0.6)
+	await _resize_to(WINDOWS["ultrapanoramica"])
+	var left := painting.view.position.x
+	_line_in_work(Vector2(left + 20, 300), Vector2(500, 420), 0.6, 60)
+	var hill := land.shapes[-1]
+	var full := true
+	for i in 30:
+		var x := lerpf(left + 2.0, 480.0, i / 29.0)
+		full = full and hill.touches(Vector2(x, maxf(300.0, lerpf(300.0, 420.0, (x - left - 20.0) / (480.0 - left))) + 14.0), 0.0) and hill.touches(Vector2(x, 640.0), 0.0)
+	_check(hill.points[0].x < -20.0 and hill.room.x > 0.0 and full, "Una colina que nace en un margen esta llena por debajo (%s)" % hill.room)
+	_canvas._set_land(false)
+	_canvas._tool = LandShape.Tool.BLOT
+	await _resize_to(SIZE)
+
+
+func _check_window_works() -> void:
+	var painting := _painting()
+	_canvas.works_folder = _works()
+	_keeper().folder = _works()
+	var take_cover: Callable = _keeper().take_cover
+	_keeper().take_cover = func(done: Callable) -> void: done.call(PackedByteArray())
+	await _start_blank()
+	await _paint_a_piece()
+	var asked := str(_asked_of_engine())
+	_keeper().flush(true)
+	var look := _final_look()
+	var path := _works().path_join(_files()[-1]) if not _files().is_empty() else ""
+	var data: WorkFile = WorkFile.read(path)
+	_check(Work.canvas_of(data.head) == Vector2(SIZE) and not data.head.has("room") and data.state.strokes.all(func(stroke: Dictionary) -> bool: return not stroke.has("room"))
+			and data.state.shapes.all(func(shape: Dictionary) -> bool: return not shape.has("room")), "Sin nada en los margenes, el archivo es como antes")
+	for title: String in WINDOWS:
+		await _resize_to(WINDOWS[title])
+		_check(_canvas.open_work(path) and painting.canvas == Vector2(SIZE) and _same_look(look, _final_look()) and str(_asked_of_engine()) == asked,
+				"Guardada en una ventana y abierta en otra, es la misma obra (%s)" % title)
+		_check(is_equal_approx(painting.zoom, minf(WINDOWS[title].x / float(SIZE.x), WINDOWS[title].y / float(SIZE.y))), "  encajada en ella")
+		var landing := Notebook.landing(data.head, Vector2(WINDOWS[title]))
+		_check(landing.distance_to(painting.canvas * painting.zoom) < 0.5, "  y su miniatura aterriza justo encima")
+
+	# Con algo en los margenes, y vuelta a guardar.
+	await _resize_to(WINDOWS["ultrapanoramica"])
+	await _pick(3)
+	_line_in_work(painting.view.position + Vector2(15, 40), painting.view.position + Vector2(40, 260), 0.6)
+	await _frames(2)
+	var room := painting.room
+	look = _final_look()
+	asked = str(_asked_of_engine())
+	_keeper().flush(true)
+	data = WorkFile.read(path)
+	_check(room.x > 0.0 and Work.canvas_of(data.head) == Vector2(SIZE) and Work.room_of(data.head) == room, "Retocada en otra ventana, guarda su tamano y el margen (%s)" % room)
+	await _resize_to(SIZE)
+	_check(_canvas.open_work(path) and painting.room == room and _same_look(look, _final_look()) and str(_asked_of_engine()) == asked and painting.view.has_point(painting.strokes[-1].points[0]),
+			"  y al abrirla no se recorta nada (x %.3f)" % painting.zoom)
+	var shown := WorkCover.framed(painting.canvas, room)
+	_check(is_equal_approx(shown.x / shown.y, SIZE.x / float(SIZE.y)) and shown.x >= SIZE.x + 2.0 * room.x - 0.01
+			and Notebook.landing(data.head, SIZE).distance_to(shown * painting.zoom) < 0.5, "  la miniatura tiene la forma de la obra, con los margenes dentro")
+	_canvas._start_anew()
+	_check(painting.canvas == Vector2(SIZE) and painting.room == Vector2.ZERO and painting.zoom == 1.0, "Un lienzo nuevo vuelve a medir lo que la ventana")
+	_keeper().take_cover = take_cover
+	_keeper().folder = ""
+	_canvas.works_folder = ""
+	_remove_works()
+
+
+func _check_window_replay() -> void:
+	var painting := _painting()
+	var replay := _replayer()
+	await _start_blank()
+	await _paint_a_piece()
+	await _resize_to(WINDOWS["ultrapanoramica"])
+	await _pick(3)
+	_line_in_work(painting.view.position + Vector2(15, 40), painting.view.position + Vector2(40, 260), 0.6)
+	await _frames(2)
+	_canvas._change_paper(Papers.GARDEN, 0, painting.to_window(Vector2(300, 100)))
+	_check((_canvas.tape.takes[-1].settings.origin as Vector2).distance_to(Vector2(300, 100)) < 0.01, "El origen de un cambio de fondo queda en la cinta en unidades de la obra")
+	var look := _final_look()
+	_canvas._open_replay()
+	while not replay.is_ready:
+		await _frames(1)
+	replay.begin_drag(replay.duration)
+	await _frames(2)
+	while not replay.has_arrived:
+		await _frames(1)
+	var again := _look_of(replay.painting, false)
+	again[1] = 0
+	_check(not replay.has_diverged and _same_look(look, again), "Volver a ver da la misma obra en otra ventana")
+	_check(replay.painting.canvas == painting.canvas and replay.painting.room == painting.room and replay.painting.zoom == painting.zoom and replay.painting.view == painting.view, "  encajada igual que el lienzo")
+	await _resize_to(WINDOWS["4:3"])
+	_check(replay.painting.get_viewport().size == WINDOWS["4:3"] and is_equal_approx(replay.painting.zoom, painting.zoom) and replay.painting.view.is_equal_approx(painting.view)
+			and replay._view.get_global_rect().size == Vector2(WINDOWS["4:3"]), "  y sigue a la ventana si cambia mientras se ve")
+	replay.end_drag()
+	replay.film.read_frame = func(_texture: ViewportTexture, _done: Callable) -> void: pass
+	_check(replay.save_film("C:/videos/margen.mp4"), "El video se empieza a guardar")
+	var film: Painting = replay.film._painting
+	var whole := Rect2(Vector2.ZERO, SIZE).grow_individual(painting.room.x, painting.room.y, painting.room.x, painting.room.y)
+	_check(replay.film.size == Vector2i(1920, 1080) and film.view.grow(0.01).encloses(whole) and film.canvas == painting.canvas and is_equal_approx(film.view.size.aspect(), 16.0 / 9.0),
+			"  con las medidas de siempre, y lo de los margenes dentro (%s)" % film.view)
+	replay.film.cancel()
+	_canvas._close_replay()
+	await _seconds(0.5)
+	_canvas.undo()
+	await _frames(2)
+	_canvas._open_replay()
+	while not replay.is_ready:
+		await _frames(1)
+	replay.save_film("C:/videos/entera.mp4")
+	film = replay.film._painting
+	_check(film.zoom == 1.0 and film.view == Rect2(Vector2.ZERO, SIZE) and replay.film.size == Vector2i(1920, 1080), "Sin nada en los margenes, el video es el de siempre")
+	replay.film.cancel()
+	_canvas._close_replay()
+	await _seconds(0.5)
+	await _resize_to(SIZE)
+
+
+## Las dos imágenes, por casillas: la mayor diferencia de sus medias.
+func _apart(a: Image, b: Image, height := 0.8) -> float:
+	var worst := 0.0
+	for y in range(0, int(a.get_height() * height) - 7, 8):
+		for x in range(0, a.get_width() - 7, 8):
+			var d := Vector3.ZERO
+			for i in 64:
+				var p := a.get_pixel(x + i % 8, y + i / 8)
+				var q := b.get_pixel(x + i % 8, y + i / 8)
+				d += Vector3(p.r - q.r, p.g - q.g, p.b - q.b) / 64.0
+			worst = maxf(worst, d.abs()[d.abs().max_axis_index()])
+	return worst
+
+
+## La parte de la ventana que es la obra, a un tamaño fijo.
+func _work_seen() -> Image:
+	await RenderingServer.frame_post_draw
+	var screen := _screen()
+	screen.convert(Image.FORMAT_RGBA8)
+	var painting := _painting()
+	var part := screen.get_region(Rect2i(Rect2(painting.to_window(Vector2.ZERO), painting.canvas * painting.zoom)))
+	part.resize(480, 270, Image.INTERPOLATE_LANCZOS)
+	return part
+
+
+## Trazos finos y anchos, de día y de noche: en una ventana de otro tamaño se ve lo mismo, más grande o más pequeño.
+func _check_window_look() -> void:
+	for paper: int in [Papers.SHEET, Papers.REEF]:
+		var title := "noche" if Papers.at(paper).night else "papel"
+		await _resize_to(SIZE)
+		await _start_blank()
+		_canvas.get_node("%Toolbar").visible = false
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		var row := 0
+		for role in 5:
+			var pigment: int = [2, 6, 7, 8, 14][role]
+			var brush: int = PICKS[role][0]
+			for nib: Brushes.Nib in [Brushes.Nib.FINE, Brushes.Nib.NORMAL]:
+				_painting().begin_stroke(brush, pigment, nib, 1, Vector2(60, 60 + 48 * row), 0.05, 0.37)
+				for i in range(1, 100):
+					_painting().extend_to(Vector2(60 + 10 * i, 60 + 48 * row + 14 * sin(i * 0.25)), 0.05 + 0.75 * i / 100.0)
+				_painting().finish_drawing()
+				row += 1
+		_canvas._playing = false
+		_audio.set_playing(false)
+		await _seconds(2.5)
+		var here := await _work_seen()
+		await _shot("ventana_%s_suya" % title)
+		for window: Vector2i in [Vector2i(1500, 844), Vector2i(864, 486), Vector2i(576, 324), Vector2i(384, 216)]:
+			await _resize_to(window)
+			await _seconds(0.4)
+			var there := await _work_seen()
+			var apart := _apart(here, there, 1.0)
+			await _shot("ventana_%s_%d" % [title, window.x])
+			_check(apart < (0.12 if window.x > 400 else 0.16), "Se ve lo mismo a otro tamano (%s, %d px de ancho: %.3f)" % [title, window.x, apart])
+		_canvas._playing = true
+		_audio.set_playing(true)
+	await _resize_to(SIZE)
+	_canvas.get_node("%Toolbar").visible = true
+
+
+## Con margenes, en cada ventana y de día y de noche: la vista entera y la miniatura.
+func _check_window_cover() -> void:
+	for paper: int in [Papers.HILLS, Papers.REEF]:
+		var night := "noche" if Papers.at(paper).night else "papel"
+		for title: String in WINDOWS:
+			await _resize_to(SIZE)
+			await _start_blank()
+			await _paint_a_piece()
+			_canvas._change_paper(paper, 0, Vector2.ZERO)
+			await _resize_to(WINDOWS[title])
+			await _seconds(2.0)
+			var view := _painting().view
+			_canvas._set_land(true)
+			_canvas._tool = LandShape.Tool.HILL
+			_line_in_work(Vector2(view.position.x + 4, 470), Vector2(view.end.x - 4, 500), 0.6, 80)
+			_canvas._tool = LandShape.Tool.BLOT
+			_canvas._set_land(false)
+			_canvas._playing = false
+			_audio.set_playing(false)
+			_line_in_work(view.position + Vector2(10, 10), view.position + Vector2(60, 220), 0.6)
+			await _seconds(1.5)
+			await _shot("margen_%s_%s" % [night, title.replace(":", "x")])
+			var got := []
+			_keeper()._cover.ask(_painting(), func(pixels: PackedByteArray) -> void: got.append(pixels))
+			for i in 20:
+				await _frames(1)
+			var cover := Image.new()
+			var bytes := WorkCover.compress(got[0], Vector2(SIZE)) if got.size() == 1 else PackedByteArray()
+			_check(not bytes.is_empty() and cover.load_webp_from_buffer(bytes) == OK and cover.get_size() == Vector2i(640, 360), "La miniatura conserva la forma de la obra (%s, %s)" % [night, title])
+			if not _shots.is_empty() and not bytes.is_empty():
+				cover.save_png(_shots.path_join("margen_%s_%s_miniatura.png" % [night, title.replace(":", "x")]))
+			var blank := 0 # Sin fondo quedaría en negro, o transparente
+			for y in [0, 1, 178, 358, 359]:
+				for x in range(0, 640, 8):
+					blank += int(cover.get_pixel(x, y).get_luminance() < (0.02 if night == "papel" else 0.0005))
+			_check(blank == 0, "  sin huecos en el fondo (%d)" % blank)
+			_canvas._playing = true
+			_audio.set_playing(true)
+	await _resize_to(SIZE)
+	await _start_blank() # Sin paisaje ni margenes, para las medidas de la GPU que vienen detras
+	await _pick(4)

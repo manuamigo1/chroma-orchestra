@@ -39,7 +39,9 @@ script = ExtResource("8")
 [node name="Replay" type="Node" parent="."]
 script = ExtResource("32")
 
-[node name="View" type="TextureRect" parent="Replay"]
+[node name="Screen" type="CanvasLayer" parent="Replay"]
+
+[node name="View" type="TextureRect" parent="Replay/Screen"]
 visible = false
 anchors_preset = 15
 anchor_right = 1.0
@@ -49,6 +51,7 @@ expand_mode = 1
 stretch_mode = 5
 
 [node name="UI" type="CanvasLayer" parent="."]
+layer = 2
 
 [node name="Welcome" parent="UI" instance=ExtResource("9")]
 unique_name_in_owner = true

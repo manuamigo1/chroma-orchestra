@@ -2,17 +2,20 @@ extends Control
 ## El cuaderno: las obras guardadas, pegadas en sus hojas, de la última a la más antigua. No hay nombres de archivo ni
 ## diálogos: cada una es su dibujo, la criatura de su bioma y el día.
 ##
-## Un toque la abre: la miniatura crece hasta ser el lienzo. Mantener el lápiz la despega y deja arrancarla; se puede volver
+## Un toque la abre: la miniatura crece hasta ser el lienzo, en el mismo sitio de la ventana en el que quedará encajada. Mantener el lápiz la despega y deja arrancarla; se puede volver
 ## a pegar hasta que se cierra el cuaderno, y solo entonces se borra. Arrastrar pasa la página; tocar fuera lo cierra.
 ##
 ## Detrás de todas, en su propia hoja, van las que trae la app (CLASSICS): con su autor en lugar del día, y no se arrancan.
 ##
 ## Todo se dibuja en `_book`, a 1000 x 580, y se escala para que quepa.
 
-signal work_chosen(path: String) ## Su miniatura ya tapa la pantalla. Se contesta con arrive()
+signal work_chosen(path: String) ## Su miniatura ya está en su sitio, y lo de detrás, a oscuras. Se contesta con arrive()
 signal changed ## Hay otra última obra, o ya no hay ninguna
 
 const WorkFile := preload("res://scripts/work_file.gd")
+const Work := preload("res://scripts/work.gd")
+const WorkCover := preload("res://scripts/work_cover.gd")
+const Painting := preload("res://scripts/painting.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Creature := preload("res://ui/creature.gd")
 const PaperSheet := preload("res://ui/paper_sheet.gd")
@@ -222,7 +225,6 @@ func arrive(opened: bool) -> void:
 		return
 	close()
 	_book.visible = false
-	_behind.visible = false
 	_flight = Flight.WAITING
 
 
@@ -682,9 +684,39 @@ func _draw_flyer() -> void:
 	elif _flight == Flight.BACK:
 		grown = 1.0 - smoothstep(0.0, 1.0, _flown / FLY_TIME)
 	var fade := 1.0 - _flown / FADE_TIME if _flight == Flight.FADING else 1.0
+	var place := landing(_flying.entry.head, size)
 	var area := _flying.box.size * _book.scale.x
-	var box := Vector2(lerpf(area.x, size.x, grown), lerpf(area.y, size.y, grown))
+	var box := area.lerp(place, grown)
 	_flyer.draw_set_transform((_book.transform * _flying.home).lerp(0.5 * size, grown), _flying.tilt * (1.0 - grown))
 	var frame := FRAME * (1.0 - grown)
+	_draw_beyond(_flying.entry.texture, box, fade * smoothstep(0.75, 1.0, grown))
 	_flyer.draw_rect(Rect2(-0.5 * box, box), Color(1.0, 1.0, 1.0, fade if frame > 0.0 else 0.0))
 	_draw_view(_flyer, _flying.entry.texture, Rect2(-0.5 * box, box).grow(-frame), _flying.creature, fade)
+
+
+## Al llegar, lo que la miniatura no tapa de una ventana con otra forma: sus bordes, estirados. Debajo se está cambiando el lienzo.
+func _draw_beyond(texture: Texture2D, box: Vector2, shown: float) -> void:
+	if texture == null or shown <= 0.0:
+		return
+	var source := texture.get_size()
+	for axis in 2:
+		var gap := 0.5 * (size[axis] - box[axis])
+		if gap < 0.5:
+			continue
+		for far: bool in [false, true]:
+			var strip := Rect2(-0.5 * box, box)
+			strip.position[axis] = 0.5 * box[axis] if far else -0.5 * box[axis] - gap
+			strip.size[axis] = gap
+			var edge := Rect2(Vector2.ZERO, source)
+			edge.position[axis] = source[axis] - 1.0 if far else 0.0
+			edge.size[axis] = 1.0
+			_flyer.draw_texture_rect_region(texture, strip, edge, Color(1.0, 1.0, 1.0, shown))
+
+
+## Lo que medirá la miniatura de una obra sobre su lienzo, ya abierta en una ventana de `window`.
+static func landing(head: Dictionary, window: Vector2) -> Vector2:
+	if not head.has("canvas"):
+		return window
+	var canvas := Work.canvas_of(head)
+	var room := Work.room_of(head)
+	return WorkCover.framed(canvas, room) * Painting.zoom_for(canvas, room, window)

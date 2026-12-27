@@ -49,8 +49,9 @@ static func size_of(canvas: Vector2i) -> Vector2i:
 	return Vector2i((Vector2(canvas) * scale * 0.5).round()) * 2
 
 
-## `score` tiene que durar lo que dure la película.
-func start(path: String, reel: Reel, score: Node, audio: Node, home: SceneLibrary.Biome, canvas: Vector2i) -> bool:
+## `score` tiene que durar lo que dure la película. `room`, lo pintado en los márgenes (Painting.room): entra también, sin cambiar
+## las medidas del vídeo.
+func start(path: String, reel: Reel, score: Node, audio: Node, home: SceneLibrary.Biome, canvas: Vector2i, room := Vector2.ZERO) -> bool:
 	size = size_of(canvas)
 	if is_running or not audio.start_video(score, path, size.x, size.y):
 		return false
@@ -83,6 +84,7 @@ func start(path: String, reel: Reel, score: Node, audio: Node, home: SceneLibrar
 	Papers.dress_noise(sheet.material)
 	sheet.material.set_shader_parameter("stage", _stage.get_texture())
 	_print.add_child(sheet)
+	_painting.frame(canvas, room)
 	reel.open(_painting)
 
 	_vsync = DisplayServer.window_get_vsync_mode()

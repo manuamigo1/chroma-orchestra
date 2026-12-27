@@ -60,8 +60,9 @@ var _front := 0
 var _day := ColorRect.new()
 var _night := ColorRect.new()
 var _lit := WorldEnvironment.new()
-var _size := Vector2.ONE # px del lienzo
-var _detail := 1.0 # Píxeles de verdad por cada uno: más de 1 en el vídeo
+var _view := Rect2(Vector2.ZERO, Vector2.ONE) # Lo que se ve, en unidades de la obra (Painting.view). El fondo lo llena entero
+var _pixels := Vector2i.ONE # Los de verdad
+var _detail := 1.0 # y cuántos por cada unidad: así el grano y el Bloom crecen y encogen con la obra
 
 
 func _ready() -> void:
@@ -100,8 +101,7 @@ func _ready() -> void:
 	night_sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	get_viewport().canvas_cull_mask &= ~LIGHT_LAYER
 	night_stage.world_2d = get_viewport().find_world_2d() # Los mismos trazos, vistos con otros ojos
-	get_viewport().size_changed.connect(_fit)
-	_fit()
+	fit()
 	_show_wave()
 
 
@@ -119,7 +119,7 @@ func darkness() -> float:
 	return lerpf(_night_of(_slots[1 - _front]), _night_of(_slots[_front]), smoothstep(0.15, 0.65, wave))
 
 
-## Viste el lienzo como propone un bioma, desde un punto de la pantalla; `at_once`, sin transición.
+## Viste el lienzo como propone un bioma, desde un punto de la obra; `at_once`, sin transición.
 func show_biome(shown: SceneLibrary.Biome, origin := Vector2.ZERO, at_once := false) -> void:
 	_show(shown, shown.paper, tint, origin, at_once)
 
@@ -155,17 +155,28 @@ func _show(shown: SceneLibrary.Biome, id: int, new_tint: int, origin: Vector2, a
 	_paint(slot)
 	landscape.dress(id)
 	for sheet: ColorRect in [_day, _night, night_sheet]:
-		sheet.material.set_shader_parameter("origin", origin / _size)
+		sheet.material.set_shader_parameter("origin", (origin - _view.position) / _view.size)
 	_show_wave()
 
 
-## La hoja de día, otra vez y para otra ventana sobre los mismos trazos (work_cover.gd).
+## La hoja de día, otra vez y para otra ventana sobre los mismos trazos (work_cover.gd). En unidades de la obra.
 func copy_day_sheet() -> ColorRect:
 	var copy := ColorRect.new()
 	copy.material = _day.material
-	copy.size = _size
+	copy.position = _view.position
+	copy.size = _view.size
 	copy.visible = _day.visible
 	return copy
+
+
+## El mismo fondo que otro, a la misma hora y con su paisaje, para verlo desde más lejos. Se llama ya en el árbol.
+func be_like(other: CanvasLayer) -> void:
+	_clock = other._clock
+	section = other.section
+	hour = other.hour
+	landscape.share(other.landscape.shapes)
+	show_biome(other.biome, Vector2.ZERO, true)
+	show_paper(other.paper, other.tint, Vector2.ZERO, true)
 
 
 ## De qué están hechos los trazos en este bioma (Biome.matter); acompaña a la transición.
@@ -238,17 +249,17 @@ func _show_wave() -> void:
 func _paint(slot: Slot) -> void:
 	var shown := Papers.at(slot.paper)
 	slot.stage.use_hdr_2d = shown.night # Con 8 bits, unos tonos tan oscuros saldrían a bandas
-	slot.stage.size = Vector2i((_size * _detail * (NIGHT_DETAIL if shown.night else 1.0)).ceil())
+	slot.stage.size = Vector2i((Vector2(_pixels) * (NIGHT_DETAIL if shown.night else 1.0)).ceil())
 	slot.view.size = slot.stage.size
 	var paint := _new_material(load(shown.shader_path))
 	if shown.night:
 		paint.set_shader_parameter("clock", _clock)
-		paint.set_shader_parameter("aspect", _size.x / _size.y)
-		paint.set_shader_parameter("height", _size.y)
+		paint.set_shader_parameter("aspect", _view.size.x / _view.size.y)
+		paint.set_shader_parameter("height", _view.size.y)
 		for part: String in ["body", "shade", "sky_top", "sky_bottom"]:
 			paint.set_shader_parameter(part, Papers.raw(slot.biome.get(part)))
 	else:
-		paint.set_shader_parameter("size", _size)
+		paint.set_shader_parameter("size", _view.size)
 		paint.set_shader_parameter("tint", Papers.raw(Color(Papers.TINTS[slot.tint][1])))
 		if slot.paper == Papers.HILLS:
 			paint.set_shader_parameter("sky", load(HILLS[0]))
@@ -258,17 +269,27 @@ func _paint(slot: Slot) -> void:
 	slot.stage.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-func _fit() -> void:
-	_size = get_viewport().get_visible_rect().size
+## Ocupa toda la ventana. `canvas`, `view` y `to` son los de la obra (Painting.fit): `to` la lleva a la ventana.
+func fit(canvas := Vector2.ZERO, view := Rect2(), to := Transform2D.IDENTITY) -> void:
+	var window := get_viewport().get_visible_rect().size
+	if view.size == Vector2.ZERO:
+		view.size = window
+		canvas = window
+	var stage := get_viewport() as SubViewport # En el vídeo, cada unidad de la ventana son varios píxeles
+	_pixels = stage.size if stage != null else Vector2i(window.ceil())
+	_view = view
+	_detail = (_pixels.x if stage != null else window.x) / view.size.x
+	_day.size = window
+	_night.size = window
+	night_sheet.position = view.position # Va en el lienzo, que ya está encajado
+	night_sheet.size = view.size
 	for sheet: ColorRect in [_day, _night, night_sheet]:
-		sheet.size = _size
-		sheet.material.set_shader_parameter("size", _size)
-	var stage := get_viewport() as SubViewport
-	_detail = stage.size.x / _size.x if stage != null else 1.0
-	night_stage.size = Vector2i(_size.ceil()) if _detail == 1.0 else stage.size
-	night_stage.size_2d_override = Vector2i.ZERO if _detail == 1.0 else Vector2i(_size.round())
+		sheet.material.set_shader_parameter("size", view.size)
+	night_stage.size = _pixels
+	night_stage.size_2d_override = Vector2i.ZERO if stage == null or Vector2(_pixels) == window else Vector2i(window.round())
+	night_stage.canvas_transform = to
 	_lit.environment = environment if _detail == 1.0 else _spread_glow(_detail)
-	landscape.resize(_size, _detail)
+	landscape.fit(canvas, view, _pixels)
 	for slot in _slots:
 		if slot.paper >= 0:
 			_paint(slot)

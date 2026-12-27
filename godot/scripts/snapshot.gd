@@ -26,6 +26,8 @@ static func take(painting: Painting) -> Dictionary:
 		})
 		if stroke.is_free:
 			strokes[-1].free = true
+		if stroke.room != Vector2.ZERO:
+			strokes[-1].room = stroke.room
 	var layers := []
 	for layer in painting.pool.layers:
 		var members := PackedInt32Array()
@@ -39,16 +41,19 @@ static func take(painting: Painting) -> Dictionary:
 		shapes.append({tool = shape.tool, color = shape.color, seed = shape.seed_value, copies = shape.copies, points = shape.points, pressures = shape.pressures})
 		if shape is Landscape.GraphiteLine:
 			shapes[-1].merge({nib = shape.nib, gone = shape.gone})
+		if shape.room != Vector2.ZERO:
+			shapes[-1].room = shape.room
 	return {strokes = strokes, layers = layers, shapes = shapes, paper = painting.background.paper, tint = painting.background.tint}
 
 
-## La deja en una obra vacía y ya vestida. Después, Painting.sound_all().
+## La deja en una obra vacía, ya vestida y con sus medidas (Painting.frame). Después, Painting.sound_all().
 static func put(painting: Painting, state: Dictionary) -> void:
 	var biome := painting.dressed()
 	for data: Dictionary in state.strokes:
 		var stroke := painting.remake_stroke(data.grain, data.fold, data.center, data.canvas)
 		stroke.nib = data.get("nib", Brushes.Nib.NORMAL) # Las de formato 1 no la traen
 		stroke.is_free = data.get("free", false)
+		stroke.room = data.get("room", Vector2.ZERO)
 		stroke.be_made_of(data.role, data.medium, data.pigment, biome.palette, biome.ink)
 		var shades: Array[PackedFloat32Array] = []
 		shades.assign(data.shades)
@@ -67,8 +72,9 @@ static func put(painting: Painting, state: Dictionary) -> void:
 	for data: Dictionary in state.shapes:
 		var copies: Array[Transform2D] = []
 		copies.assign(data.copies)
-		var shape := Landscape.new_shape(data.tool, data.color, data.get("nib", Brushes.Nib.NORMAL), painting.get_viewport_rect().size, copies)
+		var shape := Landscape.new_shape(data.tool, data.color, data.get("nib", Brushes.Nib.NORMAL), painting.canvas, copies)
 		shape.seed_value = data.seed
+		shape.room = data.get("room", Vector2.ZERO)
 		shape.remake(data.points, data.pressures)
 		if shape is Landscape.GraphiteLine:
 			shape.show_only(data.gone)

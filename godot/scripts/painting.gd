@@ -6,6 +6,9 @@ extends Node2D
 ## Su tiempo es el que le dan. En cada paso, quien la lleva llama a advance() y después a show_sound() con lo que ha
 ## durado, sea el fotograma de la pantalla o un paso fijo: nada de aquí mira el reloj del sistema ni TIME. La música la
 ## cuenta `audio`: el puente en el lienzo vivo, o cualquier cosa que responda igual.
+##
+## Tiene su propio tamaño (`canvas`), y todo lo que recibe y guarda va en esas unidades. En una ventana de otras medidas se
+## encaja entera y centrada (fit); lo que sobra a los lados también es lienzo.
 
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const Mirror := preload("res://scripts/mirror.gd")
@@ -37,6 +40,7 @@ const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantal
 const CLOCK_TURN := 3600.0 # s: a partir de aquí el ruido de los shaders perdería precisión
 const SEE_BUDGET := 6.0 # ms por paso en dibujar los trazos de una obra recién abierta: van apareciendo
 const REPLAY_CLOCK := 100.0 # s: por dónde empieza el reloj del fondo de una repetición. Siempre el mismo
+const SAME_ZOOM := 1.0e-5 # Menos que esto entre dos escalas es solo redondeo
 
 enum LandCatch { NONE, LINES, SHAPES }
 
@@ -96,6 +100,14 @@ var playing := true
 var pace := MusicalStroke.Pace.LIVE
 var levels := PackedFloat32Array([1.0, 1.0, 1.0, 1.0, 1.0]) ## Los de Equilibrio, por papel: se ven en los trazos
 
+var canvas := Vector2.ZERO ## El tamaño de la obra. Lo fija el primer gesto; antes, es el de la ventana
+var room := Vector2.ZERO ## Lo que hace falta ver además a cada lado, igual en los dos: lo más que se sale algo de lo que hay
+var view := Rect2() ## Lo que se ve en la ventana, en unidades de la obra: `canvas` y los márgenes
+var zoom := 1.0 ## Lo que mide en la ventana una unidad de la obra
+var _corner := Vector2.ZERO # Dónde cae en la ventana la esquina de `canvas`
+var _placed := [] # Las medidas con las que se encajó por última vez: ventana y obra
+var _fit_due := false # Lo que hay ha cambiado: puede necesitar otro margen, o ninguno
+
 var strokes: Array[MusicalStroke] = [] ## Terminados, del más antiguo al más reciente
 var drawing: MusicalStroke ## El que se está pintando
 # Lo que puede revertir Deshacer: trazos, formas, y pasadas de la goma y de los matices. Un trazo borrado
@@ -149,6 +161,72 @@ func _ready() -> void:
 	materials.assign([stroke_material, dry_material, water_material] + shade_materials)
 	for paint in materials:
 		Papers.dress_noise(paint)
+	changed.connect(func() -> void: _fit_due = true)
+	get_viewport().size_changed.connect(fit)
+	fit()
+
+
+# --- El sitio ------------------------------------------------------------------------
+
+
+## Encaja la obra en su ventana, sea la de la app o la de un vídeo: entera, con lo que se haya pintado en los márgenes, centrada
+## y sin deformar. Mientras no hay nada pintado ni nada que pueda volver, la obra mide lo que la ventana. Una repetición no
+## decide nada: tiene las medidas que le den (frame).
+func fit() -> void:
+	_fit_due = false
+	if pace == MusicalStroke.Pace.LIVE:
+		if is_blank() and history.is_empty() and undone.is_empty():
+			canvas = Vector2.ZERO
+		room = Vector2.ZERO
+		for stroke in strokes:
+			room = room.max(stroke.room)
+		for shape in landscape.shapes:
+			room = room.max(shape.room)
+	_place()
+
+
+## Las medidas de la obra que se va a poner aquí, antes de lo primero que se pinte.
+func frame(size: Vector2, margin := Vector2.ZERO) -> void:
+	canvas = size
+	room = margin
+	_place()
+
+
+func _place() -> void:
+	var window := get_viewport_rect().size
+	if minf(window.x, window.y) < 1.0: # Minimizada
+		return
+	if canvas == Vector2.ZERO:
+		canvas = window
+	var scale_to := zoom_for(canvas, room, window)
+	var corner := 0.5 * (window - scale_to * canvas)
+	if scale_to == 1.0:
+		corner = corner.floor() # Píxel a píxel
+	if _placed == [window, canvas] and absf(scale_to - zoom) < SAME_ZOOM * zoom and corner.distance_to(_corner) < 0.05:
+		return
+	_placed = [window, canvas]
+	zoom = scale_to
+	_corner = corner
+	view = Rect2(-corner / zoom, window / zoom)
+	var to := Transform2D(Vector2(zoom, 0.0), Vector2(0.0, zoom), corner)
+	get_viewport().canvas_transform = to # Las CanvasLayer, como la barra, no se enteran
+	background.fit(canvas, view, to)
+
+
+## La escala con la que una obra, con sus márgenes, cabe entera en una ventana.
+static func zoom_for(size: Vector2, margin: Vector2, window: Vector2) -> float:
+	var whole := size + 2.0 * margin
+	var fitted := minf(window.x / whole.x, window.y / whole.y)
+	return 1.0 if absf(fitted - 1.0) < SAME_ZOOM else fitted
+
+
+## De la ventana a la obra, sin recortar: los márgenes también son lienzo.
+func from_window(pos: Vector2) -> Vector2:
+	return (pos - _corner) / zoom
+
+
+func to_window(pos: Vector2) -> Vector2:
+	return pos * zoom + _corner
 
 
 # --- El tiempo ----------------------------------------------------------------------
@@ -162,6 +240,8 @@ func advance(delta: float) -> void:
 			tape.push(_push[1], _push[2], _push[3])
 		else:
 			tape.end_push()
+	if _fit_due and not (is_drawing() or erasing or shading != null or _push[0]): # Con el lápiz apoyado, nada se mueve de sitio
+		fit()
 	tidy()
 	field.update(delta, _push[0], _push[1], _push[2], _push[3])
 	for stroke: MusicalStroke in $Strokes.get_children(): # También los que se están yendo
@@ -254,9 +334,8 @@ func recolor(biome: SceneLibrary.Biome, origin: Vector2, at_once := false) -> vo
 		for stroke in strokes + ([drawing] if drawing != null else []):
 			stroke.wear(biome.palette, biome.ink)
 		return
-	var width := get_viewport_rect().size.x
 	for stroke in strokes:
-		stroke.recolor(biome.palette, biome.ink, WAVE_TIME * stroke.center().distance_to(origin) / width)
+		stroke.recolor(biome.palette, biome.ink, WAVE_TIME * stroke.center().distance_to(origin) / canvas.x)
 	if drawing != null:
 		drawing.recolor(biome.palette, biome.ink, 0.0)
 
@@ -284,9 +363,9 @@ func is_blank() -> bool:
 
 
 ## Empieza un trazo, todavía sin sonido. False si no caben más. `grain` es su azar: el mismo da el mismo dibujo. `center`
-## es el de su simetría: el de la pantalla. `free`: su instrumento deja de esperar a los tramos de la pieza (_send_cues).
+## es el de su simetría: el de la obra. `free`: su instrumento deja de esperar a los tramos de la pieza (_send_cues).
 func begin_stroke(brush: int, pigment: int, nib: Brushes.Nib, fold: int, pos: Vector2, pressure: float, grain := randf(),
-		center := get_viewport_rect().get_center(), free := false) -> bool:
+		center := 0.5 * canvas, free := false) -> bool:
 	if strokes.size() >= MAX_STROKES or ribbons() + fold > MAX_RIBBONS:
 		return false
 	if tape != null:
@@ -303,11 +382,11 @@ func begin_stroke(brush: int, pigment: int, nib: Brushes.Nib, fold: int, pos: Ve
 	return true
 
 
-func _new_stroke(grain: float, fold: int, center: Vector2, canvas: Vector2) -> MusicalStroke:
+func _new_stroke(grain: float, fold: int, center: Vector2, painted_on: Vector2) -> MusicalStroke:
 	var stroke := MusicalStroke.new()
 	stroke.grain = grain
 	stroke.pace = pace
-	stroke.canvas = canvas
+	stroke.canvas = painted_on
 	stroke.setup(materials, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
 	$Strokes.add_child(stroke)
 	stroke.set_mirror(fold, center)
@@ -331,7 +410,7 @@ func _sound_drawing() -> void:
 
 ## Empieza una forma del paisaje. False si no caben más.
 func begin_shape(tool: LandShape.Tool, color: int, nib: Brushes.Nib, fold: int, pos: Vector2, pressure: float, grain := randf(),
-		center := get_viewport_rect().get_center()) -> bool:
+		center := 0.5 * canvas) -> bool:
 	var blank := is_blank()
 	if not landscape.begin(tool, color, nib, pos, pressure, Mirror.copies(fold, center), grain):
 		return false
@@ -359,6 +438,7 @@ func finish_drawing() -> void:
 	if landscape.sketch != null:
 		var shape := landscape.finish()
 		if shape != null:
+			shape.room = shape.room_in(view, canvas)
 			_remember(shape)
 		_close_take(shape)
 		changed.emit()
@@ -373,6 +453,7 @@ func finish_drawing() -> void:
 		discard(stroke)
 		changed.emit()
 		return
+	stroke.room = stroke.room_in(view, canvas)
 	strokes.append(stroke)
 	_remember(stroke)
 	if stroke.layer_id < 0:
@@ -420,7 +501,7 @@ func field_group(fold: int, center: Vector2) -> FieldGroup:
 			if group.center == center:
 				return group
 	var first := last.first + last.fold
-	if first + fold > ForceField.MAX_FIELDS: # Solo tras cambiar varias veces el tamaño de la ventana sin limpiar
+	if first + fold > ForceField.MAX_FIELDS: # Solo en obras antiguas, pintadas en ventanas de varios tamaños
 		return same if same != null else field_groups[0]
 	field_groups.append(FieldGroup.new(fold, center, first))
 	field_groups[-1].follow(field)
@@ -547,8 +628,8 @@ func upload_fields() -> void:
 
 
 ## Añade un trazo ya terminado, mudo hasta que tenga capa.
-func remake_stroke(grain: float, fold: int, center: Vector2, canvas: Vector2) -> MusicalStroke:
-	var stroke := _new_stroke(grain, fold, center, canvas)
+func remake_stroke(grain: float, fold: int, center: Vector2, painted_on: Vector2) -> MusicalStroke:
+	var stroke := _new_stroke(grain, fold, center, painted_on)
 	strokes.append(stroke)
 	return stroke
 
@@ -721,6 +802,7 @@ func clear(land: bool) -> void:
 		_clear_music()
 	if tape != null and is_blank():
 		tape.forget_drawing()
+	fit()
 
 
 func _clear_music() -> void:

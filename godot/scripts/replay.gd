@@ -28,7 +28,7 @@ class Dab:
 	var kind: Tape.Kind
 	var from := 0.0 ## s
 	var to := 0.0
-	var heights := PackedFloat32Array() ## En la pantalla: 0 arriba, 1 abajo
+	var heights := PackedFloat32Array() ## En la obra: 0 arriba, 1 abajo
 	var weight := 0.5 ## La presión media
 	var mark := 0 ## El material, como en la barra
 	var color := 0
@@ -51,7 +51,7 @@ var _live: Painting
 var _tape: Tape
 var _beats := {} # Lo que dura la pieza de cada escena, por id
 var _pieces := {} # Las que llevan partitura
-var _size := Vector2i.ONE
+var _canvas := Vector2i.ONE # El tamaño de la obra
 var _score: Node
 var _writer: Painting # La que escribe a ciegas
 var _writer_reel: Reel
@@ -63,15 +63,17 @@ var _sought := 0.0
 var _since_seek := 0.0
 var _still := 0.0
 
-@onready var _view: TextureRect = $View
+@onready var _view: TextureRect = $Screen/View # En una CanvasLayer: el lienzo de la ventana está encajado, y esto no
 
 
 func _ready() -> void:
 	_view.visible = false
 	add_child(film)
+	get_viewport().size_changed.connect(_follow_window)
 
 
-## Una obra vacía en su propia pantalla.
+## Una obra vacía en su propia pantalla: `size`, sus píxeles, y `canvas`, sus unidades. Falta darle sus medidas (Painting.frame)
+## si no son las de la pantalla.
 static func new_painting(audio: Node, pace: MusicalStroke.Pace, home: SceneLibrary.Biome, size: Vector2i, canvas: Vector2i) -> Painting:
 	var stage := SubViewport.new()
 	stage.disable_3d = true
@@ -99,7 +101,8 @@ func open(live: Painting, tape: Tape, audio: Node) -> void:
 	_live = live
 	_tape = tape
 	_audio = audio
-	_size = Vector2i(live.get_viewport_rect().size)
+	_canvas = Vector2i(live.canvas)
+	var window := Vector2i(live.get_viewport_rect().size)
 	for scene: Dictionary in audio.get_scenes():
 		_beats[scene.id] = scene.beats
 		if scene.has("written"):
@@ -110,15 +113,17 @@ func open(live: Painting, tape: Tape, audio: Node) -> void:
 
 	_score = audio.new_score()
 	add_child(_score)
-	_writer = new_painting(_score, MusicalStroke.Pace.BLIND, live.home, _size, _size)
+	_writer = new_painting(_score, MusicalStroke.Pace.BLIND, live.home, _canvas, _canvas)
 	add_child(_writer.get_parent())
+	_writer.frame(live.canvas, live.room)
 	_writer_reel = tape.reel(_beats, _pieces)
 	_writer_reel.open(_writer)
 
 	_deaf = ReplayAudio.new()
 	add_child(_deaf)
-	painting = new_painting(_deaf, MusicalStroke.Pace.STEPS, live.home, _size, _size)
+	painting = new_painting(_deaf, MusicalStroke.Pace.STEPS, live.home, window, window)
 	add_child(painting.get_parent())
+	painting.frame(live.canvas, live.room) # Encajada como el lienzo vivo
 	_reel = tape.reel(_beats, _pieces)
 	_reel.open(painting)
 	painting.get_parent().render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -146,6 +151,12 @@ func close() -> void:
 	_live.sleep(false)
 	_free_writer()
 	_score.queue_free()
+
+
+## La ventana ha cambiado mientras se ve: la obra se vuelve a encajar sola (Painting.fit).
+func _follow_window() -> void:
+	if painting != null:
+		(painting.get_parent() as SubViewport).size = Vector2i(_live.get_viewport_rect().size).max(Vector2i.ONE)
 
 
 func _exit_tree() -> void:
@@ -210,7 +221,7 @@ func is_dragging() -> bool:
 
 ## Empieza a guardar el vídeo. False si no se puede.
 func save_film(path: String) -> bool:
-	return is_ready and film.start(path, _tape.reel(_beats, _pieces), _score, _audio, _live.home, _size)
+	return is_ready and film.start(path, _tape.reel(_beats, _pieces), _score, _audio, _live.home, _canvas, _live.room)
 
 
 func _follow(delta: float) -> void:
@@ -291,7 +302,7 @@ func _read_dabs() -> void:
 			dab.weight = 0.0
 			for i in count:
 				var at := i * (take.points.size() - 1) / maxi(count - 1, 1)
-				dab.heights.append(clampf(take.points[at].y / _size.y, 0.0, 1.0))
+				dab.heights.append(clampf(take.points[at].y / _canvas.y, 0.0, 1.0))
 				dab.weight += take.pressures[at] / count
 		if take.kind == Tape.Kind.STROKE:
 			dab.mark = Brushes.MEDIUM[take.settings.brush]

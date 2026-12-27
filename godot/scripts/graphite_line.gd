@@ -74,13 +74,13 @@ func is_long_enough() -> bool:
 	return true # Un toque deja un punto
 
 
-func fit(screen: Vector2) -> void:
-	_screen = screen
-
-
 func half_width_at(i: int) -> float:
 	var reach := HALF_WIDTHS[nib]
 	return lerpf(reach.x, reach.y, minf(pressures[i] / FULL_PRESSURE, 1.0))
+
+
+func extent() -> Rect2:
+	return _box.grow(HALF_WIDTHS[nib].y)
 
 
 func is_gone() -> bool:

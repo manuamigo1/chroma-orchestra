@@ -22,6 +22,7 @@ const SKY_STEP := 14.0 # px entre dos pasadas
 const BLADE_STEP := 2.6
 const ROOM := 26.0 # px de aire: el borde se corre al pintarlo
 const FLANK := 0.34 # Lo que se abre la falda de una colina, por px de altura
+const SKIRT := 2.0 # Lo que sigue una colina fuera de la obra, en veces su lado mayor: más de lo que enseña ninguna ventana
 
 var tool := Tool.BLOT
 var color := 0 ## Su sitio en la caja del paisaje (Papers.Paper.land)
@@ -29,21 +30,25 @@ var seed_value := 0.0
 var points := PackedVector2Array()
 var pressures := PackedFloat32Array()
 var copies: Array[Transform2D] ## Dónde se repite; ella es la primera
+var room := Vector2.ZERO ## Lo que se sale de la obra por cada lado, de lo que se veía al pintarla
 
-var _screen := Vector2.ONE
+var _canvas := Vector2.ONE # El tamaño de la obra
 var _box := Rect2()
 var _stamps := PackedVector3Array() # Mancha y cielo: centro y radio
 var _blades := PackedVector2Array() # Hierba: triángulos
 var _stems := PackedVector2Array() # Y pie y punta de cada brizna, para la goma
 var _bodies: Array[PackedVector2Array] = [] # Colina y silueta: contornos sin cruces
+var _skirt: Array[PackedVector2Array] = [] # Lo que sigue una colina fuera de la obra, con todas sus copias, y cuánto carga cada punto
+var _skirt_shades: Array[PackedColorArray] = []
+var _skirt_box := Rect2()
 var _walked := 0.0
 
 
-func _init(kind: Tool, pigment: int, screen: Vector2, placed: Array[Transform2D] = [Transform2D.IDENTITY]) -> void:
+func _init(kind: Tool, pigment: int, canvas: Vector2, placed: Array[Transform2D] = [Transform2D.IDENTITY]) -> void:
 	copies = placed
 	tool = kind
 	color = pigment
-	_screen = screen
+	_canvas = canvas
 
 
 func extend_to(pos: Vector2, pressure: float) -> bool:
@@ -81,24 +86,49 @@ func is_long_enough() -> bool:
 	return tool <= Tool.SKY or _walked > MIN_LENGTH
 
 
-## La pantalla ha cambiado: las colinas siguen llegando hasta abajo.
-func fit(screen: Vector2) -> void:
-	_screen = screen
-	if tool == Tool.HILL:
-		_close()
-
-
-## Lo que ocupa en pantalla, con el aire que necesita su borde.
-func area() -> Rect2:
+## Lo que ocupa de lo que se ve (`view`, en unidades de la obra), con el aire que necesita su borde. La vista solo recorta: la
+## geometría no depende de la ventana.
+func area(view: Rect2) -> Rect2:
 	var full := _box
 	for copy in copies:
 		full = full.merge(copy * _box)
-	full = full.grow(ROOM).intersection(Rect2(Vector2.ZERO, _screen))
+	if not _skirt.is_empty() and not Rect2(Vector2.ZERO, _canvas).encloses(view):
+		full = full.merge(_skirt_box)
+	var from := view.position.floor() # A píxeles enteros: con los picos de una vista a otra escala, faltaría un trozo en el borde
+	full = full.grow(ROOM).intersection(Rect2(from, view.end.ceil() - from))
 	return Rect2(full.position.floor(), full.size.ceil().max(Vector2.ONE))
+
+
+## Lo que se ha pintado, sin contar lo que se añade para que una colina llegue al suelo.
+func extent() -> Rect2:
+	if tool != Tool.HILL:
+		return _box
+	var box := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		box = box.expand(point)
+	return box
+
+
+## Lo que se sale de una obra de `size` por el lado que más, con sus copias y sin contar lo que quede fuera de `seen`.
+func room_in(seen: Rect2, size: Vector2) -> Vector2:
+	var most := Vector2.ZERO
+	for copy in copies:
+		most = most.max(overhang(copy * extent(), seen, size))
+	return most
+
+
+## Lo que asoma `box` fuera de una obra de `size`, en cada eje. Se redondea hacia arriba, pero nunca pasa de lo que se ve.
+static func overhang(box: Rect2, seen: Rect2, size: Vector2) -> Vector2:
+	var shown := box.intersection(seen)
+	if not shown.has_area():
+		return Vector2.ZERO
+	return (-shown.position).max(shown.end - size).max(Vector2.ZERO).ceil().min(0.5 * (seen.size - size).max(Vector2.ZERO))
 
 
 ## Pinta la máscara en `canvas`: blanco donde hay forma.
 func draw_mask(canvas: CanvasItem, soft: Texture2D) -> void:
+	for i in _skirt.size():
+		canvas.draw_polygon(_skirt[i], _skirt_shades[i])
 	for i in range(copies.size() - 1, -1, -1): # La que se ha dibujado, encima
 		canvas.draw_set_transform_matrix(copies[i])
 		_draw_one(canvas, soft)
@@ -123,13 +153,18 @@ func _draw_one(canvas: CanvasItem, soft: Texture2D) -> void:
 				RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), PackedInt32Array(range(_blades.size())),
 						_blades, PackedColorArray([Color.WHITE]))
 		_:
-			var top := _box.position.y
-			var drop := maxf(_screen.y - top, 1.0)
 			for body in _bodies:
-				var shades := PackedColorArray()
-				for point in body: # El pigmento se aclara hacia abajo
-					shades.append(Color(1.0, lerpf(1.0, 0.08, clampf((point.y - top) / drop, 0.0, 1.0)), 0.0))
-				canvas.draw_polygon(body, shades)
+				canvas.draw_polygon(body, _shades_of(body))
+
+
+## El pigmento se aclara hacia abajo.
+func _shades_of(body: PackedVector2Array) -> PackedColorArray:
+	var top := _box.position.y
+	var drop := maxf(_canvas.y - top, 1.0)
+	var shades := PackedColorArray()
+	for point in body:
+		shades.append(Color(1.0, lerpf(1.0, 0.08, clampf((point.y - top) / drop, 0.0, 1.0)), 0.0))
+	return shades
 
 
 ## Lo que hay debajo no se ve.
@@ -149,7 +184,8 @@ func mirror() -> Vector3:
 
 ## ¿Hay forma, o una de sus copias, a menos de `radius` de ahí? Las copias son un grupo: deshacer cada una da otra.
 func touches(pos: Vector2, radius: float) -> bool:
-	return copies.any(func(copy: Transform2D) -> bool: return _touches_one(copy * pos, radius))
+	return (copies.any(func(copy: Transform2D) -> bool: return _touches_one(copy * pos, radius))
+			or _skirt.any(func(part: PackedVector2Array) -> bool: return _is_near(part, pos, radius)))
 
 
 func _touches_one(pos: Vector2, radius: float) -> bool:
@@ -168,14 +204,17 @@ func _touches_one(pos: Vector2, radius: float) -> bool:
 				if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, _stems[i], _stems[i + 1])) < radius:
 					return true
 		_:
-			for body in _bodies:
-				if Geometry2D.is_point_in_polygon(pos, body):
-					return true
-				if radius <= 0.0:
-					continue
-				for i in body.size():
-					if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, body[i - 1], body[i])) < radius:
-						return true
+			return _bodies.any(func(body: PackedVector2Array) -> bool: return _is_near(body, pos, radius))
+	return false
+
+
+static func _is_near(body: PackedVector2Array, pos: Vector2, radius: float) -> bool:
+	if Geometry2D.is_point_in_polygon(pos, body):
+		return true
+	if radius > 0.0:
+		for i in body.size():
+			if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, body[i - 1], body[i])) < radius:
+				return true
 	return false
 
 
@@ -252,31 +291,88 @@ func _close() -> void:
 	_box = Rect2(line[0], Vector2.ZERO)
 	for point in line:
 		_box = _box.expand(point)
+	if tool == Tool.HILL:
+		_spread_skirt(line[0], line[-1])
+
+
+## Lo que sigue la colina fuera de la obra, para que en una ventana de otra forma llegue también al borde: hacia abajo desde las
+## dos esquinas de su pie y, si nace en un lado, hacia ese lado. Es siempre lo mismo, se vea o no. Dentro de la obra no pone
+## nada: se le recorta a cada copia, y su contorno sigue siendo el de siempre.
+func _spread_skirt(left: Vector2, right: Vector2) -> void:
+	_skirt.clear()
+	_skirt_shades.clear()
+	var far := SKIRT * maxf(_canvas.x, _canvas.y)
+	var parts: Array[Rect2] = []
+	var start := points[0] if points[0].x <= points[-1].x else points[-1]
+	var end := points[-1] if points[0].x <= points[-1].x else points[0]
+	var from_side := start.x <= 30.0
+	var to_side := end.x >= _canvas.x - 30.0
+	var foot := left.y - 4.0 # Montado un poco sobre el cuerpo: que no quede una rendija
+	var from := minf(left.x, start.x) - far if from_side else left.x
+	var to := maxf(right.x, end.x) + far if to_side else right.x
+	parts.append(Rect2(from, foot, to - from, far))
+	if from_side:
+		parts.append(Rect2(from, start.y, start.x - from, foot - start.y))
+	if to_side:
+		parts.append(Rect2(end.x, end.y, to - end.x, foot - end.y))
+	var whole: Array[PackedVector2Array] = []
+	for part in parts:
+		if part.size.x > 0.0 and part.size.y > 0.0:
+			for band in _bands(part):
+				whole.append(band)
+	# Pintada ya en el margen, lo que hay debajo de la línea hasta donde empieza el cuerpo.
+	for i in points.size() - 1:
+		var a := points[i]
+		var b := points[i + 1]
+		if from_side and minf(a.x, b.x) < 0.0 or to_side and maxf(a.x, b.x) > _canvas.x:
+			if absf(a.x - b.x) > 0.5 and maxf(a.y, b.y) < foot:
+				whole.append(PackedVector2Array([a, b, Vector2(b.x, foot), Vector2(a.x, foot)]))
+	var inside := PackedVector2Array([Vector2.ZERO, Vector2(_canvas.x, 0.0), _canvas, Vector2(0.0, _canvas.y)])
+	for copy in copies:
+		var back := copy.affine_inverse()
+		for part in whole:
+			for piece in Geometry2D.clip_polygons(copy * part, inside):
+				if Geometry2D.is_polygon_clockwise(piece) or Geometry2D.triangulate_polygon(piece).is_empty():
+					continue
+				_skirt.append(piece)
+				_skirt_shades.append(_shades_of(back * piece))
+				for point in piece:
+					_skirt_box = Rect2(point, Vector2.ZERO) if _skirt.size() == 1 and point == piece[0] else _skirt_box.expand(point)
+
+
+## Partido donde el pigmento deja de aclararse: dentro de cada trozo, cambia por igual.
+func _bands(part: Rect2) -> Array[PackedVector2Array]:
+	var bands: Array[PackedVector2Array] = []
+	var cuts := [part.position.y, clampf(_canvas.y, part.position.y, part.end.y), part.end.y]
+	for i in 2:
+		if cuts[i + 1] - cuts[i] > 0.01:
+			bands.append(PackedVector2Array([Vector2(part.position.x, cuts[i]), Vector2(part.end.x, cuts[i]), Vector2(part.end.x, cuts[i + 1]), Vector2(part.position.x, cuts[i + 1])]))
+	return bands
 
 
 func _down_to_ground() -> PackedVector2Array:
 	var top := points.duplicate()
 	if top[0].x > top[-1].x:
 		top.reverse()
-	var ground := _screen.y + 30.0
-	# Girada, sus lados tienen que llegar a cualquier esquina de la pantalla.
-	var beyond := Vector2.ONE * 0.5 * _screen.length() - 0.5 * _screen if copies.size() > 4 else Vector2.ZERO
+	var ground := _canvas.y + 30.0
+	# Girada, sus lados tienen que llegar a cualquier esquina de la obra.
+	var beyond := Vector2.ONE * 0.5 * _canvas.length() - 0.5 * _canvas if copies.size() > 4 else Vector2.ZERO
 	var line := PackedVector2Array()
 	var start := top[0]
 	var end := top[-1]
 	if start.x > 30.0:
 		for i in 13:
 			var t := i / 12.0
-			line.append(Vector2(start.x - (_screen.y - start.y) * FLANK * pow(1.0 - t, 1.6), lerpf(ground, start.y, pow(t, 0.75))))
+			line.append(Vector2(start.x - (_canvas.y - start.y) * FLANK * pow(1.0 - t, 1.6), lerpf(ground, start.y, pow(t, 0.75))))
 	else:
 		line.append_array([Vector2(-30.0 - beyond.x, ground), Vector2(-30.0 - beyond.x, start.y)])
 	line.append_array(top)
-	if end.x < _screen.x - 30.0:
+	if end.x < _canvas.x - 30.0:
 		for i in range(1, 13):
 			var t := i / 12.0
-			line.append(Vector2(end.x + (_screen.y - end.y) * FLANK * pow(t, 1.6), lerpf(end.y, ground, 1.0 - pow(1.0 - t, 0.75))))
+			line.append(Vector2(end.x + (_canvas.y - end.y) * FLANK * pow(t, 1.6), lerpf(end.y, ground, 1.0 - pow(1.0 - t, 0.75))))
 	else:
-		line.append_array([Vector2(_screen.x + 30.0 + beyond.x, end.y), Vector2(_screen.x + 30.0 + beyond.x, ground)])
+		line.append_array([Vector2(_canvas.x + 30.0 + beyond.x, end.y), Vector2(_canvas.x + 30.0 + beyond.x, ground)])
 	if beyond.y > 0.0:
 		line.insert(0, Vector2(line[0].x, ground + beyond.y))
 		line.append(Vector2(line[-1].x, ground + beyond.y))

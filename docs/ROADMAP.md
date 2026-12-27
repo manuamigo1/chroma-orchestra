@@ -267,7 +267,7 @@ La primera de las obras históricas de ejemplo: la estampa de Hokusai con el pre
 
 ### Slice 18 — Obras en ventanas de otro tamaño
 
-Diseño cerrado y aprobado (2026-12-27), sin empezar. Solo Godot. Hoy el lienzo y la ventana son lo mismo (`get_viewport_rect()`): una obra de 1152 x 648 se abre pegada arriba a la izquierda en una ventana mayor y se corta en una menor.
+Completado (2026-12-27) y probado con la Wacom. Solo Godot. Antes el lienzo y la ventana eran lo mismo (`get_viewport_rect()`): una obra de 1152 x 648 se abría pegada arriba a la izquierda en una ventana mayor y se cortaba en una menor.
 
 - **Idea:** separar dos cosas.
   - **`canvas`:** el tamaño propio de la obra. Se fija con el primer gesto y no cambia. Trazos, simetría, paisaje, goma, cinta y archivo siguen en estas unidades. Con el lienzo vacío y nada que deshacer ni rehacer, sigue a la ventana, como ahora.
@@ -289,7 +289,7 @@ Diseño cerrado y aprobado (2026-12-27), sin empezar. Solo Godot. Hoy el lienzo 
 - **Vídeo y miniatura:** la salida conserva siempre su formato, el que da `canvas` (el de hoy). Dentro se encaja `canvas + room` con escala uniforme y centrada, sin deformar, y el fondo llena lo que sobre. El margen pintado nunca cambia las medidas del vídeo. Sin `room`, igual que hoy.
 - **Cuaderno:** la miniatura vuela hasta el encaje real, en vez de recortarse para llenar la pantalla.
 - **Versiones:** no suben `FORMAT`, `DRAWING_VERSION` ni `kSoundVersion`. La cabecera guarda `canvas` desde el Slice 15. `gran_ola.chroma-obra` no se rehace. Una obra que ya se volvió a guardar pegada a la esquina de una ventana mayor se abrirá así: es el tamaño que quedó escrito.
-- **Riesgo:** en ventanas mucho menores que la obra, los trazos finos podrían verse rotos. Mirarlo con capturas.
+- **Riesgo:** en ventanas mucho menores que la obra, los trazos finos podrían verse rotos. Mirado con capturas: a la mitad y a un tercio siguen enteros.
 - **Archivos:** `painting.gd`, `canvas_background.gd`, `landscape.gd`, `land_shape.gd`, `musical_stroke.gd`, `mirror_guides.gd`, `main_canvas.gd`, `work.gd`, `snapshot.gd`, `work_keeper.gd`, `work_cover.gd`, `replay.gd`, `film.gd` y `notebook.gd`. No cambian `reel.gd`, `dsp_core` ni el puente.
 - **Tests:** grupo nuevo `ventana`, con ventanas mayor, menor, 4:3 y ultrapanorámica: márgenes, guardar y reabrir, goma, 8x, colinas, repetición, medidas del vídeo y redimensionado en vivo. Después, todos los grupos, con GPU los de siempre, y `video_check.gd`. En `rehacer`, la comprobación de la colina en otra ventana (`land.resize`) hay que adaptarla.
 

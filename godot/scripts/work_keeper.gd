@@ -163,7 +163,7 @@ func _write(pixels: PackedByteArray) -> void:
 	file.head.born = _owner.born
 	file.view = _view
 	_thread = Thread.new()
-	_thread.start(_save.bind(file, pixels, _painting.get_viewport_rect().size, _path), Thread.PRIORITY_LOW)
+	_thread.start(_save.bind(file, pixels, _painting.canvas, _path), Thread.PRIORITY_LOW)
 
 
 ## A qué archivo le toca.
