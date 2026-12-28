@@ -26,11 +26,13 @@ extends RefCounted
 ## (bow.gd), y en una capa dice que es la suya.
 ##
 ## Formato 4: solo si algo se ha apagado o encendido, aunque ya se haya borrado. `muted`, en un trazo, es opcional: solo está si está
-## apagado. La toma que lo hizo es una Tape.Kind.MUTE. Cada obra se escribe en el menor que le vale.
+## apagado. La toma que lo hizo es una Tape.Kind.MUTE. O si hay gotas sueltas, también si ya están borradas: su `bow` lleva `drops`, y
+## su toma, el `touch` de pulsar. Son cosas aparte: una obra puede llevar una, otra o las dos. Cada obra se escribe en el menor que le
+## vale.
 
 const EXTENSION := "chroma-obra"
-const FORMAT := 4 ## El último que se sabe leer, y el de una obra con algo apagado
-const BOWED := 3 ## Con arcos y nada apagado
+const FORMAT := 4 ## El último que se sabe leer, y el de una obra con algo apagado o con gotas sueltas
+const BOWED := 3 ## Con arcos y nada de lo anterior
 const PLAIN := 2 ## Sin nada de eso
 const MAGIC := "CHROBRA\n"
 const HEADER := 20 # Bytes delante de cada bloque

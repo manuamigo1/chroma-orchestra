@@ -1,7 +1,7 @@
 extends RefCounted
 ## Reparte las 12 capas del motor entre los instrumentos. Ninguno pasa de MAX_PER_ROLE y
 ## siempre queda una ranura libre por cada instrumento que aún no suena. Con una pieza escrita, el papel que toca su partitura
-## tiene una sola capa: dos la tocarían doblada. Los trazos de arco van aparte, en una sola por papel (open_bow).
+## tiene una sola capa: dos la tocarían doblada. Lo que se toca a mano, arcos y gotas sueltas, va aparte, en una sola por papel (open_bow).
 
 const AudioLayer := preload("res://scripts/audio_layer.gd")
 
@@ -59,7 +59,7 @@ func open(role: int) -> AudioLayer:
 	return null
 
 
-## La de los trazos de arco de ese papel, o null.
+## La de los trazos de arco de ese papel, o la de sus gotas sueltas; null si no hay.
 func bow_layer(role: int) -> AudioLayer:
 	for layer in layers:
 		if layer.is_bowed and layer.role == role:

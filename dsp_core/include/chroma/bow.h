@@ -47,9 +47,11 @@ struct BowStroke {
     bool is_open(double beat) const noexcept;   // ¿Sigue pintado ese tramo?
 };
 
-// Cada cuánto vuelve un gesto: el menor de 1, 2, 4, 8… compases en el que cabe. Suena en A y en B, en el punto del compás en el
+// Cada cuánto vuelve un gesto: el menor de 1, 2, 4, 8… compases en el que cabe; en las gotas sueltas, 4 como poco, para que una
+// melodía hecha a toques no se amontone en un compás. Suena en A y en B, en el punto del compás en el
 // que se tocó, y el resto del ciclo calla. La rejilla empieza con cada vuelta de la pieza o, si el ciclo no cabe en una, cada
 // tantas como hagan falta. Bow.since_start(), en Godot, hace la misma cuenta para dibujarlo: si cambia una, cambian las dos.
+inline constexpr double kPluckCycle = 16.0; // Beats: el menor ciclo de un gesto de gotas sueltas. Como PLUCK_CYCLE, en bow.gd
 inline constexpr double kBowOverrun = 0.25; // Beats que un arco puede pasarse de su ciclo sin ir al siguiente: esa cola se suelta
 
 struct BowCycle {

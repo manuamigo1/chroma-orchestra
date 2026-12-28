@@ -6222,7 +6222,7 @@ void test_bow_passes() {
             right &= own.cycle == cycle && own.phase == std::fmod(start, cycle) && own.last_at(start) >= 0 && own.start(own.last_at(start + 0.001)) == start;
         }
         const auto plucked = [&](double beats) { return BowCycle(steady_bow(0.0, beats, 0.5f, 0.6f), harmony, true).cycle; };
-        check(right && plucked(3.9) == 4.0 && plucked(4.0) == 8.0 && plucked(4.2) == 8.0, "Bucle: 1, 2, 4 u 8 compases, el menor en el que cabe; en las gotas, sin margen");
+        check(right && plucked(0.1) == 16.0 && plucked(15.9) == 16.0 && plucked(16.0) == 32.0 && plucked(16.2) == 32.0, "Bucle: 1, 2, 4 u 8 compases, el menor en el que cabe; en las gotas, 4 como poco y sin margen");
     }
     // Vueltas numeradas sin huecos, y la rejilla empieza con cada vuelta de la pieza. Con 26 compases, 4 no caben justos.
     {
@@ -7273,11 +7273,11 @@ void test_pluck_pulse() {
         const auto still = [](double) { return BowPoint{0.0f, 0.5f, 0.6f, 0.0f}; };
         auto engine = make_pluck_engine(2, 4.0);
         const int up = static_cast<int>(std::lround(1000.0 * (down + held)));
-        const auto out = play_touches(*engine, {{down, down + held, still}}, 8.0, [&](Engine& e, int ms) {
+        const auto out = play_touches(*engine, {{down, down + held, still}}, 18.0, [&](Engine& e, int ms) {
             if (ms == up + 1 + i % 17) e.set_bow(0, 0, tap(settle_pluck(down), 0.5f, 0.6f)); // La interfaz tarda hasta un fotograma
         });
         const auto heard = attacks_in(out);
-        const double live = down + std::min(held, 0.020), back = 4.0 + settle_pluck(down);
+        const double live = down + std::min(held, 0.020), back = 16.0 + settle_pluck(down);
         ++tried;
         doubled += heard.size() > 2;
         lost += heard.size() < 2 || std::abs(heard[0] - live) > 0.004 || std::abs(heard[1] - back) > 0.004;
@@ -7291,7 +7291,7 @@ void test_pluck_pulse() {
         const auto still = [](double) { return BowPoint{0.0f, 0.5f, 0.6f, 0.0f}; };
         double beat = 0.0;
         int together = 0;
-        const auto out = play_touches(*engine, {{2.0, 2.06, still}}, 12.0, [&](Engine& e, int ms) {
+        const auto out = play_touches(*engine, {{2.0, 2.06, still}}, 23.0, [&](Engine& e, int ms) {
             if (ms == 1313) e.set_playing(false);
             if (ms == 1400) beat = e.feedback().scene_beat;
             if (ms == 2062) e.set_bow(0, 0, tap(beat, 0.5f, 0.6f));
@@ -7301,8 +7301,19 @@ void test_pluck_pulse() {
             if (ms == 8000) together = e.feedback().active_voices;
         });
         const auto heard = attacks_in(out);
-        check(heard.size() == 3 && std::abs(heard[0] - 2.02) < 0.004 && std::abs(heard[1] - 5.0) < 0.004 && std::abs(heard[2] - 9.0) < 0.004 && together == 3 && std::abs(beat - 1.313) < 0.002,
+        check(heard.size() == 3 && std::abs(heard[0] - 2.02) < 0.004 && std::abs(heard[1] - 5.0) < 0.004 && std::abs(heard[2] - 21.0) < 0.004 && together == 3 && std::abs(beat - 1.313) < 0.002,
               "Pausa: suena al tocar y queda en el beat parado; al dar a Play, en el acto, y todos juntos", times_text(heard) + text("; %d voces, beat %.3f", together, beat));
+    }
+
+    // Una melodía de cuatro compases hecha a toques no se amontona en uno: cada nota vuelve en el suyo.
+    {
+        auto engine = make_pluck_engine(4, 8.0);
+        const std::vector<double> kMelody{0.5, 3.0, 5.5, 8.0, 10.75, 13.5};
+        for (std::size_t i = 0; i < kMelody.size(); ++i) engine->set_bow(i, 0, tap(kMelody[i], 0.3f + 0.1f * static_cast<float>(i), 0.6f, Tone::Light));
+        const auto heard = attacks_in(channel(render(*engine, 31 * 48000, {512}), 0));
+        bool right = heard.size() == 2 * kMelody.size();
+        for (std::size_t i = 0; right && i < heard.size(); ++i) right = std::abs(heard[i] - kMelody[i % kMelody.size()] - (i < kMelody.size() ? 0.0 : 16.0)) < 0.004;
+        check(right, "Vueltas: una melodia de cuatro compases a toques vuelve entera, nota a nota", times_text(heard));
     }
 
     // Poner un gesto a mitad (deshacer, abrir): lo ya pasado no suena de golpe; lo que falta por cruzar, sí.
@@ -7335,9 +7346,9 @@ void test_pluck_pulse() {
         engine->set_playing(true);
         const auto heard = attacks_in(channel(render(*engine, static_cast<std::uint32_t>(4.0 * section * kSampleRate), {512}), 0));
         const double pulse = 60.0 / suite.bpm;
-        bool right = heard.size() == static_cast<std::size_t>(std::lround(section / pulse)); // 4 secciones, uno por compás
-        for (std::size_t i = 0; right && i < heard.size(); ++i) right = std::abs(heard[i] - (4.0 * static_cast<double>(i) + 2.0) * pulse) < 0.005;
-        check(right, which == 0 ? "Vueltas: el de la A, en todos los compases" : "  y el de la B, tambien", times_text(heard));
+        bool right = heard.size() == static_cast<std::size_t>(std::lround(0.25 * section / pulse)); // 4 secciones, uno cada 4 compases
+        for (std::size_t i = 0; right && i < heard.size(); ++i) right = std::abs(heard[i] - (16.0 * static_cast<double>(i) + 2.0) * pulse) < 0.005;
+        check(right, which == 0 ? "Vueltas: el de la A, cada cuatro compases, tambien en la B" : "  y el de la B, igual", times_text(heard));
     }
 
     // La cinta: suena como se tocó y vuelve ajustado, igual que en directo. Los pasos de quien repite no se notan.
@@ -7369,7 +7380,7 @@ void test_pluck_pulse() {
     std::vector<double> expected;
     for (const double at : down) {
         expected.push_back(at);
-        for (double again = settle_pluck(at) + 4.0; again < 2.0 * turn; again += 4.0) expected.push_back(again);
+        for (double again = settle_pluck(at) + 16.0; again < 2.0 * turn; again += 16.0) expected.push_back(again);
     }
     std::sort(expected.begin(), expected.end());
     bool placed = heard.size() == expected.size();
@@ -7640,16 +7651,16 @@ void test_muted_bows() {
         const auto play = [&](int what) {
             auto engine = make_pluck_engine(role);
             engine->set_bow(0, 0, tap(0.5, 0.4f, 0.7f));
-            return channel(render(*engine, 14 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            return channel(render(*engine, 34 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
                 if (frame == 94 * kGrid && what == 1) e.set_bow_muted(0, true);
                 if (frame == 94 * kGrid && what == 2) e.clear_bow(0);
-                if (frame == 659 * kGrid && what == 1) e.set_bow_muted(0, false); // En 7,0 s
+                if (frame == 1875 * kGrid && what == 1) e.set_bow_muted(0, false); // En 20 s, pasada una vuelta
             }), 0);
         };
         const auto muted = play(1), gone = play(2);
         const auto attacks = attacks_in(muted);
-        const bool same = std::equal(muted.begin(), muted.begin() + 7 * 48000, gone.begin());
-        check(same && attacks.size() == 3 && std::abs(attacks[0] - 0.5) < 0.02 && std::abs(attacks[1] - 8.5) < 0.02 && std::abs(attacks[2] - 12.5) < 0.02, "Apagar una gota: resuena hasta el final, calla sus vueltas y vuelve en su beat",
+        const bool same = std::equal(muted.begin(), muted.begin() + 20 * 48000, gone.begin());
+        check(same && attacks.size() == 2 && std::abs(attacks[0] - 0.5) < 0.02 && std::abs(attacks[1] - 32.5) < 0.02, "Apagar una gota: resuena hasta el final, calla sus vueltas y vuelve en su beat",
               text("%s, %d notas", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], static_cast<int>(attacks.size())));
     }
 }

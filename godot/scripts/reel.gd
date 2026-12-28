@@ -237,7 +237,7 @@ func _plan() -> void:
 			_add_step(take.start, Step.SET, take)
 			continue
 		_add_step(take.times[0], Step.BEGIN, take)
-		if take.sound_at < take.end: # Si no, suena al terminarlo
+		if take.sound_at < take.end or take.settings.has("struck"): # Si no, suena al terminarlo
 			_add_step(take.sound_at, Step.SOUND, take)
 		for i in range(1, take.times.size()):
 			_add_step(take.times[i], Step.EXTEND, take, i)

@@ -1,5 +1,5 @@
 // Los trazos en papel: carboncillo (cello), acuarela (viola), plumilla (arpa), lápiz (clarinete), gotas de
-// gouache (celesta) y, en los de arco, carbón peinado.
+// gouache (celesta) y, en los que se tocan a mano, carbón peinado y gotas sueltas, una por nota.
 //
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
 // trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
@@ -10,7 +10,7 @@ uniform float swell = 0.0; // Onda suave que da una vuelta por beat, en [0, 1]
 uniform float softness = 0.5; // Borde de la acuarela en este bioma (Biome.matter.x)
 
 instance uniform vec3 pigment : source_color = vec3(0.17, 0.30, 0.44);
-instance uniform float medium = 0.0; // De 0 a 5, en ese orden
+instance uniform float medium = 0.0; // De 0 a 6, en ese orden
 instance uniform float fresh = 0.0; // 1 mientras está húmeda
 
 varying float hw; // Medio ancho, en px
@@ -18,6 +18,8 @@ varying float gather; // 1 en el centro de un giro tan cerrado que el agua se ju
 varying float pivot; // 1 en el pivote de un giro, que se deshace hacia fuera
 varying vec2 brink; // Lo que falta, en px, para la costura con el otro brazo de una vuelta, a cada lado
 varying float load; // Cuánta tinta deja la presión, en [0, 1]
+varying float bead; // En una gota suelta, su azar, en (0, 1]; en una cinta, 0
+varying vec2 spot; // Y px desde su centro: las repeticiones del Eco cambian el grano, no su sitio
 varying float echoed; // Cuánto Eco lleva pintado; solo lo leen sus repeticiones (echo.gdshaderinc)
 
 const float FAR = 1024.0; // Como en musical_stroke.gd, igual que SEAM
@@ -29,37 +31,70 @@ float pad_of(int kind) { // INK_PAD de musical_stroke.gd: px de aire alrededor, 
 }
 
 void vertex() {
-	float side = sign(UV.y);
-	float opposite = (abs(UV.y) - 1.0) * FAR; // Hasta dónde llega el otro lado; 0, a un pivote
-	float curvature = 0.0; // La del trazo en reposo ya está en CUSTOM1.z
-	float heat;
-	vec2 bent = vec2(-CUSTOM0.y, CUSTOM0.x) * side;
-	vec2 center = bend_axis(VERTEX, bent, curvature, heat);
-	echoed = COLOR.a;
-	hw = CUSTOM1.x;
-	load = CUSTOM1.y;
-	float kept = fit(hw, curvature);
-	hw *= kept;
-	// CUSTOM1.z: hasta dónde llega este lado sin pisar el otro brazo de una curva. La cinta se corta ahí
-	// pero el material no se encoge: el interior del giro queda lleno, sin agujero ni pliegue. Donde gira, el
-	// lado de dentro está fijado a un pivote (CUSTOM1.zw) y trae ya su distancia al eje (CUSTOM0.z).
-	float pinned = min(CUSTOM0.w, 1.0);
-	gather = step(1.5, CUSTOM0.w);
-	pivot = pinned;
-	float across = side * mix(min(1.45 * hw + pad_of(int(medium)), CUSTOM1.z * kept), CUSTOM1.z * kept, pinned);
-	UV.y = mix(across, CUSTOM0.z * kept, pinned);
-	// Los dos brazos de una vuelta cerrada se solapan en la costura para que no asome el papel. Cada uno cede ahí lo que
-	// pone el otro: pintada dos veces, sería una rayita por dentro del giro.
-	float full = 1.45 * hw + pad_of(int(medium));
-	float whole = abs(across) + min(opposite * kept, full);
-	float mine = pinned < 0.5 && CUSTOM1.z * kept < full ? 0.0 : 2.0 * SEAM;
-	float other = opposite > 0.0 && opposite * kept < full ? whole : 2.0 * SEAM + whole;
-	brink = side < 0.0 ? vec2(mine, other) : vec2(other, mine);
-	bent = normalize(bent);
-	// Respira menos de un píxel, y solo cuando suena. El pivote de un giro no: cada sección lo mueve hacia un lado y, al
-	// separarse, sus triángulos se pisan y salen motas.
-	VERTEX = center + vec2(bent.y, -bent.x) * across * (1.0 + 0.030 * swell * activity * (1.0 - fresh) * (1.0 - pinned))
-			+ bent * CUSTOM1.w * kept;
+	bead = 0.0;
+	spot = CUSTOM0.xy;
+	if (CUSTOM0.w > 2.5) { // El cuadro de una gota suelta (MusicalStroke._drop_arrays): viaja entero con su centro
+		vec2 ignored = vec2(1.0, 0.0);
+		float unused = 0.0;
+		float heat;
+		VERTEX = bend_axis(VERTEX, ignored, unused, heat) + CUSTOM0.xy;
+		hw = CUSTOM1.x;
+		load = CUSTOM1.y;
+		bead = CUSTOM1.z;
+		echoed = COLOR.a;
+		gather = 0.0;
+		pivot = 0.0;
+		brink = vec2(1000.0);
+	} else {
+		float side = sign(UV.y);
+		float opposite = (abs(UV.y) - 1.0) * FAR; // Hasta dónde llega el otro lado; 0, a un pivote
+		float curvature = 0.0; // La del trazo en reposo ya está en CUSTOM1.z
+		float heat;
+		vec2 bent = vec2(-CUSTOM0.y, CUSTOM0.x) * side;
+		vec2 center = bend_axis(VERTEX, bent, curvature, heat);
+		echoed = COLOR.a;
+		hw = CUSTOM1.x;
+		load = CUSTOM1.y;
+		float kept = fit(hw, curvature);
+		hw *= kept;
+		// CUSTOM1.z: hasta dónde llega este lado sin pisar el otro brazo de una curva. La cinta se corta ahí
+		// pero el material no se encoge: el interior del giro queda lleno, sin agujero ni pliegue. Donde gira, el
+		// lado de dentro está fijado a un pivote (CUSTOM1.zw) y trae ya su distancia al eje (CUSTOM0.z).
+		float pinned = min(CUSTOM0.w, 1.0);
+		gather = step(1.5, CUSTOM0.w);
+		pivot = pinned;
+		float across = side * mix(min(1.45 * hw + pad_of(int(medium)), CUSTOM1.z * kept), CUSTOM1.z * kept, pinned);
+		UV.y = mix(across, CUSTOM0.z * kept, pinned);
+		// Los dos brazos de una vuelta cerrada se solapan en la costura para que no asome el papel. Cada uno cede ahí lo que
+		// pone el otro: pintada dos veces, sería una rayita por dentro del giro.
+		float full = 1.45 * hw + pad_of(int(medium));
+		float whole = abs(across) + min(opposite * kept, full);
+		float mine = pinned < 0.5 && CUSTOM1.z * kept < full ? 0.0 : 2.0 * SEAM;
+		float other = opposite > 0.0 && opposite * kept < full ? whole : 2.0 * SEAM + whole;
+		brink = side < 0.0 ? vec2(mine, other) : vec2(other, mine);
+		bent = normalize(bent);
+		// Respira menos de un píxel, y solo cuando suena. El pivote de un giro no: cada sección lo mueve hacia un lado y, al
+		// separarse, sus triángulos se pisan y salen motas.
+		VERTEX = center + vec2(bent.y, -bent.x) * across * (1.0 + 0.030 * swell * activity * (1.0 - fresh) * (1.0 - pinned))
+				+ bent * CUSTOM1.w * kept;
+	}
+}
+
+// Una gota suelta: redonda pero no exacta, con el pigmento en el borde y, si es fuerte, alguna salpicadura. `d`, px desde su centro.
+vec2 loose_drop(vec2 d, float t, float b) {
+	float own = bead * 91.0;
+	float turn = own * TAU;
+	float r = length(d) * (1.0 + lumps(d, turn)) + (noise(d * 0.30 + own) - 0.5) * 0.7;
+	float inside = smoothstep(hw + 0.8, hw - 0.8, r);
+	float rim = smoothstep(hw * 0.55, hw * 0.98, r) * inside;
+	float a = inside * (0.84 + 0.26 * (b - 0.5) + 0.10 * (t - 0.5)) + rim * 0.18;
+	for (float k = 0.0; k < 3.0; k++) {
+		float h = hash(vec2(k, own));
+		vec2 at = vec2(cos(turn + k * 2.3 + h), sin(turn + k * 2.3 + h)) * (hw * (1.22 + 0.32 * h) + 3.0);
+		float size = (0.6 + 0.09 * hw) * (0.5 + h) * smoothstep(0.62 + 0.10 * k, 0.82 + 0.10 * k, load);
+		a = max(a, 0.85 * smoothstep(size + 0.6, size - 0.6, length(d - at)) * step(0.3, size));
+	}
+	return vec2(a, 1.05 + 0.75 * rim);
 }
 
 // Gotas de pincel en una rejilla a lo largo del trazo: x = interior, y = borde húmedo.
@@ -167,6 +202,15 @@ vec2 material(int kind, float u, float yy, float wet) {
 		a = max(film * (0.75 + 0.5 * b), hair.x * mix(mix(0.50, 0.92, load), 1.0, 0.7 * wet) * mix(0.55, 1.0, speck));
 		a += (1.0 - a) * pool * wet;
 		rich = 1.12 + 0.75 * wet;
+	} else if (kind == 6) { // Gotas sueltas y, entre ellas, el hilo por donde pasó el lápiz
+		if (bead > 0.0) {
+			vec2 drop = loose_drop(spot, t, b);
+			a = drop.x;
+			rich = drop.y;
+		} else {
+			float thread = 0.75 * w * (0.80 + 0.40 * noise(vec2(u * 0.05, s)));
+			a = smoothstep(thread + 0.7, thread - 0.6, abs(yy - 1.2 * sin(u * 0.045 + s))) * 0.62 * (0.80 + 0.4 * t);
+		}
 	} else { // Celesta: un hilo de pincel fino del que cuelgan gotas y salpicaduras, más gordas al apretar
 		vec2 m = max(max(dab(u, yy, 17.0, clamp(w * 0.48, 1.0, 15.0), 0.7, s), dab(u, yy, 29.0, clamp(w * 0.52, 0.8, 20.0), 1.5, s + 20.0)),
 				0.92 * dab(u, yy, 12.0, clamp(w * 0.18, 0.6, 5.0), 2.7, s + 40.0));

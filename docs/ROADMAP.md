@@ -12,13 +12,13 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### `FORMAT` 4, compartido por el 19d y el 20b
 
-- Sirve para los dos: `muted` en el trazo y su toma en la cinta (19d), y `drops` y el toque suelto (20b). El del 19d ya está hecho. Son campos distintos y opcionales; una obra puede llevar uno, otro o los dos, y cada uno se lee por su cuenta. Si falta, vale lo de siempre: encendido y sin gotas.
+- Sirve para los dos: `muted` en el trazo y su toma en la cinta (19d), y `drops` y el toque suelto (20b). Los dos están ya escritos. Son campos distintos y opcionales; una obra puede llevar uno, otro o los dos, y cada uno se lee por su cuenta. Si falta, vale lo de siempre: encendido y sin gotas.
 - **Se escribe el menor que haga falta:** 4 si hay algo apagado (también si solo queda en la cinta) o gotas sueltas; 3 si solo hay arcos; 2 si no hay nada de eso. Los arcos tienen su propia constante, `WorkFile.BOWED`.
 - **Condición:** que no se publique ninguna versión entre los dos cortes. Si se publicase con solo el 19d, no sabría leer las gotas, y el 20b tendría que ser el 5.
 
 ### Slice 20 — Dibujar la melodía
 
-**Diseño aprobado (2026-12-28).** El 20a está escrito, pendiente de aprobar de oído y con la Wacom; el 20b y el 20c, sin empezar. Cada toque del lápiz es una nota y, al arrastrar, suena cada cuerda que cruza el trazo. Es otro toque del pincel, en el lienzo de siempre, y aprovecha lo que ya hay de los trazos de arco: gesto grabado, vuelta en su beat, goma, cinta y archivo.
+**Diseño aprobado (2026-12-28).** El 20a está escrito, pendiente de aprobar de oído y con la Wacom; el 20b está completado y probado con la Wacom; el 20c, sin empezar. Cada toque del lápiz es una nota y, al arrastrar, suena cada cuerda que cruza el trazo. Es otro toque del pincel, en el lienzo de siempre, y aprovecha lo que ya hay de los trazos de arco: gesto grabado, vuelta en su beat, goma, cinta y archivo.
 
 **Decidido:**
 - **Instrumentos:** arpa y celesta, con Gotas/Puntos; con un pigmento claro, la celesta, como hasta ahora. Sus voces ya existen y no se tocan. El clarinete necesita antes un timbre soplado: queda fuera.
@@ -45,7 +45,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **La vuelta:** cada nota enciende el punto del trazo donde suena. De noche, un destello; en papel, la gota se moja y se seca. Si el acorde o la escena son otros y la nota cae entre dos gotas, se enciende ahí el hilo. Se deduce solo del sitio de la pieza, como en los arcos, así que vale hacia atrás y en el vídeo.
 
 **Qué guarda el gesto:**
-- **Lo mismo que un arco:** `{section, beat, points}`, medido una vez a 30 Hz, más `drops`: el sitio y la fuerza de cada gota pintada. `beat` ya va ajustado al pulso, y el primer punto lleva la fuerza con la que sonó el toque.
+- **Lo mismo que un arco:** `{section, beat, points}`, medido una vez a 30 Hz, más `drops`: de cada gota pintada, el beat en el que el lápiz pasó por su cuerda, su sitio y su fuerza. El beat hace falta para callar justo la que se borra. `beat` ya va ajustado al pulso, y el primer punto lleva la fuerza con la que sonó el toque.
 - **Lo recién tocado no suena dos veces:** si el ajuste lleva el trazo un poco hacia delante, su principio cae después de levantar el lápiz. La marca `lifted` tiene que cubrir esa vuelta entera.
 - **En pausa:** suena al tocar y queda en el beat en el que está parado el reloj, sin ajustar. Varios toques en la misma pausa hacen un acorde; para una melodía hay que tocarla con la música en marcha, o arrastrar.
 
@@ -77,6 +77,8 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 #### Slice 20b — En el lienzo
 
+**Completado y probado con la Wacom (2026-12-28).** Cómo ha quedado, en `CLAUDE.md`.
+
 La fila «toque», las gotas, la capa, la grabación, la goma, Deshacer y Rehacer, la simetría, la cinta, el archivo y la exportación.
 - **Ciclo base de 4 compases, decidido (2026-12-28):** con la regla del 19c, cada toque suelto es un bucle de 1 compás, y una melodía de varios compases hecha a toques se amontona en uno. En las gotas sueltas, el ciclo pasa a ser de 16 beats como poco; un gesto más largo sigue subiendo a 8, 16… compases. Los arcos no cambian: 1, 2 o 4.
   - Se cambia a la vez en `BowCycle` (`bow.h`) y en `Bow.cycle()` (`bow.gd`), los dos con `plucked`, y en los tests `arcos`, `pulso`, `vuelta` y `audio_bridge_check.gd`. `test_slice19c_bucle.wav` cambia con ello.
@@ -86,10 +88,19 @@ La fila «toque», las gotas, la capa, la grabación, la goma, Deshacer y Rehace
 #### Slice 20c — La vuelta
 
 El destello de cada nota al volver, también con otra escena, hacia atrás en la tira y en el vídeo.
+- **Dibujo más rico, pedido tras probar el 20b con la Wacom:** solo con el puntito y la línea se ve desangelado. Se resuelve junto con el destello; cómo, por decidir.
 - **Tests:** grupo `vuelta`, con ventana también el dibujo, y gotas sueltas en la pieza de `video_check.gd`. Coste de 128 trazos volviendo a la vez.
 - **Con la Wacom:** que se reconozca qué gota suena, de día y de noche, y «Volver a ver».
 
-**Fuera del Slice 20, sin fecha:** el clarinete soplado, repetir una nota apretando de nuevo sin levantar el lápiz y mover notas ya pintadas.
+### Después del 20c — El arco de la viola y el del clarinete
+
+**Es el siguiente bloque, decidido (2026-12-28);** sin diseñar ni numerar. Hoy solo frota el cello (`can_bow()`). Se tocarían como él, con el toque «arco» y lo que ya hay de los Slices 19a a 19c: una voz por trazo, la presión sostiene y el gesto vuelve en su compás.
+- **Viola:** su propio timbre frotado. El de sus bucles no se toca.
+- **Clarinete:** no frota, sopla: necesita un timbre soplado en el que la presión sea el aire.
+- Cada timbre se aprueba de oído, en `dsp_core`, antes de llegar al lienzo.
+- **Por decidir:** si va en un slice o en dos, qué herramientas los llevan, cómo se llama el toque del clarinete y si las gotas sueltas llegan también a él.
+
+**Fuera del Slice 20, sin fecha:** repetir una nota apretando de nuevo sin levantar el lápiz y mover notas ya pintadas.
 
 ## Futuro, a discutir
 
@@ -99,7 +110,6 @@ Nada de esto está decidido. Se habla antes de planificarlo.
 
 ## Ideas sin slice asignado
 
-- **Más instrumentos de arco:** el timbre frotado de la viola y el soplado del clarinete. Hoy solo frota el cello (`can_bow()`).
 - **Otras herramientas:** mover trazos ya pintados.
 - **Romper simetrías con la goma (prioridad baja):** hoy, borrar en una copia borra lo mismo en todas, también con la simetría apagada. Visto con la Wacom.
   - **Por qué:** las copias son un solo trazo, con unos solos puntos y una sola marca de borrado (`gone`).

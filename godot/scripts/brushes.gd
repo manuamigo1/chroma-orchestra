@@ -4,7 +4,9 @@ extends RefCounted
 
 enum { CHARCOAL, WATERCOLOR, PENCIL, DROPS }
 enum Nib { FINE, NORMAL, THICK } ## La punta: entre qué anchos se mueve la presión. No cambia lo que suena
-enum Touch { LOOP, BOW } ## El toque: el bucle de siempre o, frotando, lo que dura el gesto (bow.gd)
+## El toque: el bucle de siempre o, a mano, lo que dura el gesto (bow.gd): frotando la cuerda o pulsándola. Están en los archivos: lo
+## nuevo, al final.
+enum Touch { LOOP, BOW, PLUCK }
 
 const Palette := preload("res://scripts/stroke_palette.gd")
 
@@ -12,6 +14,7 @@ const TITLES: Array[String] = ["Carbón", "Acuarela", "Lápiz", "Gotas"]
 const NIGHT_TITLES: Array[String] = ["Tiza", "Spray", "Lápiz", "Puntos"]
 const MEDIUM: Array[int] = [0, 1, 3, 4] ## El de shaders/strokes/ y el de su dibujo en la barra
 const BRISTLES := 5 ## El material de los trazos de arco, sean de la herramienta que sean
+const LOOSE := 6 ## Y el de las gotas sueltas
 ## Con el que empieza cada una: el que suena a ella misma.
 const HOME_PIGMENT: Array[int] = [0, 6, 8, 7]
 
@@ -27,6 +30,12 @@ static func role_of(brush: int, pigment: int) -> int:
 	return _CELESTA if brush == DROPS and Palette.row_of(pigment) == Palette.LIGHTS else _ROLE[brush]
 
 
-## Si puede tocar con arco: es lo que dice can_bow(), en bow.h. Hoy, solo el cello.
-static func can_bow(brush: int) -> bool:
-	return brush == CHARCOAL
+## El toque que tiene cada una además del bucle; LOOP si ninguno. Es lo que dicen can_bow(), en bow.h, y can_pluck(), en pluck.h: hoy
+## solo frota el cello, y pulsan el arpa y la celesta.
+static func hand_of(brush: int) -> Touch:
+	return Touch.BOW if brush == CHARCOAL else (Touch.PLUCK if brush == DROPS else Touch.LOOP)
+
+
+## Si lo que se toca a mano con ese papel son gotas sueltas; si no, es un arco.
+static func plucks(role: int) -> bool:
+	return role == _ROLE[DROPS] or role == _CELESTA

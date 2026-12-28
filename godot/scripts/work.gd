@@ -52,7 +52,8 @@ static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Diction
 	}
 	var facts: Array = file.state.strokes + file.takes.map(func(data: Dictionary) -> Dictionary: return data.settings)
 	var any_has := func(field: String) -> bool: return facts.any(func(data: Dictionary) -> bool: return data.has(field))
-	if any_has.call("muted"):
+	var any_loose := facts.any(func(data: Dictionary) -> bool: return data.has("bow") and data.bow.has("drops"))
+	if any_has.call("muted") or any_loose:
 		file.format = WorkFile.FORMAT
 	elif any_has.call("bow"):
 		file.format = WorkFile.BOWED

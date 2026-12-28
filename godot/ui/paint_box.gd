@@ -1,7 +1,8 @@
 extends Control
 ## La caja de acuarelas: 15 pastillas en cinco familias de color y tres filas, luces arriba, cuerpo en medio y
 ## tierras abajo. Sale encima de la gota de la barra. Al pintar el paisaje lleva sus colores, que no suenan.
-## Debajo, las tres puntas, para las herramientas que las tienen, y los dos toques, para la que sabe frotar. Solo avisa de lo que se toca.
+## Debajo, las tres puntas, para las herramientas que las tienen, y los dos toques, para las que saben frotar o pulsar. Solo avisa de lo
+## que se toca.
 
 signal pigment_chosen(id: int)
 signal nib_chosen(nib: int)
@@ -11,6 +12,7 @@ signal toggled(open: bool)
 const PaperSheet := preload("res://ui/paper_sheet.gd")
 const Palette := preload("res://scripts/stroke_palette.gd")
 const Papers := preload("res://scripts/papers.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 
 const MARKS := preload("res://art/ui/marks.png")
 const MARK := 1 # La aguada
@@ -24,6 +26,7 @@ const RECOLOR_TIME := 0.5
 const NIB_ROOM := Vector2(83.0, 40.0) # px de cada muestra
 const TOUCH_ROOM := Vector2(124.5, 40.0)
 const HAIRS := 5 # Las cerdas de la muestra del arco
+const BEADS: Array[Vector3] = [Vector3(-29.0, 4.0, 2.6), Vector3(-11.0, -4.0, 4.8), Vector3(9.0, 3.5, 3.4), Vector3(27.0, -2.5, 5.6)] # Y las gotas de las sueltas: dónde y su radio
 const NIB_HALF_WIDTH: Array[float] = [1.6, 5.0, 10.0]
 
 @export var font: Font
@@ -48,7 +51,7 @@ var _touch := 0
 var _opening := 0.0
 var _pans: Array[Button] = [] # Por pigmento
 var _nibs: Array[Button] = []
-var _touches: Array[Button] = [] # Bucle y arco (Brushes.Touch)
+var _touches: Array[Button] = [] # Por Brushes.Touch; a la vista, el bucle y el que tenga además la herramienta
 
 @onready var _sheet: PaperSheet = %Sheet
 @onready var _panel: Control = $Panel
@@ -78,7 +81,7 @@ func _ready() -> void:
 		%Nibs.add_child(sample)
 		_nibs.append(sample)
 	%Touches.add_child(_title("toque"))
-	for touch in 2:
+	for touch in Brushes.Touch.size():
 		var sample := _button(TOUCH_ROOM)
 		sample.pressed.connect(touch_chosen.emit.bind(touch))
 		sample.draw.connect(_draw_touch.bind(sample, touch))
@@ -134,9 +137,11 @@ func touch_of(id: int) -> Button:
 	return _touches[id]
 
 
-## El toque de la herramienta en uso; -1 si solo tiene uno.
-func show_touch(id: int) -> void:
-	%Touches.visible = id >= 0
+## El toque de la herramienta en uso y el que tiene además del bucle, si tiene otro. Con -1, ninguno.
+func show_touch(id: int, other := Brushes.Touch.LOOP) -> void:
+	%Touches.visible = id >= 0 and other != Brushes.Touch.LOOP
+	for touch in _touches.size():
+		_touches[touch].visible = touch == Brushes.Touch.LOOP or touch == other
 	_touch = id
 	_redraw()
 
@@ -246,11 +251,15 @@ func _draw_nib(sample: Button, id: int) -> void:
 		_circle(sample, Vector2(36.0, 17.5), id)
 
 
-## El bucle, una línea que vuelve sobre sí misma; el arco, sus cerdas, que se juntan en las puntas.
+## El bucle, una línea que vuelve sobre sí misma; el arco, sus cerdas, que se juntan en las puntas; y las gotas sueltas, ensartadas en su
+## hilo.
 func _draw_touch(sample: Button, id: int) -> void:
 	var middle := 0.5 * sample.size
 	var wide := 1.12 if sample.is_hovered() else 1.0
-	for hair in (HAIRS if id == 1 else 1):
+	if id == Brushes.Touch.PLUCK:
+		_draw_beads(sample, middle, wide)
+	var lines: int = [1, HAIRS, 0][id]
+	for hair in lines:
 		var line := PackedVector2Array()
 		for i in 49:
 			var t := i / 48.0
@@ -263,6 +272,16 @@ func _draw_touch(sample: Button, id: int) -> void:
 		sample.draw_polyline(line, _tints[_picked], (1.5 if id == 1 else 3.0) * wide, true)
 	if id == _touch:
 		_circle(sample, Vector2(46.0, 17.5), id)
+
+
+func _draw_beads(sample: Button, middle: Vector2, wide: float) -> void:
+	var thread := Curve2D.new()
+	for i in BEADS.size():
+		var lean := Vector2(9.0, 0.0)
+		thread.add_point(middle + Vector2(BEADS[i].x, BEADS[i].y * wide), -lean, lean)
+	sample.draw_polyline(thread.tessellate(), _tints[_picked], 1.3, true)
+	for bead in BEADS:
+		sample.draw_circle(middle + Vector2(bead.x, bead.y * wide), bead.z * wide, _tints[_picked], true, -1.0, true)
 
 
 ## Rodeado a lápiz: es lo que se lleva.

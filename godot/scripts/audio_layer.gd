@@ -12,8 +12,9 @@ extends RefCounted
 ## como si ninguna lo estuviera: al encenderla no hay nada que recomponer.
 ##
 ## La de los trazos de arco (`is_bowed`) no tiene ancla ni forma: cada uno lleva su gesto, y aquí solo comparten el empuje y
-## los matices.
+## los matices. También son así las gotas sueltas (`is_plucked`).
 
+const Brushes := preload("res://scripts/brushes.gd")
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const Mirror := preload("res://scripts/mirror.gd")
@@ -46,7 +47,10 @@ const CLOSED := 0.004 # Una apertura menor es ninguna: el motor deja de repartir
 
 var id := -1
 var role := 0
-var is_bowed := false ## La que comparten los trazos de arco de su papel
+var is_bowed := false ## La que comparten los trazos de arco de su papel, o sus gotas sueltas
+var is_plucked: bool: ## Son gotas sueltas
+	get:
+		return is_bowed and Brushes.plucks(role)
 var strokes: Array[MusicalStroke] = []
 var pan := 0.0 ## [-1, 1]
 var spread := 0.0 ## Cuánto se abre alrededor de `pan`, en [0, 1]: la del trazo que más se abra
@@ -194,7 +198,9 @@ func show_level(delta: float, level: float, playing: bool) -> void:
 	_shown_volume = lerpf(_shown_volume, volume, 1.0 - exp(-delta / VOLUME_TIME)) if absf(_shown_volume - volume) > 0.002 else volume
 	for stroke in strokes:
 		stroke.show_volume(_shown_volume)
-		if not is_bowed: # Un arco enseña solo lo suyo (Painting._follow_bows)
+		if is_plucked: # Quietas: que suene una no enciende a las demás
+			stroke.show_activity(MusicalStroke.REST_ACTIVITY, 0.0, 0.0, MusicalStroke.REST_ACTIVITY)
+		elif not is_bowed: # Un arco enseña solo lo suyo (Painting._follow_bows)
 			stroke.show_activity(_activity, _spark, _strike, _calm)
 
 

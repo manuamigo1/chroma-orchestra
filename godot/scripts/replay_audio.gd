@@ -70,6 +70,10 @@ func add_bow_layer(_id: int, _role: int) -> bool:
 	return true
 
 
+func add_pluck_layer(_id: int, _role: int) -> bool:
+	return true
+
+
 func lower_bow(_slot: int, _id: int, _tone: int, _height: float, _pressure: float, _pan: float) -> void:
 	pass
 

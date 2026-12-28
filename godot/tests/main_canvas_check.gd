@@ -44,7 +44,7 @@ const GreatWave := preload("res://scripts/great_wave.gd")
 const Bow := preload("res://scripts/bow.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "apagar", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "apagar", "gotas", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -246,6 +246,15 @@ func _initialize() -> void:
 		await _check_mute_works()
 		if DisplayServer.get_name() != "headless":
 			await _check_mute_look()
+	if _runs("gotas"):
+		await _check_loose_button()
+		await _check_loose_live()
+		await _check_loose_room()
+		await _check_loose_eraser()
+		await _check_loose_muting()
+		await _check_loose_works()
+		if DisplayServer.get_name() != "headless":
+			await _check_loose_look()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -5386,6 +5395,14 @@ func _paint_a_piece() -> void:
 	await _pick(1)
 	await draw.call(Vector2(650, 200), Vector2(850, 280), 0.7)
 	_canvas._fold = 1
+	_canvas._touches[Brushes.DROPS] = Brushes.Touch.PLUCK # Un barrido, que la goma corta después, y un toque
+	await _pick(4)
+	await draw.call(Vector2(420, 560), Vector2(620, 420), 0.7)
+	_button(Vector2(980, 420), true)
+	_audio.beat += 0.1
+	await _frames(1)
+	_button(Vector2(980, 420), false)
+	_canvas._touches[Brushes.DROPS] = Brushes.Touch.LOOP
 	_canvas._set_land(true)
 	await draw.call(Vector2(100, 400), Vector2(1000, 420), 0.7)
 	_canvas._tool = LandShape.Tool.GRAPHITE
@@ -5921,7 +5938,7 @@ func _check_open_work() -> void:
 	var opened: bool = _canvas.open_work(path)
 	var lasted := (Time.get_ticks_usec() - began) * 0.001
 	_check(opened, "Una obra guardada se abre (%.0f ms)" % lasted)
-	_check(_painting().strokes.map(func(stroke: MusicalStroke) -> int: return stroke.nib) == [Brushes.Nib.THICK, Brushes.Nib.FINE, Brushes.Nib.FINE, Brushes.Nib.NORMAL], "  con la punta de cada trazo")
+	_check(_painting().strokes.map(func(stroke: MusicalStroke) -> int: return stroke.nib) == [Brushes.Nib.THICK, Brushes.Nib.FINE, Brushes.Nib.FINE, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL], "  con la punta de cada trazo")
 	_check(_same_look(made, _final_look()), "  igual, dato a dato: trazos, cortes, matices, copias, paisaje y capas (%d partes)" % made.size())
 	_check(_asked_of_engine() == asked, "  y el motor recibe las mismas capas (%d)" % asked.size())
 	_check(not _audio.playing and _canvas._waiting and _audio.variation_seed == 7 and _canvas.tape.seed_value == 7, "  en silencio, con su semilla")
@@ -5938,7 +5955,7 @@ func _check_open_work() -> void:
 	var strokes := _painting().strokes.size()
 	await _pick(3)
 	_line(Vector2(230, 170), Vector2(480, 210), 0.5) # Junto a los de antes
-	_check(_audio.playing and _painting().strokes.size() == strokes + 1 and _audio.layers.size() == asked.size(), "El primer trazo pone la musica en marcha y se une a la capa que ya habia")
+	_check(_audio.playing and _painting().strokes.size() == strokes + 1 and _audio.layers.size() == asked.size() - int(asked.has("arcos")), "El primer trazo pone la musica en marcha y se une a la capa que ya habia")
 	_canvas.undo()
 	_check(_painting().strokes.size() == strokes and _asked_of_engine() == asked, "  y se deshace, solo el")
 	_canvas.undo()
@@ -7351,12 +7368,12 @@ func _check_window_cover() -> void:
 func _hold_bow(pigment := 0) -> void:
 	_canvas._brush = Brushes.CHARCOAL
 	_canvas._pigments[Brushes.CHARCOAL] = pigment
-	_canvas._touch = Brushes.Touch.BOW
+	_canvas._touches[0] = Brushes.Touch.BOW
 	_canvas._show_brush()
 
 
 func _hold_loop() -> void:
-	_canvas._touch = Brushes.Touch.LOOP
+	_canvas._touches[0] = Brushes.Touch.LOOP
 	_canvas._show_brush()
 
 
@@ -7472,7 +7489,7 @@ func _check_bow_live() -> void:
 	_button(Vector2(300, 300), true)
 	_check(_audio.playing and not _audio.hand.is_empty() and _audio.bows.is_empty(), "El primer trazo pone la musica en marcha y frota sin esperar al reloj")
 	_button(Vector2(300, 300), false)
-	_check(_audio.layers.is_empty() and _audio.hand.is_empty() and not _audio.playing and _painting().bows.count(null) == 64, "  y si era un roce, todo vuelve a la espera, con su sitio libre")
+	_check(_audio.layers.is_empty() and _audio.hand.is_empty() and not _audio.playing and _painting().bows.count(null) == 128, "  y si era un roce, todo vuelve a la espera, con su sitio libre")
 	_canvas.toggle_playing()
 	_hold_loop()
 
@@ -7582,26 +7599,21 @@ func _check_bow_layers() -> void:
 	_check(_audio.layers.size() == 11 and _painting().strokes.size() == strokes and _canvas.tape.takes.size() == takes and _ui("CountLabel").modulate != Color.WHITE, "  un arco no entra, y parpadea el contador")
 	_canvas.clear()
 
-	# Los 64 sitios.
-	for i in 64:
-		_line(Vector2(100 + 10 * i, 100 + 7 * i), Vector2(140 + 10 * i, 100 + 7 * i), 0.6, 6)
-	_check(_audio.bows.size() == 64 and _audio.layers.size() == 1, "Caben 64 arcos en una capa")
+	# Los 128 sitios, tantos como trazos.
+	for i in 128:
+		_line(Vector2(100 + 5 * i, 100 + 3 * i), Vector2(140 + 5 * i, 100 + 3 * i), 0.6, 6)
+	_check(_audio.bows.size() == 128 and _audio.layers.size() == 1, "Caben 128 arcos en una capa")
 	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
-	_check(_audio.bows.size() == 64 and _painting().strokes.size() == 64, "  y uno mas no entra")
-	_hold_loop()
-	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
-	_check(_painting().strokes.size() == 65, "  aunque un bucle si")
+	_check(_audio.bows.size() == 128 and _painting().strokes.size() == 128, "  y uno mas no entra")
 	_canvas.undo()
-	_canvas.undo()
-	_hold_bow()
 	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
-	_check(_audio.bows.size() == 64, "Deshacer uno deja su sitio")
+	_check(_audio.bows.size() == 128, "Deshacer uno deja su sitio")
 	_canvas.wipe()
 	_check(_audio.layers.is_empty() and _audio.bows.is_empty(), "La papelera se los lleva todos")
 	_canvas.undo()
-	_check(_audio.bows.size() == 64 and _painting().bows.count(null) == 0, "  y Deshacer los devuelve")
+	_check(_audio.bows.size() == 128 and _painting().bows.count(null) == 0, "  y Deshacer los devuelve")
 	_canvas.clear()
-	_check(_painting().bows.count(null) == 64, "Empezar de cero libera los sitios")
+	_check(_painting().bows.count(null) == 128, "Empezar de cero libera los sitios")
 
 	# En una pieza con partitura y tramos.
 	_canvas._cued = PackedInt32Array([0])
@@ -7879,7 +7891,8 @@ func _check_bow_passes() -> void:
 	_check(starts.call(bow, place.call(1.0), INF) == [] and starts.call(bow, PackedFloat64Array(), INF) == [], "  y si aun no le ha tocado, nada")
 	_check(starts.call(bow, place.call(65.0), 7.0) == [3.0, 7.0], "  tambien al cruzar a la vuelta siguiente")
 	var longer := func(beats: float, section := 0) -> Dictionary: return {section = section, beat = 13.0, points = PackedFloat32Array([0.0, 0.5, 0.5, 0.0, 0.0, beats, 0.5, 0.5, 0.0, 10.0])}
-	_check([1.0, 4.2, 4.3, 8.2, 9.0, 17.0].map(func(beats: float) -> float: return Bow.cycle(longer.call(beats))) == [4.0, 4.0, 8.0, 8.0, 16.0, 32.0] and Bow.cycle(longer.call(4.2), true) == 8.0, "Cada 1, 2, 4 u 8 compases, el menor en el que cabe")
+	_check([1.0, 4.2, 4.3, 8.2, 9.0, 17.0].map(func(beats: float) -> float: return Bow.cycle(longer.call(beats))) == [4.0, 4.0, 8.0, 8.0, 16.0, 32.0] and [4.2, 16.0].map(func(beats: float) -> float: return Bow.cycle(longer.call(beats), true)) == [16.0, 32.0],
+			"Cada 1, 2, 4 u 8 compases, el menor en el que cabe; unas gotas sueltas, 4 como poco")
 	_check(starts.call(longer.call(12.0), place.call(15.0, 6.0), INF) == [2.0], "Si no cabe en la pieza, cada varias vueltas")
 	_check(starts.call(longer.call(12.0, 1), place.call(106.0, 104.0), 40.0) == [1.0, 9.0, 25.0], "En una de 26 compases, la rejilla empieza otra vez en cada vuelta")
 	_check(Bow.pen_at(bow, 0.5).is_equal_approx(Vector2(5.0, 0.5)) and Bow.pen_at(bow, 2.0).is_equal_approx(Vector2(10.0, 0.8)) and Bow.pen_at(bow, 3.5).is_equal_approx(Vector2(20.0, 0.4)), "El lapiz esta donde estuvo, tambien quieto, con su presion")
@@ -8218,6 +8231,440 @@ func _check_bow_look() -> void:
 		_canvas.clear()
 		await _seconds(0.4)
 	_hold_loop()
+	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
+	await _start_blank()
+
+
+# --- Gotas sueltas ------------------------------------------------------------------------
+
+
+func _hold_loose(role := 2) -> void:
+	_hold(role)
+	_canvas._touches[Brushes.DROPS] = Brushes.Touch.PLUCK
+	_canvas._show_brush()
+
+
+func _let_loose_go() -> void:
+	_canvas._touches[Brushes.DROPS] = Brushes.Touch.LOOP
+	_canvas._show_brush()
+
+
+## Un toque que dura de verdad lo que tarda el motor en saber su fuerza.
+func _peck(at: Vector2, pressure := 0.6) -> void:
+	_button(at, true)
+	_motion(at, pressure)
+	await _seconds(0.05)
+	_button(at, false)
+
+
+func _drops_in(stroke: MusicalStroke) -> int:
+	return stroke._drops_left().size()
+
+
+func _check_loose_button() -> void:
+	await _start_blank()
+	_let_loose_go()
+	_hold_loop()
+	var paints: PaintBox = _canvas.get_node("%PaintBox")
+	var drop: IconButton = _ui("PigmentButton")
+	var label: Label = _ui("InstrumentLabel")
+	await _pick(2)
+	await _click(drop)
+	await _seconds(0.4)
+	var shown := func() -> Array: return range(3).filter(func(i: int) -> bool: return paints.touch_of(i).visible)
+	_check(paints.get_node("%Touches").visible and shown.call() == [0, 2] and paints._touch == Brushes.Touch.LOOP, "Con las gotas, la caja enseña el bucle y las sueltas %s" % [shown.call()])
+	var screen := Rect2(Vector2.ZERO, SIZE)
+	_check(shown.call().all(func(i: int) -> bool: return screen.encloses(paints.touch_of(i).get_global_rect())) and not paints._panel.get_global_rect().intersects(_ui("Sheet").get_global_rect()),
+			"  dentro de la pantalla y sin tapar la barra")
+	await _click(paints.touch_of(Brushes.Touch.PLUCK))
+	await _seconds(0.1)
+	_check(drop.is_loose and not drop.is_strung and "suelt" in label.text, "Sueltas, la gota lleva otras dos y la barra lo nombra (%s)" % label.text)
+	_check(screen.grow_individual(-8, 0, -8, 0).encloses(_ui("Sheet").get_global_rect()), "  y sigue cabiendo (%.0f px)" % _ui("Sheet").size.x)
+	await _shot("gotas_caja")
+	await _pick(0)
+	await _seconds(0.3)
+	_check(shown.call() == [0, 1] and not drop.is_loose and paints._touch == Brushes.Touch.LOOP, "El carbon sigue con sus dos, y con el bucle puesto")
+	await _click(paints.touch_of(Brushes.Touch.BOW))
+	await _click(drop)
+	await _pick(4)
+	_check(drop.is_loose and not drop.is_strung, "Cada herramienta recuerda el suyo, tambien con otro pigmento")
+	await _pick(0)
+	_check(drop.is_strung and not drop.is_loose, "  y el carbon, el arco")
+	await _pick(1)
+	_check(not drop.is_strung and not drop.is_loose, "  y la acuarela no tiene")
+	_hold_loop()
+	_let_loose_go()
+
+
+func _check_loose_live() -> void:
+	await _start_blank()
+	_hold_loose()
+	_audio.section = 0
+	_audio.section_beat = 5.30
+	var settled := _audio.settled
+	_button(Vector2(300, 130), true)
+	_check(_audio.hand.size() == 6 and is_equal_approx(_audio.hand[3], 1.0 - 130.0 / 648.0) and _audio.layers.values()[0].is_plucked, "Un toque pulsa la cuerda en el mismo evento de apoyar")
+	_motion(Vector2(300, 130), 0.7)
+	await _seconds(0.05)
+	var stroke := _painting().drawing
+	_check(_drops_in(stroke) == 1, "  y su gota se ve sin levantar el lapiz")
+	_button(Vector2(300, 130), false)
+	_check(_audio.hand.is_empty() and _audio.bows.size() == 1 and _painting().strokes == [stroke], "Al levantarlo, es un trazo con su nota")
+	var bow: Array = _audio.bows.values()[0]
+	_check(_audio.settled == settled + 1 and is_equal_approx(bow[2], _audio.settle_pluck(5.30)), "  llevada hacia el pulso, una sola vez (%.3f)" % bow[2])
+	_audio.settled = settled
+	_check(stroke.points.size() == MusicalStroke.DOT and stroke.points[1].distance_to(Vector2(300, 130)) < 0.01 and stroke.is_plucked and stroke.medium == Brushes.LOOSE, "La gota queda justo donde se toco, sin hilo")
+	_check(stroke.bow.drops.size() == Bow.DROP and is_equal_approx(stroke.bow.drops[1], 1.0) and stroke.bow.drops[2] > 0.1, "  y guarda su sitio y su fuerza %s" % [stroke.bow.drops])
+	_check(_canvas.tape.takes[-1].settings.bow == stroke.bow and stroke.bow.points == bow[4], "El trazo, su toma y el motor llevan el mismo gesto")
+	var layer: FakeAudioBridge.Layer = _audio.layers.values()[0]
+	await _frames(2)
+	_check(is_equal_approx(layer.cutoff, RoleSound.PLUCK_CUTOFF[2]) and is_equal_approx(layer.reverb, RoleSound.PLUCK_REVERB) and layer.gestures == 0, "Su capa suena como se aprobo, sin forma ni motivo")
+
+	# Un barrido.
+	_audio.section_beat = 8.0
+	_button(Vector2(200, 120), true)
+	var began := Time.get_ticks_usec()
+	var t := 0.0
+	var seen := [0]
+	while t < 1.0:
+		await process_frame
+		t = minf((Time.get_ticks_usec() - began) * 1e-6 / 0.6, 1.0)
+		_motion(Vector2(200, 120).lerp(Vector2(900, 520), t), 0.3 + 0.6 * t)
+		await _frames(1)
+		seen.append(_drops_in(_painting().drawing))
+	_button(Vector2(900, 520), false)
+	var sweep: MusicalStroke = _painting().strokes[-1]
+	var rising := range(1, seen.size()).all(func(i: int) -> bool: return seen[i] >= seen[i - 1])
+	_check(_painting().strokes.size() == 2 and _painting().history.size() == 2 and _audio.bows.size() == 2, "Un barrido es un solo trazo y un solo gesto")
+	_check(sweep.drops.size() == 7 * Bow.DROP and rising and seen.has(3), "  con una gota por cuerda, que salen segun se cruzan (%d)" % (sweep.drops.size() / Bow.DROP))
+	var places := range(7).map(func(i: int) -> float: return sweep.drops[Bow.DROP * i + 1])
+	var beats := range(7).map(func(i: int) -> float: return sweep.drops[Bow.DROP * i])
+	var ordered := range(1, 7).all(func(i: int) -> bool: return places[i] > places[i - 1] and beats[i] > beats[i - 1])
+	_check(ordered and places[0] == 0.0 and places[-1] <= sweep.points.size() - 1 and beats[-1] <= Bow.length(sweep.bow), "  en orden, sobre su hilo y dentro del gesto")
+	_check(sweep.drop_radius(18, true) > 1.5 * sweep.drop_radius(0, true), "  mas gorda cuanto mas fuerte (%.1f y %.1f px)" % [sweep.drop_radius(0, true), sweep.drop_radius(18, true)])
+	_check(range(7).all(func(i: int) -> bool: return absf(sweep._drop_at(Bow.DROP * i).y - (120.0 + 400.0 * places[i] / (sweep.points.size() - 1))) < 14.0), "  y donde estaba el lapiz")
+	_check(_audio.layers.size() == 1, "Toques y barridos comparten capa")
+	_canvas.undo()
+	_check(_painting().strokes.size() == 1 and _audio.bows.size() == 1, "Deshacer se lleva el barrido entero")
+	_canvas.redo()
+	_check(_painting().strokes.size() == 2 and _audio.bows.size() == 2 and _drops_in(_painting().strokes[1]) == 7, "  y Rehacer lo devuelve")
+
+	# En pausa no hay pulso al que ir.
+	_canvas.toggle_playing()
+	await _frames(1)
+	settled = _audio.settled
+	_audio.section_beat = 3.10
+	await _peck(Vector2(500, 200))
+	await _peck(Vector2(500, 330))
+	var paused := _audio.bows.values().slice(2)
+	_check(_audio.settled == settled and paused.size() == 2 and paused.all(func(each: Array) -> bool: return is_equal_approx(each[2], 3.10)), "En pausa quedan en el beat en el que esta el reloj")
+	_canvas.toggle_playing()
+
+	# La celesta, en su capa; el carbón de arco, en otra.
+	_hold_loose(4)
+	await _peck(Vector2(700, 200))
+	_check(_audio.layers.size() == 2 and _audio.layers.values()[1].is_plucked and _painting().strokes[-1].role == 4, "Con un pigmento claro es la celesta, en su propia capa")
+	_canvas._fold = 4
+	await _peck(Vector2(900, 200))
+	_canvas._fold = 1
+	_check(_painting().strokes[-1].copies.size() == 4 and _audio.bows.size() == 6 and is_equal_approx(_audio.bows.values()[-1][4][3], 0.0), "Con simetria hay cuatro gotas y una sola nota, en el centro")
+	var layers := _audio.layers.size()
+	_let_loose_go()
+	_hold(2)
+	_line(Vector2(300, 135), Vector2(500, 160), 0.6)
+	_check(_audio.layers.size() == layers + 1 and not _painting().strokes[-1].is_bowed and _painting().strokes[-1].medium != Brushes.LOOSE, "Las gotas en bucle siguen siendo las de siempre, aparte")
+	_audio.section_beat = -1.0
+
+	# El primero de todos pone la música en marcha; un toque nunca es un roce.
+	_canvas.clear()
+	_audio.beat = 0.0
+	_canvas._hold_music()
+	_hold_loose()
+	_button(Vector2(300, 300), true)
+	_check(_audio.playing and not _audio.hand.is_empty(), "El primer toque pone la musica en marcha")
+	_button(Vector2(300, 300), false)
+	_check(_audio.playing and _painting().strokes.size() == 1 and _audio.bows.size() == 1, "  y por breve que sea, vale")
+
+	# En una pieza con tramos.
+	_canvas.clear()
+	_canvas._cued = PackedInt32Array([2])
+	await _peck(Vector2(300, 300))
+	_check(not _painting().strokes[0].is_free and _audio.freed.is_empty() and _audio.bows.size() == 1, "En una pieza con tramos suenan sin soltar al arpa de los suyos")
+	_canvas._cued = PackedInt32Array()
+	_canvas.clear()
+	_let_loose_go()
+
+
+## La capa cabe entre las doce, y los 128 sitios se comparten.
+func _check_loose_room() -> void:
+	await _start_blank()
+	_let_loose_go()
+	for i in 3:
+		_hold(2)
+		_line(Vector2(80 + 420 * i, 150), Vector2(160 + 420 * i, 160), 0.6)
+	_hold_loose()
+	await _peck(Vector2(300, 300))
+	_check(_audio.layers.size() == 4 and _painting().pool.layers.filter(func(layer: AudioLayer) -> bool: return layer.is_plucked).size() == 1, "La capa de las sueltas va aparte de las tres del arpa")
+	_canvas.clear()
+	_hold_bow()
+	for i in 40:
+		_line(Vector2(100 + 5 * i, 100 + 3 * i), Vector2(140 + 5 * i, 100 + 3 * i), 0.6, 6)
+	_hold_loose()
+	for i in 88:
+		_tap(Vector2(60 + 11 * i, 80 + 5 * i))
+	_check(_audio.bows.size() == 128 and _audio.layers.size() == 2, "Cuarenta arcos y 88 toques llenan los 128 sitios (%d)" % _audio.bows.size())
+	_tap(Vector2(600, 100))
+	_check(_audio.bows.size() == 128 and _painting().strokes.size() == 128, "  y uno mas no entra")
+	_canvas.clear()
+	_hold_loop()
+	_let_loose_go()
+
+
+## La goma se lleva gotas enteras, cada una con su nota.
+func _check_loose_eraser() -> void:
+	await _start_blank()
+	_hold_loose()
+	_audio.beat = 1.0
+	await _rub(Vector2(200, 120), Vector2(900, 520), 0.5, 0.6)
+	var stroke := _painting().strokes[0]
+	var slot := stroke.bow_slot
+	var third := stroke._drop_at(2 * Bow.DROP)
+	_check(stroke.mask() == AudioLayer.WHOLE and _painting().stroke_at(third + Vector2(0, 8)) == stroke, "Entero, suena entero, y se le toca en la gota")
+	await _click(_ui("EraseButton"))
+	_button(third, true)
+	_motion(third + Vector2(1, 0), 0.05)
+	_button(third + Vector2(1, 0), false)
+	await _frames(2)
+	var mask: int = _audio.bows[slot][5]
+	var held := func(i: int) -> bool: return Bow.is_open(stroke.bow, _audio.bows[slot][5], stroke.drops[Bow.DROP * i])
+	_check(_drops_in(stroke) == 6 and mask == stroke.mask() and not held.call(2), "Tocar una gota se la lleva, con su nota")
+	_check([0, 1, 3, 4, 5, 6].all(held), "  y las demas siguen sonando")
+	_check(_audio.bows[slot][4] == stroke.bow.points, "  sin volver a mandar el gesto")
+	var cut := _state()
+	_canvas.undo()
+	_check(_drops_in(stroke) == 7 and _audio.bows[slot][5] == AudioLayer.WHOLE, "Deshacer la devuelve")
+	_canvas.redo()
+	_check(_drops_in(stroke) == 6 and _state() == cut, "  y Rehacer se la vuelve a llevar")
+	# El hilo entre dos gotas se corta sin callar ninguna.
+	var between := stroke._drop_at(4 * Bow.DROP).lerp(stroke._drop_at(5 * Bow.DROP), 0.5)
+	_button(between, true)
+	_motion(between + Vector2(1, 0), 0.02)
+	_button(between + Vector2(1, 0), false)
+	mask = _audio.bows[slot][5]
+	_check(_drops_in(stroke) == 6 and [0, 1, 3, 4, 5, 6].all(held) and not held.call(2), "Cortar el hilo entre dos no calla ninguna")
+	for i in 7:
+		var at := stroke._drop_at(Bow.DROP * i)
+		_button(at, true)
+		_motion(at + Vector2(1, 0), 0.05)
+		_button(at + Vector2(1, 0), false)
+	_check(_painting().strokes.is_empty() and _audio.bows.is_empty() and _audio.layers.is_empty(), "Sin gotas, el hilo se va con la ultima, y la capa se apaga")
+	_canvas.undo()
+	_check(_painting().strokes.size() == 1 and _audio.bows.size() == 1 and _drops_in(_painting().strokes[0]) >= 1, "  y Deshacer lo trae de vuelta")
+	_canvas.clear()
+	await _click(_ui("EraseButton"))
+	await _peck(Vector2(400, 300))
+	await _click(_ui("EraseButton"))
+	_line(Vector2(380, 300), Vector2(420, 300), 0.1, 6)
+	_check(_painting().strokes.is_empty() and _audio.bows.is_empty(), "Un toque se borra de una vez")
+	await _click(_ui("EraseButton"))
+
+	# Los matices.
+	_canvas.clear()
+	await _rub(Vector2(200, 120), Vector2(900, 520), 0.5, 0.4)
+	_canvas._set_shades(true)
+	_line(Vector2(200, 120), Vector2(900, 520), 0.8, 40)
+	_canvas._set_shades(false)
+	await _frames(3)
+	_check(_audio.layers.values()[0].sends.x > 0.3, "El Agua moja la capa de las sueltas (%.2f)" % _audio.layers.values()[0].sends.x)
+	_canvas._show_brush()
+	_let_loose_go()
+
+
+func _check_loose_muting() -> void:
+	await _start_blank()
+	_hold_loose()
+	for x: float in [250.0, 500.0, 750.0]:
+		await _peck(Vector2(x, 300))
+	var painting := _painting()
+	_audio.orders.clear()
+	_tap_stroke(painting.strokes[1], 1)
+	var slot: int = painting.strokes[1].bow_slot
+	_check(_muted() == [false, true, false] and _audio.orders == [[&"bow", slot, true]] and _audio.bows.size() == 3, "Una gota se apaga sola, y conserva su sitio")
+	_tap_stroke(painting.strokes[1], 1)
+	_check(_muted() == [false, false, false] and not _audio.bows[slot][6], "  y se enciende")
+	await _frames(20)
+	_check(_lit_bows() == [false, false, false], "Las sueltas aun no se recorren al volver")
+	_tap_stroke(painting.strokes[2], 1)
+	await _down_and_up("Con gotas apagadas")
+	_let_loose_go()
+
+
+## Una pieza con toques y barridos de los dos instrumentos, cortados, apagados y con matices.
+func _paint_loose() -> void:
+	_hold_loose()
+	await _peck(Vector2(250, 200), 0.4)
+	_audio.beat += 1.3
+	await _rub(Vector2(300, 520), Vector2(900, 120), 0.8, 0.5)
+	_audio.beat += 1.0
+	_hold_loose(4)
+	_canvas._fold = 2
+	await _peck(Vector2(300, 420), 0.9)
+	_canvas._fold = 1
+	_audio.beat += 1.7
+	_hold_loop()
+	_hold(0)
+	_line(Vector2(150, 560), Vector2(900, 550), 0.6)
+	_hold_loose()
+	await _peck(Vector2(700, 480), 0.6)
+	_audio.beat += 0.4
+	await _frames(1)
+	await _click(_ui("EraseButton"))
+	var cut := _painting().strokes[1]._drop_at(3 * Bow.DROP)
+	_line(cut, cut + Vector2(2, 0), 0.1, 4)
+	await _click(_ui("EraseButton"))
+	_canvas._set_shades(true)
+	_line(Vector2(300, 520), Vector2(600, 320), 0.8, 20)
+	_canvas._set_shades(false)
+	_audio.beat += 1.0
+	await _frames(1)
+	_tap_stroke(_painting().strokes[0], 1)
+	_audio.beat += 1.0
+	await _frames(3)
+	_let_loose_go()
+
+
+func _check_loose_works() -> void:
+	await _start_blank()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	_audio.beat = 0.0
+	await _frames(2)
+	await _paint_loose()
+	_check(_painting().strokes.size() == 5 and _audio.bows.size() == 4 and _painting().history.size() == 8, "Una pieza con dos toques, un barrido, una gota de celesta y un bucle (%d y %d)" % [_audio.bows.size(), _painting().history.size()])
+	await _down_and_up("Las gotas sueltas")
+	var made := _final_look()
+	var asked := _asked_of_engine()
+	var reel: Reel = _canvas.tape.reel({0: 64.0})
+	var first := _replay(reel)
+	var second := _replay(_canvas.tape.reel({0: 64.0}))
+	_check(_same_look(_look_of(_painting(), false), first[-1]), "Repetida, la pieza es la misma, con las mismas gotas")
+	_check(first == second, "  y siempre igual, en todo momento")
+
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var file := WorkFile.read(path) as WorkFile
+	_check(file != null and file.head.format == 4 and file.state.strokes.filter(func(data: Dictionary) -> bool: return data.get("bow", {}).has("drops")).size() == 4, "Se guarda en formato 4, con las gotas dentro de cada gesto")
+	_canvas.wipe()
+	_check(_canvas.open_work(path) and _same_look(made, _final_look()), "Se abre igual, dato a dato")
+	_check(_asked_of_engine() == asked, "  y el motor recibe los mismos gestos")
+	_check(_painting().pool.layers.filter(func(layer: AudioLayer) -> bool: return layer.is_plucked).size() == 2, "  en sus dos capas")
+	await _frames(20)
+	_check(_painting().strokes.filter(func(stroke: MusicalStroke) -> bool: return stroke.is_plucked).all(func(stroke: MusicalStroke) -> bool:
+			return stroke._drop_mesh != null and stroke._drop_mesh.get_surface_count() == 1 and stroke._drop_ink_mesh.get_surface_count() == 1), "  y se dibujan")
+
+	# «Volver a ver», con el puente de la partitura.
+	await _click(_ui("ReplayButton"))
+	var replay := _replayer()
+	await _wait_until(func() -> bool: return replay.is_ready, 12.0)
+	_check(replay.is_ready and not replay.has_diverged and replay._score.errors == 0 and replay._score.lowered == 4 and replay._score.bows.size() == 4 and replay._score.settled == 0,
+			"Volver a ver escribe las gotas en su partitura, sin volver a acercarlas al pulso (%d a mano, %d en su beat)" % [replay._score.lowered, replay._score.bows.size()])
+	_key(KEY_ESCAPE, true)
+	_key(KEY_ESCAPE, false)
+	await _wait_until(func() -> bool: return not replay.is_open, 3.0)
+
+	# El formato.
+	var capture := func() -> int:
+			var work: WorkFile = Work.capture(_painting(), _canvas.tape, _audio, _canvas._biomes, _canvas._scene, _balance().levels)
+			work.to_bytes()
+			return work.head.format
+	await _start_blank()
+	_keeper().turn_over()
+	_hold_bow()
+	_line(Vector2(300, 100), Vector2(500, 100), 0.6)
+	_hold_loop()
+	_hold(2)
+	_line(Vector2(300, 400), Vector2(500, 400), 0.6)
+	_check(capture.call() == WorkFile.BOWED, "Con un arco y gotas en bucle sigue en el 3")
+	_hold_loose()
+	await _peck(Vector2(800, 300))
+	_check(capture.call() == 4, "  y con una suelta, en el 4")
+	_canvas.undo()
+	_check(capture.call() == WorkFile.BOWED, "  que deshecha no cuenta")
+	_let_loose_go()
+	_keeper().folder = ""
+	_remove_works()
+	await _start_blank()
+
+
+## Cómo se ven, con la GPU: una gota por nota, más gorda cuanto más fuerte.
+func _check_loose_look() -> void:
+	await _start_blank()
+	for paper: int in [Papers.SHEET, Papers.REEF]: # La hoja lisa no se mueve por detrás
+		var night: bool = Papers.at(paper).night
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_canvas._playing = false
+		_audio.playing = false
+		await _seconds(0.5)
+		var before := _screen()
+		_hold_loose()
+		var sizes := [0.05, 0.3, 0.6, 0.95]
+		for i in 4:
+			await _peck(Vector2(180 + 130 * i, 130), sizes[i])
+		_hold_loose(4)
+		for i in 4:
+			await _peck(Vector2(720 + 110 * i, 130), sizes[i])
+		_hold_loose()
+		await _rub(Vector2(150, 480), Vector2(560, 210), 0.45, 0.5)
+		_button(Vector2(640, 520), true)
+		for i in range(1, 61): # Sube y baja, cada vez más fuerte
+			var t := i / 60.0
+			_motion(Vector2(640 + 420 * t, 370 + 150 * cos(TAU * 1.5 * t)), t)
+			await _frames(1)
+		_button(Vector2(1060, 220), false)
+		await _seconds(1.5)
+		await _shot("gotas_noche" if night else "gotas_papel")
+		var after := _screen()
+		var area := func(at: Vector2, now: Image) -> int:
+			var count := 0
+			for dy in range(-46, 47):
+				for dx in range(-46, 47):
+					var a := before.get_pixel(int(at.x) + dx, int(at.y) + dy)
+					var b := now.get_pixel(int(at.x) + dx, int(at.y) + dy)
+					count += int(absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b) > 0.3)
+			return count
+		var force := func(now: Image) -> float: # Cuánto se nota la cuarta
+			var sum := 0.0
+			for dy in range(-46, 47):
+				for dx in range(-46, 47):
+					var a := before.get_pixel(570 + dx, 130 + dy)
+					var b := now.get_pixel(570 + dx, 130 + dy)
+					sum += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+			return sum
+		var heard: float = force.call(after)
+		var areas := range(4).map(func(i: int) -> int: return area.call(Vector2(180 + 130 * i, 130), after))
+		_check(areas[0] > 20 and range(1, 4).all(func(i: int) -> bool: return areas[i] > 1.25 * areas[i - 1]), "%s: cada toque, una gota, mas gorda cuanto mas fuerte %s" % ["De noche" if night else "En papel", areas])
+		var sweep: MusicalStroke = _painting().strokes[8]
+		var on := range(0, sweep.drops.size(), Bow.DROP).map(func(i: int) -> int: return area.call(sweep._drop_at(i), after))
+		_check(on.min() > 60, "  y en el barrido, una por cuerda %s" % [on])
+		# Con los tres matices, uno detrás de otro, y una apagada.
+		var ends := [sweep.points[0], sweep.points[-1]]
+		_canvas._set_shades(true)
+		for shade in 3:
+			_canvas._shade = shade
+			_line(ends[0].lerp(ends[1], shade / 3.0), ends[0].lerp(ends[1], (shade + 0.9) / 3.0), 0.95, 20)
+		_canvas._set_shades(false)
+		_canvas._show_brush()
+		_tap_stroke(_painting().strokes[3], 1)
+		await _seconds(1.5)
+		await _shot("gotas_matices_noche" if night else "gotas_matices_papel")
+		after = _screen()
+		_check(_painting().strokes[3].muted and force.call(after) < 0.6 * heard, "  apagada, apenas se nota (%.0f de %.0f)" % [force.call(after), heard])
+		_canvas._playing = true
+		_audio.playing = true
+		_canvas.clear()
+		await _seconds(0.4)
+	_let_loose_go()
 	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
 	await _start_blank()
 

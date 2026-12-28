@@ -98,10 +98,14 @@ func mark_sound() -> void:
 		_open.sound_at = beat
 
 
-## Lo que ha medido el lápiz en un trazo de arco (bow.gd). Es el mismo dato que lleva el trazo: al repetirlo no se vuelve a medir.
-func keep_bow(bow: Dictionary) -> void:
+## Lo que ha medido el lápiz en un trazo de arco o de gotas sueltas (bow.gd). Es el mismo dato que lleva el trazo: al repetirlo no se
+## vuelve a medir. `struck`: ha sonado bajo el lápiz con la música en marcha. Solo se apunta en un toque tan breve que el reloj no se ha
+## movido, que si no parecería tocado en pausa.
+func keep_bow(bow: Dictionary, struck := false) -> void:
 	if _open != null:
 		_open.settings.bow = bow
+		if struck and _open.sound_at == beat:
+			_open.settings.struck = true
 
 
 ## El contacto termina. `made` es lo que ha quedado en el historial de la obra; sin nada, no se graba.

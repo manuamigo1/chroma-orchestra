@@ -63,6 +63,7 @@ bool BowStroke::is_open(double beat) const noexcept {
 
 BowCycle::BowCycle(const BowStroke& stroke, const HarmonyEngine& harmony, bool plucked) noexcept {
     constexpr double kRounding = 1.0e-9;
+    if (plucked) cycle = kPluckCycle;
     while (plucked ? stroke.length() >= cycle : stroke.length() > cycle + kBowOverrun) cycle *= 2.0;
     block = harmony.length_beats() * std::ceil(cycle / harmony.length_beats() - kRounding);
     phase = std::fmod(std::fmod(harmony.first_start(stroke.section) + stroke.start_beat, block), cycle);

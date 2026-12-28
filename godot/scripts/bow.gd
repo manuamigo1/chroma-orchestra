@@ -3,12 +3,18 @@ extends RefCounted
 ## mide una sola vez, mientras se dibuja, y va igual en el trazo, en la cinta y en el archivo:
 ##   section, beat  dónde se apoyó el lápiz: beats desde que esa sección empezó por primera vez
 ##   points         cinco números por punto: beat desde el principio, altura, presión, paneo y sitio, en puntos de la cinta
+##
+## Unas gotas sueltas (pluck.h) son lo mismo, pero el lápiz pulsa las cuerdas que toca y cruza. Llevan además las que pintó:
+##   drops          tres números por gota: el beat en el que el lápiz pasó por su cuerda, su sitio y su fuerza, en [0, 1]
+## Qué cuerdas son, cuándo y con qué fuerza lo dice siempre el motor (AudioBridge.list_plucks), nunca se calcula aquí.
 
 const NUMBERS := 5
 const PLACE := 4
+const DROP := 3 # Números por gota
 const SPANS := 32 # En los que se reparte su duración para callar lo borrado: un bit cada uno
 const SAMPLE_TIME := 1.0 / 30.0 # s entre dos puntos. Como kPointsPerSecond, en bow_take.h
 const QUIET_TIME := 0.25 # s: un toque más largo cuenta, aunque el lápiz no se mueva
+const PLUCK_CYCLE := 16.0 # Beats: el menor ciclo de un gesto de gotas sueltas. Como kPluckCycle, en bow.h
 const OVERRUN := 0.25 # Beats que puede pasarse de su ciclo sin ir al siguiente. Como kBowOverrun, en bow.h
 const AT_ONCE := 6 # Los que suenan a la vez. Como kMaxBowsPerLayer, en bow.h
 # La vuelta, cuando suena solo: beats que hace de los cuatro sitios del lápiz que conoce el shader. El último es lo que tarda en
@@ -27,11 +33,12 @@ class Hand:
 	var _take: RefCounted = ClassDB.instantiate(&"BowTake")
 	var _place := 0.0
 
-	func _init(from: Dictionary, bpm: float, at: Vector2, pressed: float, height: float, pan: float) -> void:
+	## `strike`, solo en las gotas sueltas: los segundos que se espera a la fuerza del toque (get_pluck_feel).
+	func _init(from: Dictionary, bpm: float, at: Vector2, pressed: float, height: float, pan: float, strike := 0.0) -> void:
 		_from = from
 		pos = at
 		pressure = pressed
-		_take.begin(bpm, 0.0, height, pressed, pan, 0.0)
+		_take.begin(bpm, 0.0, height, pressed, pan, 0.0, strike)
 
 	func move(at: Vector2, pressed: float, height: float, pan: float, place: float) -> void:
 		pos = at
@@ -46,6 +53,10 @@ class Hand:
 		_still += delta
 		return _still >= SAMPLE_TIME
 
+	## El gesto hasta ahora, como si el lápiz se levantara ya.
+	func so_far() -> Dictionary:
+		return {section = _from.section, beat = _from.beat, points = _take.peek()}
+
 	## El gesto entero. Uno que empieza y acaba en el mismo paso dura lo menos que se puede medir.
 	func finish(height: float, pan: float) -> Dictionary:
 		_take.add(maxf(seconds, SAMPLE_TIME), height, pressure, pan, _place)
@@ -53,8 +64,50 @@ class Hand:
 
 
 ## Qué tramos de su duración siguen sonando, uno por bit: calla los instantes en los que el lápiz pasó por lo borrado
-## (MusicalStroke.gone). Mientras quede un punto, queda un tramo.
+## (MusicalStroke.gone). Mientras quede un punto, queda un tramo. Donde hay gotas mandan ellas: suena la que se ve.
 static func mask(bow: Dictionary, gone: PackedByteArray) -> int:
+	var bits := _open_spans(bow, gone)
+	var drops: PackedFloat32Array = bow.get("drops", PackedFloat32Array())
+	var held := 0
+	var kept := 0
+	for i in range(0, drops.size(), DROP):
+		var bit := 1 << _span_at(bow, drops[i])
+		held |= bit
+		if not gone[drop_point(drops[i + 1], gone.size())]:
+			kept |= bit
+	return bits & ~held | kept
+
+
+static func _span_at(bow: Dictionary, beat: float) -> int:
+	return clampi(int(SPANS * beat / length(bow)), 0, SPANS - 1)
+
+
+## El punto de la cinta en el que está una gota: mientras quede, se ve y suena.
+static func drop_point(place: float, count: int) -> int:
+	return clampi(roundi(place), 0, count - 1)
+
+
+## Las gotas que pinta un gesto, con las notas que ha dado el motor (AudioBridge.list_plucks: cuándo suena, sitio, fuerza y nota).
+static func drops_of(bow: Dictionary, notes: PackedFloat32Array) -> PackedFloat32Array:
+	var drops := PackedFloat32Array()
+	for i in range(0, notes.size(), 4):
+		drops.append_array(PackedFloat32Array([_beat_at(bow, notes[i + 1]), notes[i + 1], notes[i + 2]]))
+	return drops
+
+
+## Cuándo llegó el lápiz a ese sitio. La nota puede sonar algo después: en un barrido salen en abanico.
+static func _beat_at(bow: Dictionary, place: float) -> float:
+	var points: PackedFloat32Array = bow.points
+	for i in range(0, points.size(), NUMBERS):
+		if points[i + PLACE] >= place:
+			if i == 0:
+				return 0.0
+			var before := i - NUMBERS
+			return lerpf(points[before], points[i], (place - points[before + PLACE]) / (points[i + PLACE] - points[before + PLACE]))
+	return length(bow)
+
+
+static func _open_spans(bow: Dictionary, gone: PackedByteArray) -> int:
 	var points: PackedFloat32Array = bow.points
 	@warning_ignore("integer_division")
 	var end := points.size() / NUMBERS - 1
@@ -89,12 +142,21 @@ static func spread_over(bow: Dictionary, last: int) -> Dictionary:
 	var beats := points[points.size() - NUMBERS]
 	for i in range(0, points.size(), NUMBERS):
 		points[i + PLACE] = last * points[i] / beats
-	return {section = bow.section, beat = bow.beat, points = points}
+	var whole := {section = bow.section, beat = bow.beat, points = points}
+	if bow.has("drops"): # Una sola, en medio; si hay más, de punta a punta
+		var drops: PackedFloat32Array = bow.drops.duplicate()
+		@warning_ignore("integer_division")
+		var count := drops.size() / DROP
+		for i in count:
+			drops[DROP * i + 1] = 0.5 * last if count == 1 else float(last * i) / (count - 1)
+		whole.drops = drops
+	return whole
 
 
-## Cada cuántos beats vuelve: el menor de 1, 2, 4, 8… compases en el que cabe. Unas gotas sueltas (`plucked`) no pueden pasarse.
+## Cada cuántos beats vuelve: el menor de 1, 2, 4, 8… compases en el que cabe. Unas gotas sueltas (`plucked`), 4 como poco, y no pueden
+## pasarse.
 static func cycle(bow: Dictionary, plucked := false) -> float:
-	var beats := 4.0
+	var beats := PLUCK_CYCLE if plucked else 4.0
 	while length(bow) >= beats if plucked else length(bow) > beats + OVERRUN:
 		beats *= 2.0
 	return beats
@@ -150,7 +212,7 @@ static func pen_at(bow: Dictionary, beat: float) -> Vector2:
 
 ## Si ese instante sigue pintado, con la máscara que conoce el motor. Como BowStroke::is_open().
 static func is_open(bow: Dictionary, bits: int, beat: float) -> bool:
-	return bits >> clampi(int(SPANS * beat / length(bow)), 0, SPANS - 1) & 1
+	return bits >> _span_at(bow, beat) & 1
 
 
 ## Cuáles ha soltado el motor para dejar sitio a otros: con uno más de los que caben, calla el más antiguo hasta su próxima

@@ -23,7 +23,8 @@ class Layer:
 	var density := 0.5
 	var held := false
 	var gestures := 0 # Veces que ha recibido uno
-	var is_bowed := false # De trazos de arco: ni forma, ni máscara, ni toques
+	var is_bowed := false # De lo que se toca a mano: ni forma, ni máscara, ni toques
+	var is_plucked := false # Y de gotas sueltas
 
 var layers := {} # layer_id -> Layer
 var added := 0
@@ -223,6 +224,7 @@ var hand := []
 var hand_path := []
 var lowered := 0
 var bow_masks := 0 # Veces que ha cambiado una
+var settled := 0 # Veces que se ha llevado un gesto al pulso
 var section_beat := -1.0 ## Lo que lleva la sección, según el test; si no, sale del reloj
 
 
@@ -250,8 +252,41 @@ func add_bow_layer(id: int, role: int) -> bool:
 	return true
 
 
+func add_pluck_layer(id: int, role: int) -> bool:
+	if role not in [2, 4] or not add_stroke(id, role, 0.0):
+		errors += int(role not in [2, 4])
+		return false
+	layers[id].is_bowed = true
+	layers[id].is_plucked = true
+	return true
+
+
+func get_pluck_feel() -> Dictionary:
+	return {"wait": 0.02, "gap": 0.012, "late": 0.1, "rebound": 0.06, "curve": 0.6, "pulse": 0.75}
+
+
+## Media distancia, a la semicorchea más cercana: no es la cuenta del motor, pero se nota si se aplica dos veces o ninguna.
+func settle_pluck(at: float) -> float:
+	settled += 1
+	return lerpf(at, roundf(4.0 * at) / 4.0, 0.5)
+
+
+## Una cuerda cada décima de altura; las que se cruzan salen de una en una. Cuatro números por nota, como el motor.
+func list_plucks(id: int, role: int, _section: int, _at: float, tone: int, points: PackedFloat32Array, _mask := 0xFFFFFFFF) -> PackedFloat32Array:
+	errors += int(id != active_scene or role not in [2, 4] or tone not in [1, 2, 3] or points.is_empty() or points.size() % 5 != 0)
+	var notes := PackedFloat32Array([0.0, points[4], points[2], 10.0 * points[1]])
+	for i in range(5, points.size(), 5):
+		var from := roundi(10.0 * points[i - 4])
+		var to := roundi(10.0 * points[i + 1])
+		for step in absi(to - from):
+			var way := (step + 1.0) / absi(to - from)
+			notes.append_array(PackedFloat32Array([lerpf(points[i - 5], points[i], way), lerpf(points[i - 1], points[i + 4], way), points[i + 2],
+					from + signi(to - from) * (step + 1)]))
+	return notes
+
+
 func lower_bow(slot: int, id: int, tone: int, height: float, pressure: float, pan: float) -> void:
-	errors += int(slot not in range(64) or not _is_bow_layer(id) or not hand.is_empty() or bows.has(slot) or tone not in [1, 2, 3])
+	errors += int(slot not in range(128) or not _is_bow_layer(id) or not hand.is_empty() or bows.has(slot) or tone not in [1, 2, 3])
 	hand = [slot, id, tone, height, pressure, pan]
 	hand_path = [[height, pressure, pan]]
 	lowered += 1
@@ -269,7 +304,7 @@ func lift_bow() -> void:
 
 func set_bow(slot: int, id: int, in_section: int, at: float, tone: int, points: PackedFloat32Array, mask := 0xFFFFFFFF, is_muted := false) -> bool:
 	var count := points.size() / 5
-	if (slot not in range(64) or not _is_bow_layer(id) or not hand.is_empty() or at < 0.0 or tone not in [1, 2, 3] or mask <= 0 or mask > 0xFFFFFFFF
+	if (slot not in range(128) or not _is_bow_layer(id) or not hand.is_empty() or at < 0.0 or tone not in [1, 2, 3] or mask <= 0 or mask > 0xFFFFFFFF
 			or points.size() % 5 != 0 or count < 2 or count > 128 or points[5 * (count - 1)] <= 0.0):
 		errors += 1
 		return false

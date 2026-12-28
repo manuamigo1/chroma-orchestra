@@ -69,7 +69,7 @@ var tape := Tape.new() ## Lo que se ha hecho en este lienzo
 var _brush := Brushes.CHARCOAL
 var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El que recuerda cada herramienta
 var _nibs: Array[Brushes.Nib] = [Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL] # Y su punta
-var _touch := Brushes.Touch.LOOP # Y el toque de la que puede tocar con arco
+var _touches: Array[Brushes.Touch] = [Brushes.Touch.LOOP, Brushes.Touch.LOOP, Brushes.Touch.LOOP, Brushes.Touch.LOOP] # Y su toque
 var _on_land := false # Se pinta el paisaje y no la música
 var _tool := LandShape.Tool.BLOT
 var _land_pigments: Array[int] = LandShape.NATURAL_COLOR.duplicate() # El que recuerda cada una
@@ -653,7 +653,7 @@ func _on_nib_chosen(nib: Brushes.Nib) -> void:
 
 
 func _on_touch_chosen(touch: Brushes.Touch) -> void:
-	_touch = touch
+	_touches[_brush] = touch
 	_show_brush()
 	_back_to_paint()
 
@@ -663,9 +663,9 @@ func _show_brush() -> void:
 	if _on_land:
 		_toolbar.show_tool(_tool, _land_pigments[_tool], nib)
 	else:
-		_toolbar.show_brush(_brush, _pigments, _nibs[_brush], _touch)
+		_toolbar.show_brush(_brush, _pigments, _nibs[_brush], _touches)
 	_paints.show_nib(nib)
-	_paints.show_touch(-1 if _on_land or not Brushes.can_bow(_brush) else _touch)
+	_paints.show_touch(-1 if _on_land else _touches[_brush], Brushes.hand_of(_brush))
 	_paints.show_pigment(_land_pigments[_tool] if _on_land else _pigments[_brush])
 
 
@@ -749,7 +749,7 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		_painting.begin_erase(pos, _eraser_cursor.radius, _on_land)
 	elif not _painting.is_drawing():
 		if began and _active_mode() == Mode.PAINT:
-			var touch := _touch if Brushes.can_bow(_brush) else Brushes.Touch.LOOP
+			var touch := _touches[_brush]
 			_bow_pressure = sample.pressure
 			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, pos, sample.pressure, randf(), 0.5 * _painting.canvas, true) if _on_land
 					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, pos, sample.pressure, randf(),

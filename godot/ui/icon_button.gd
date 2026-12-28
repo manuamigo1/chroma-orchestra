@@ -29,6 +29,12 @@ var is_strung := false:
 		if is_strung != value:
 			is_strung = value
 			queue_redraw()
+## Otras dos, pequeñas, a los lados: el toque de gotas sueltas.
+var is_loose := false:
+	set(value):
+		if is_loose != value:
+			is_loose = value
+			queue_redraw()
 ## Punto de aviso en la esquina; transparente, no se ve.
 var badge := Color.TRANSPARENT:
 	set(value):
@@ -71,6 +77,9 @@ func _draw() -> void:
 				var t := i / 12.0
 				string.append(middle + side * Vector2(lerpf(-0.56, 0.56, t), lerpf(0.36, -0.30, t) - 0.10 * sin(PI * t)))
 			draw_polyline(string, ink, 1.8, true)
+		if is_loose:
+			for drop: Vector3 in [Vector3(-0.42, 0.20, 0.08), Vector3(0.36, -0.24, 0.10)]:
+				draw_circle(middle + side * Vector2(drop.x, drop.y), side * drop.z, tint, true, -1.0, true)
 		if button_pressed: # Rodeada a lápiz
 			var ring := PackedVector2Array()
 			for i in 41:

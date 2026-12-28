@@ -77,6 +77,7 @@ func _check_bridge() -> void:
 	await _check_replay()
 	await _check_bows()
 	await _check_painted_bow()
+	await _check_painted_plucks()
 	await _check_plucks()
 	await _check_muting()
 	await _check_painted_muting()
@@ -627,7 +628,7 @@ func _check_plucks() -> void:
 	var photo: PackedByteArray = await save.call(func() -> bool: return audio.start_export(path))
 	_check(second.call(photo, 0.0, 0.4) > 300 and second.call(photo, 0.5, 1.0) > 300, "Al exportar, las gotas estan en su beat")
 
-	# En la partitura, a mano en el beat 5 y después en el suyo, el 1 de la B.
+	# En la partitura, a mano en el beat 5 y después en el suyo, cuatro compases más tarde.
 	var score: Node = audio.new_score()
 	score.set_scene(suite.id)
 	_check(score.add_pluck_layer(0, 2), "La partitura tambien las admite")
@@ -637,12 +638,12 @@ func _check_plucks() -> void:
 	score.advance(1.0 / 30.0)
 	score.lift_bow()
 	score.set_bow(7, 0, 1, 1.0, 0, tap)
-	while score.get_clock_beat() < 15.99:
+	while score.get_clock_beat() < 23.99:
 		score.advance(1.0 / 30.0)
-	score.finish(16.0)
+	score.finish(24.0)
 	var tape: PackedByteArray = await save.call(func() -> bool: return audio.start_score_export(score, path))
-	var spots := [second.call(tape, 0.0, 2.45), second.call(tape, 2.5, 2.9), second.call(tape, 5.9, 6.4), second.call(tape, 6.5, 6.9)]
-	_check(spots[0] == 0 and spots[1] > 300 and spots[2] < spots[1] / 4 and spots[3] > 300, "  suenan al pintarse y vuelven en su sitio %s" % [spots])
+	var spots := [second.call(tape, 0.0, 2.45), second.call(tape, 2.5, 2.9), second.call(tape, 6.0, 10.45), second.call(tape, 10.5, 10.9)]
+	_check(spots[0] == 0 and spots[1] > 300 and spots[2] < spots[1] / 4 and spots[3] > 300, "  suenan al pintarse y vuelven a los cuatro compases %s" % [spots])
 	score.free()
 	audio.free()
 	DirAccess.remove_absolute(path)
@@ -744,6 +745,128 @@ func _check_painted_bow() -> void:
 	audio.close_replay()
 	shown.get_parent().free()
 	deaf.free()
+	writer.get_parent().free()
+	live.get_parent().free()
+	score.free()
+	audio.free()
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## Un barrido y un toque de arpa pintados en una obra con el puente de verdad: lo que se ve es lo que suena, y su cinta los repite.
+func _check_painted_plucks() -> void:
+	var Brushes: GDScript = load("res://scripts/brushes.gd")
+	var Bow: GDScript = load("res://scripts/bow.gd")
+	var MusicalStroke: GDScript = load("res://scripts/musical_stroke.gd")
+	var Tape: GDScript = load("res://scripts/tape.gd")
+	var SceneLibrary: GDScript = load("res://scripts/scene_library.gd")
+	var Replay: GDScript = load("res://scripts/replay.gd")
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var home: RefCounted = SceneLibrary.load_all(audio, "user://no-existe")[0]
+	var suite: Dictionary = audio.load_scene("chroma-scene 1\nname Folk - Dos\nmode AMinor\nbpm 120\nsection A\nchord 4 9 9 9 0 4\nsection B\nchord 4 5 5 5 9 0\nform A B")
+	audio.set_scene(suite.id)
+	await create_timer(0.1).timeout
+	var stand := func(bridge: Node, pace: int) -> Node:
+			var made: Node = Replay.new_painting(bridge, pace, home, Vector2i(1152, 648), Vector2i(1152, 648))
+			root.add_child(made.get_parent())
+			return made
+	var live: Node = stand.call(audio, MusicalStroke.Pace.LIVE)
+	live.tape = Tape.new()
+	live.tape.enter_scene(suite.id, 120.0)
+	live.playing = true
+	audio.set_playing(true)
+	while audio.get_section_place().beat < 1.1:
+		await process_frame
+	live.advance(1.0 / 60.0)
+	var raw: float = audio.get_section_place().beat
+	var harp: int = Brushes.HOME_PIGMENT[Brushes.DROPS]
+	live.begin_stroke(Brushes.DROPS, harp, Brushes.Nib.NORMAL, 1, Vector2(300, 560), 0.1, 0.5, Vector2(576, 324), false, Brushes.Touch.PLUCK)
+	live.sound_drawing()
+	var most := 0.0
+	var grown := [0]
+	var began := Time.get_ticks_usec()
+	var last := began
+	while Time.get_ticks_usec() - began < 600000:
+		await process_frame
+		var now := Time.get_ticks_usec()
+		var t := (now - began) * 1.0e-6 / 0.6
+		live.advance((now - last) * 1.0e-6)
+		last = now
+		live.extend_to(Vector2(300 + 500 * t, 560 - 480 * t), 0.6)
+		live.show_sound(1.0 / 60.0)
+		grown.append(live.drawing.drops.size() / Bow.DROP)
+		most = maxf(most, audio.get_layer_levels()[0])
+	live.finish_drawing()
+	var bow: Dictionary = live.strokes[0].bow
+	var count: int = bow.drops.size() / Bow.DROP
+	_check(live.strokes[0].role == 2 and most > 0.005 and count >= 6 and grown[-1] in [count - 1, count] and grown.has(3), "Pintado en el lienzo, un barrido suena de verdad y sus gotas salen segun suenan (%.3f; %d)" % [most, count])
+	_check(absf(bow.beat - audio.settle_pluck(raw)) < 0.05, "  y queda en su beat, cerca del pulso (%.3f de %.3f)" % [bow.beat, raw])
+	var back: PackedFloat32Array = audio.list_plucks(suite.id, 2, bow.section, bow.beat, live.strokes[0].tone(), bow.points)
+	_check(back.size() / 4 == count, "  donde vuelven a sonar las mismas (%d)" % (back.size() / 4))
+	# La goma, gota a gota y por el hilo: el motor calla justo lo que ya no se ve.
+	var last_point: int = live.strokes[0].points.size() - 1
+	var wrong := 0
+	var heard := func(gone: PackedByteArray) -> Array:
+			var left: PackedFloat32Array = audio.list_plucks(suite.id, 2, bow.section, bow.beat, live.strokes[0].tone(), bow.points, Bow.mask(bow, gone))
+			return range(0, left.size(), 4).map(func(i: int) -> float: return left[i + 1])
+	var all_there: Array = heard.call(live.strokes[0].gone)
+	for k in range(last_point + 1):
+		var gone: PackedByteArray = live.strokes[0].gone.duplicate()
+		gone[k] = 1
+		var bits: int = Bow.mask(bow, gone)
+		var due := range(count).filter(func(i: int) -> bool: return Bow.is_open(bow, bits, bow.drops[Bow.DROP * i])).map(func(i: int) -> float: return bow.drops[Bow.DROP * i + 1])
+		var seen: Array = range(count).filter(func(i: int) -> bool: return Bow.drop_point(bow.drops[Bow.DROP * i + 1], last_point + 1) != k)
+		wrong += int(heard.call(gone) != due or due.size() < seen.size())
+	_check(all_there.size() == count and wrong == 0, "  y borrar un punto cualquiera solo calla la gota que lleve (%d de %d mal)" % [wrong, last_point + 1])
+	# Un toque tan breve que el reloj no se ha movido.
+	live.advance(1.0 / 60.0)
+	live.begin_stroke(Brushes.DROPS, harp, Brushes.Nib.NORMAL, 1, Vector2(900, 200), 0.7, 0.5, Vector2(576, 324), false, Brushes.Touch.PLUCK)
+	live.sound_drawing()
+	live.finish_drawing()
+	var tap: float = live.tape.beat
+	_check(live.strokes.size() == 2 and live.strokes[1].bow.drops.size() == Bow.DROP and live.tape.takes[-1].settings.has("struck"), "Un toque de un solo fotograma es una gota")
+	audio.set_playing(false)
+
+	var score: Node = audio.new_score()
+	root.add_child(score)
+	var writer: Node = stand.call(score, MusicalStroke.Pace.BLIND)
+	var reel: RefCounted = live.tape.reel({suite.id: 24.0})
+	reel.open(writer)
+	writer.playing = true
+	while score.get_clock_beat() < reel.beats:
+		reel.play_to(writer, score.get_clock_beat())
+		writer.advance(1.0 / 30.0)
+		score.advance(1.0 / 30.0)
+	score.finish(reel.beats)
+	_check(writer.strokes.size() == 2 and range(2).all(func(i: int) -> bool: return writer.strokes[i].bow == live.strokes[i].bow) and writer.outline() == live.outline(), "Repetidos a ciegas, son los mismos")
+	var folder := OS.get_temp_dir().path_join("chroma_pintado_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("gotas.wav")
+	var began_writing: bool = audio.start_score_export(score, path)
+	while audio.get_export_state() == 1:
+		await process_frame
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var second := func(from: float, to: float) -> int:
+			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
+	var start: float = 0.5 * live.tape.takes.filter(func(take: RefCounted) -> bool: return take.kind == Tape.Kind.STROKE)[0].start
+	var again: float = 0.5 * (bow.beat + 16.0)
+	var parts := [second.call(0.0, start - 0.05), second.call(start, start + 0.6), second.call(0.5 * tap, 0.5 * tap + 0.3), second.call(again - 1.5, again - 0.05), second.call(again, again + 0.6)]
+	_check(began_writing and parts[0] < 30 and parts[1] > 300 and parts[2] > 300 and parts[3] < parts[1] / 4 and parts[4] > 300, "  y en la partitura suenan al pintarse y vuelven a los cuatro compases %s" % [parts])
+
+	# Lo que cuesta saber las gotas en cada fotograma, con el lápiz apoyado medio minuto.
+	var take: RefCounted = ClassDB.instantiate("BowTake")
+	take.begin(120.0, 0.0, 0.5, 0.5, 0.0, 0.0, 0.02)
+	for i in range(1, 1801):
+		take.add(i / 60.0, 0.5 + 0.4 * sin(i * 0.05), 0.5, 0.0, 2.0 * i)
+	began = Time.get_ticks_usec()
+	for i in 20:
+		var so_far := {section = 0, beat = 0.0, points = take.peek()}
+		Bow.drops_of(so_far, audio.list_plucks(suite.id, 2, 0, 0.0, 2, so_far.points))
+	var cost := (Time.get_ticks_usec() - began) / 20000.0
+	_check(cost < 4.0, "Un gesto de medio minuto se recuenta en %.2f ms" % cost)
+
 	writer.get_parent().free()
 	live.get_parent().free()
 	score.free()

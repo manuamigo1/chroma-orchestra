@@ -17,10 +17,13 @@ public:
     void begin(double bpm, double seconds, float height, float pressure, float pan, float place, double strike);
     void add(double seconds, float height, float pressure, float pan, float place); // La última, al levantar
     godot::PackedFloat32Array finish(); // Los puntos: 5 números por cada uno (layer_orders.h)
+    godot::PackedFloat32Array peek() const; // Los que daría si el lápiz se levantara ya, sin terminarlo
 
 protected:
     static void _bind_methods();
 
 private:
+    static godot::PackedFloat32Array points_of(const chroma::BowTake& take);
+
     chroma::BowTake take_;
 };

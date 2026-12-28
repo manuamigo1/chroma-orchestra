@@ -80,9 +80,9 @@ func _open_app() -> void:
 
 func _paint() -> void:
 	_pick(0, 0)
-	_canvas._touch = Brushes.Touch.BOW
+	_canvas._touches[0] = Brushes.Touch.BOW
 	await _draw(func(t: float) -> Vector2: return Vector2(90 + 960 * t, 540 + 34 * sin(TAU * t)), 0.75, 1.5)
-	_canvas._touch = Brushes.Touch.LOOP
+	_canvas._touches[0] = Brushes.Touch.LOOP
 	_pick(1, 6)
 	await _draw(func(t: float) -> Vector2: return Vector2(180 + 420 * t, 330 - 70 * sin(PI * t)), 0.8, 1.1)
 	_canvas._set_land(true)
