@@ -12,7 +12,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 21 — Toque continuo para la Acuarela/Spray y el Lápiz
 
-**Diseño cerrado (2026-12-28). Completados, el 21a y el 21b; el siguiente es el 21c.** El Lápiz es el único pincel sin toque a mano. Los dos se tocan como el Carbón, con lo que ya hay de los Slices 19a a 19d: una voz por trazo, la presión sostiene, y el gesto vuelve cada 1, 2 o 4 compases y se puede borrar, apagar, guardar y volver a ver.
+**Diseño cerrado (2026-12-28). Completados, el 21a, el 21b y el 21c; el siguiente es el 21d.** El Lápiz es el único pincel sin toque a mano en el lienzo. Los dos se tocan como el Carbón, con lo que ya hay de los Slices 19a a 19d: una voz por trazo, la presión sostiene, y el gesto vuelve cada 1, 2 o 4 compases y se puede borrar, apagar, guardar y volver a ver.
 
 | Pincel | Instrumento | Toque | Registro | Voces a la vez |
 |---|---|---|---|---|
@@ -39,12 +39,9 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
    - **En reposo:** en papel, una aguada con 3 o 4 vetas anchas y suaves; de noche, un velo con pocos hilos anchos. El shader de noche no distinguía una herramienta de otra: tiene un aspecto propio.
    - **La vuelta:** en papel, la aguada se rehumedece: el borde se funde hacia dentro y vuelve al secar, con lo que ya hace una acuarela recién pintada (`fresh`). De noche, una onda de luz a todo lo ancho, más lenta que el hilo del cello.
    - Basta con capturas, sin boceto.
-3. **21c, clarinete soplado (`dsp_core`).** Voz nueva (`blown_voice.h`), con la caña, el tubo y el soplo de `ClarinetVoice` movidos por la presión, que es el aire.
-   - **Flojo:** aire y un hilo casi puro. La nota nace de la nada y nunca queda solo ruido.
-   - **Fuerte:** se abre la caña y crecen los armónicos. El tono baja apenas, como en uno real, y siempre muy sutil: **unos pocos cents**, para que no roce con el resto de la orquesta. Lo vigila un test.
-   - **Ataque:** apretar de golpe da un golpe de lengua; despacio, ninguno. A mitad de nota, un acento de aire.
-   - **Cambio de nota:** ligado y rápido, sin glissando y casi sin vibrato.
-   - Su `.wav`, con los mismos apartados a 2 voces, se aprueba de oído antes de seguir.
+3. **21c, clarinete soplado (`dsp_core` y puente): completado y aprobado de oído (2026-12-28).** Cómo ha quedado, en `CLAUDE.md`.
+   - Voz nueva (`blown_voice.h`): la presión es el aire, con golpe de lengua al apretar de golpe y 2 clarinetes a la vez.
+   - `test_slice21c_soplo.wav`: notas sueltas, crescendo, frase ligada, *staccato*, *divisi* a 2 y conjunto con cello y viola.
 4. **21d, clarinete en el lienzo.** El toque se llama «soplo».
    - **Primero, un boceto HTML,** en papel y de noche, con dos variantes del vaho: es una animación nueva.
    - **En reposo:** en papel, una línea nítida de grafito con un difumino leve; de noche, un hilo fino con un vaho tenue. La presión abre el vaho; la línea apenas engorda.

@@ -456,6 +456,18 @@ void test_bows() {
     audio.lift_bow();
     audio.remove_stroke(5);
     check(!audio.set_bow_mask(1, 1u) && audio.snapshot(scene).bows.empty() && audio.add_stroke(5, bow_layer(0)) && audio.snapshot(scene).bows.empty(), "  y se van con su capa, tambien si vuelve otra a su sitio");
+
+    // El clarinete se sopla con las mismas órdenes, en su capa y con su límite.
+    audio.clear_strokes();
+    pump(audio, 48000);
+    const bool blows = audio.add_stroke(6, bow_layer(3)) && audio.lower_bow(4, 6, Tone::Natural, 0.4f, 0.7f, 0.0f);
+    const float blown = pump(audio, 24000);
+    const bool rests = audio.lift_bow();
+    for (int i = 0; i < 4; ++i) pump(audio, 48000);
+    const bool kept = audio.set_bow(4, 6, bow_of(0.0, 0.4f)) && audio.set_bow_muted(4, true);
+    const Score reed = audio.snapshot(scene);
+    check(blows && rests && kept && blown > 0.01f && reed.bows.size() == 1 && reed.bows[0].muted && reed.layers.size() == 1 && reed.layers[0].bowed && reed.layers[0].instrument == Instrument::Clarinet,
+          "Soplo: el clarinete suena bajo el lapiz y sale en la foto");
     check(g_memory_ops == 0, "Memoria: cero asignaciones con arcos en render()");
 }
 

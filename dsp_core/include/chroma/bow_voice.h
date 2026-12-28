@@ -7,7 +7,7 @@
 #include <span>
 
 #include "chroma/bowed_string_voice.h"
-#include "chroma/instrument_voice.h"
+#include "chroma/hand_voice.h"
 #include "chroma/svf.h"
 #include "chroma/voice_math.h"
 
@@ -97,7 +97,7 @@ constexpr const BowPreset& bow_preset(Instrument instrument) noexcept { return i
 //     una vez por vuelta, y el periodo tiembla.
 //   - La cuerda tarda en arrancar tanto más cuanto más flojo se la toca. Apretar de golpe muerde, también a mitad de nota.
 //   - Al cambiar de nota, el dedo cae: la cuerda cede un instante, el arco no se levanta y el vibrato vuelve a empezar.
-class BowVoice final : public IInstrumentVoice {
+class BowVoice final : public IHandVoice {
 public:
     // De qué instrumento es la cuerda. Antes de start().
     void set_preset(const BowPreset& preset) noexcept { preset_ = &preset; }
@@ -150,9 +150,9 @@ public:
     }
 
     // La mano: dónde está el dedo y cuánto aprieta el arco. Con presión 0 el arco se separa de la cuerda, sin soltar la nota.
-    void follow(float pressure, int midi) noexcept {
+    void follow(float pressure, int midi) noexcept override {
         if (stage_ != Stage::Bowed) return;
-        target_ = weight(pressure);
+        target_ = hand_weight(pressure);
         if (midi == note_) return;
         const float leap = std::abs(static_cast<float>(midi - note_));
         note_ = midi;
@@ -207,25 +207,11 @@ private:
         float sway_phase = 0.0f, sway_increment = 0.0f;
     };
 
-    static constexpr float kEasy = 0.4f;      // Lo que pesa la mano al rozar; con 1, lo mismo que el lápiz
     static constexpr float kFloor = 0.05f;    // Un roce ya suena, 26 dB por debajo de apretar a fondo
     static constexpr float kBreath = 0.045f;  // La que se oye con el arco casi en el aire
 
-    float evenness(float midi) const noexcept {
-        const auto even = preset_->even;
-        std::size_t i = 1;
-        while (i + 1 < even.size() && midi > even[i][0]) ++i;
-        const auto& [low, from] = even[i - 1];
-        const auto& [high, to] = even[i];
-        const float t = std::clamp((midi - low) / (high - low), 0.0f, 1.0f);
-        return std::pow(10.0f, (from + t * (to - from)) / 20.0f);
-    }
-
     float noise() noexcept { return white_noise(rng_); }
     static double cents(double value) noexcept { return std::exp2(value / 1200.0); }
-    // Del lápiz al arco. El lápiz llega arriba con poca fuerza: así el fuerte se guarda para el final, y volumen, timbre y
-    // mordida van juntos. Abajo es casi una recta, para que un roce siga sonando. 0 y 1 no se mueven.
-    static float weight(float pen) noexcept { return pen * (kEasy + (1.0f - kEasy) * pen); }
     static float loudness(float pressure) noexcept {
         return pressure > 0.0f ? kFloor + (1.0f - kFloor) * std::pow(pressure, 0.95f) : 0.0f;
     }
@@ -251,7 +237,7 @@ private:
             player.current = cents(preset_->cents[i] + 1.3 * parabolic_sine(player.drift_phase));
             player.gain = preset_->gains[i] * (1.0f + (0.10f - 0.05f * pressure_) * parabolic_sine(player.sway_phase));
         }
-        even_ = preset_->level * evenness(midi_);
+        even_ = preset_->level * even_gain(preset_->even, midi_);
         // Una cuerda que arranca o que se aprieta de más no da dos vueltas iguales.
         jitter_ = static_cast<float>(cents(1.2 + 14.0 * bite_ + 6.0 * (1.0 - lock_) + 7.0 * std::max(0.0f, pressure_ - 0.75f)) - 1.0);
 

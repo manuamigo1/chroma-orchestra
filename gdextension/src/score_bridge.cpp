@@ -59,7 +59,7 @@ void ScoreBridge::set_layer_muted(int layer_id, bool muted) {
 bool ScoreBridge::add_bow_layer(int layer_id, int role) {
     ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, false, "El instrumento no existe.");
     ERR_FAIL_COND_V_MSG(layer_id < 0 || !recorder_->add_layer(static_cast<std::size_t>(layer_id), chroma::bow_layer(role), 0.0f), false,
-                        "El instrumento no sabe frotar, o la capa no existe o esta ocupada.");
+                        "El instrumento no se frota ni se sopla, o la capa no existe o esta ocupada.");
     return true;
 }
 

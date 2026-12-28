@@ -123,7 +123,7 @@ void AudioBridge::set_layer_muted(int layer_id, bool muted) {
 bool AudioBridge::add_bow_layer(int layer_id, int role) {
     ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, false, "El instrumento no existe.");
     ERR_FAIL_COND_V_MSG(!audio_->add_stroke(layer_id, chroma::bow_layer(role)), false,
-                        "El instrumento no sabe frotar, la capa no existe o esta ocupada, o la cola de audio esta llena.");
+                        "El instrumento no se frota ni se sopla, la capa no existe o esta ocupada, o la cola de audio esta llena.");
     return true;
 }
 

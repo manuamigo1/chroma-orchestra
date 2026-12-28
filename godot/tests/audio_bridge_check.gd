@@ -76,6 +76,7 @@ func _check_bridge() -> void:
 	await _check_piece()
 	await _check_replay()
 	await _check_bows()
+	await _check_blown()
 	await _check_painted_bow(0, 0)
 	await _check_painted_bow(1, 6)
 	await _check_painted_plucks()
@@ -548,6 +549,68 @@ func _check_bows() -> void:
 	for i in 64: # Abrir una obra llena, en un solo fotograma
 		set_it = set_it and audio.set_bow(i, 0, i % 2, 0.05 * i, i % 4, points)
 	_check(set_it and await peak.call(0.5) > 0.01, "64 arcos de golpe")
+	audio.free()
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## El clarinete soplado: con las órdenes de los arcos, a mano, en su beat, en la foto y en la partitura. En el lienzo aún no está.
+func _check_blown() -> void:
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var home: Dictionary = audio.load_scene("chroma-scene 1\nname Una\nmode AMinor\nbpm 120\nchord 4 9 9 9 0 4")
+	audio.set_scene(home.id)
+	await create_timer(0.1).timeout
+	_check(audio.add_bow_layer(5, 3), "add_bow_layer: el clarinete")
+	var peak := func(seconds: float) -> float:
+			var most := 0.0
+			var until := Time.get_ticks_usec() + int(1e6 * seconds)
+			while Time.get_ticks_usec() < until:
+				await process_frame
+				most = maxf(most, audio.get_layer_levels()[5])
+			return most
+	audio.lower_bow(9, 5, 0, 0.4, 0.15, 0.0)
+	var thread: float = await peak.call(0.5)
+	audio.move_bow(0.4, 0.9, 0.0)
+	var full: float = await peak.call(0.4)
+	audio.lift_bow()
+	await create_timer(1.2).timeout
+	var after: float = await peak.call(0.1)
+	_check(thread > 0.0005 and full > 4.0 * thread and after < 0.05 * full, "Soplado bajo el lapiz: del hilo al fuerte, y al levantarlo calla (%.4f, %.3f y %.5f)" % [thread, full, after])
+
+	# Un segundo de nota en cada compás, que dura dos.
+	var points := PackedFloat32Array([0.0, 0.4, 0.0, 0.0, 0.0, 0.1, 0.4, 0.7, 0.0, 10.0, 2.0, 0.4, 0.7, 0.0, 200.0])
+	_check(audio.set_bow(9, 5, 0, 0.0, 0, points), "  su gesto, con set_bow()")
+	audio.set_playing(true)
+	var looped: float = await peak.call(2.2)
+	audio.set_bow_muted(9, true)
+	await create_timer(1.0).timeout
+	var muted: float = await peak.call(2.1)
+	audio.set_bow_muted(9, false)
+	audio.set_playing(false)
+	_check(looped > 0.01 and muted < 0.02 * looped, "  vuelve en su beat, y apagado calla (%.3f y %.5f)" % [looped, muted])
+
+	var folder := OS.get_temp_dir().path_join("chroma_soplo_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("soplo.wav")
+	var loudness := func(started: bool) -> Array[int]: # En la nota y en el hueco del primer compás
+			while audio.get_export_state() == 1:
+				await process_frame
+			var bytes := FileAccess.get_file_as_bytes(path) if started else PackedByteArray()
+			var part := func(from: float, to: float) -> int:
+					return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
+			return [part.call(0.2, 0.8), part.call(1.5, 1.95)]
+	var photo: Array[int] = await loudness.call(audio.start_export(path))
+	var score: Node = audio.new_score()
+	score.set_scene(home.id)
+	var written: bool = score.add_bow_layer(5, 3) and score.set_bow(9, 5, 0, 0.0, 0, points)
+	while score.get_clock_beat() < 7.99:
+		score.advance(1.0 / 30.0)
+	score.finish(8.0)
+	var tape: Array[int] = await loudness.call(audio.start_score_export(score, path))
+	_check(written and photo[0] > 300 and photo[1] < photo[0] / 4 and tape[0] > 300 and tape[1] < tape[0] / 4, "  y sale en la foto y en la partitura %s %s" % [photo, tape])
+	score.free()
 	audio.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)

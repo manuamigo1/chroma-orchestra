@@ -74,12 +74,15 @@ bool limit_bow(BowStroke& stroke, bool tap = false) noexcept;
 
 inline constexpr std::size_t kMaxBowStrokes = 128; // Entre todas las capas, con las gotas sueltas (pluck.h)
 
-// Instrumentos que saben tocar trazos de arco (bow_voice.h).
-constexpr bool can_bow(Instrument instrument) noexcept { return instrument == Instrument::Cello || instrument == Instrument::Viola; }
+// Instrumentos que saben tocar trazos de arco: los de cuerda los frotan (bow_voice.h) y el clarinete los sopla (blown_voice.h). El
+// gesto es el mismo, y todo lo demás de este archivo también.
+constexpr bool can_bow(Instrument instrument) noexcept {
+    return instrument == Instrument::Cello || instrument == Instrument::Viola || instrument == Instrument::Clarinet;
+}
 
 // Los que suenan a la vez en la capa de cada uno; con uno más, se suelta el más antiguo. Son los últimos que se roban: entre
 // todos los instrumentos no pasan de la mitad de las 24 voces.
-constexpr int bows_at_once(Instrument instrument) noexcept { return instrument == Instrument::Cello ? 6 : 4; }
+constexpr int bows_at_once(Instrument instrument) noexcept { return instrument == Instrument::Cello ? 6 : instrument == Instrument::Clarinet ? 2 : 4; }
 
 // El lápiz en vivo. La UI escribe el último valor, como en LayerModulation.
 struct BowHand {

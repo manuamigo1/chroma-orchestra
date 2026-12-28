@@ -195,6 +195,7 @@ void Engine::prepare(double sample_rate, double bpm) {
     for (auto& voice : voices_) {
         for (int i = 0; i < kInstrumentCount; ++i) voice.of(static_cast<Instrument>(i)).prepare(sample_rate);
         voice.bow.prepare(sample_rate);
+        voice.blown.prepare(sample_rate);
         for (auto& side : voice.toward_side) side.prepare(sample_rate, kPanSmoothingSeconds);
         voice.stroke = kNoBow;
         voice.plucked = false;
@@ -1095,13 +1096,18 @@ void Engine::start_bow(std::size_t slot, std::size_t layer_index, const BowPoint
     voice.order = note_counter_++;
     voice.stroke = slot;
     voice.plucked = false;
-    voice.synth = &voice.bow;
+    if (layer.config.instrument == Instrument::Clarinet) {
+        voice.hand = &voice.blown;
+    } else {
+        voice.bow.set_preset(bow_preset(layer.config.instrument));
+        voice.hand = &voice.bow;
+    }
+    voice.synth = voice.hand;
     voice.midi = voice.asked = bow_note(harmony_.chord_at(scene_beat()), tone, layer.config.instrument, at.height, -1);
     voice.dwell = 0;
-    voice.bow.set_preset(bow_preset(layer.config.instrument));
-    voice.bow.start(voice.midi, 1.0f, ~std::uint64_t{0}, static_cast<std::uint32_t>(note_counter_));
+    voice.synth->start(voice.midi, 1.0f, ~std::uint64_t{0}, static_cast<std::uint32_t>(note_counter_));
     steer(voice, at, tone, true);
-    if (ramp > 0.0f) voice.bow.soften(ramp);
+    if (ramp > 0.0f) voice.synth->soften(ramp);
 }
 
 void Engine::steer(Voice& voice, const BowPoint& at, Tone tone, bool snap) noexcept {
@@ -1116,7 +1122,7 @@ void Engine::steer(Voice& voice, const BowPoint& at, Tone tone, bool snap) noexc
     }
     // Un acorde nuevo no espera: la nota que ya no le pertenece se va en el acto.
     if (voice.dwell == 0 || !bow_allows(chord, tone, instrument, voice.midi)) voice.midi = asked;
-    voice.bow.follow(at.pressure, voice.midi);
+    voice.hand->follow(at.pressure, voice.midi);
     // Potencia constante; en el centro, 1 a cada lado una vez pasados por los suyos.
     const float angle = (at.pan + 1.0f) * 0.25f * std::numbers::pi_v<float>;
     const std::array<float, 2> share{std::cos(angle), std::sin(angle)};

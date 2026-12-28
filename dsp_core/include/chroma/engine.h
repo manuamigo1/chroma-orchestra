@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "chroma/arc.h"
+#include "chroma/blown_voice.h"
 #include "chroma/body_filter.h"
 #include "chroma/bow.h"
 #include "chroma/bow_voice.h"
@@ -192,10 +193,12 @@ private:
         ClarinetVoice clarinet;
         CelestaVoice celesta;
         BowVoice bow;
+        BlownVoice blown;
         IInstrumentVoice* synth = &viola;
+        IHandVoice* hand = &bow; // El que sigue a un trazo de arco, mientras `stroke` diga cuál
 
         Voice() = default;
-        Voice(const Voice&) = delete; // `synth` apunta al propio slot
+        Voice(const Voice&) = delete; // `synth` y `hand` apuntan al propio slot
         Voice& operator=(const Voice&) = delete;
         IInstrumentVoice& of(Instrument instrument) noexcept;
         std::size_t layer = 0;

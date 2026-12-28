@@ -19,7 +19,7 @@ inline LayerConfig role_layer(int role) noexcept {
     return layer;
 }
 
-// La capa que comparten todos los trazos de arco de un papel; vacía si su instrumento no sabe tocarlos.
+// La capa que comparten todos los trazos de arco de un papel; vacía si su instrumento no sabe tocarlos (can_bow).
 inline LayerConfig bow_layer(int role) noexcept {
     LayerConfig layer = role_layer(role);
     layer.pattern = MidiPattern();
