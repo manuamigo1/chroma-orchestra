@@ -441,6 +441,6 @@ El lápiz frota la cuerda: suena mientras se dibuja, calla al levantarlo y vuelv
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 19b, el siguiente:** los trazos de arco en el puente, la cinta, la exportación y el lienzo.
+- **Slice 19b, el siguiente:** los trazos de arco en el puente, la cinta, la exportación y el lienzo. Diseño cerrado en el roadmap, en tres pasos: 1, motor y puente; 2, lienzo y obra; 3, la vuelta y el tacto. Dos reglas fijas: el gesto se graba a 30 Hz, nunca por fotograma, y un arco pintado en pausa queda en el beat en el que está parado el reloj.
 - **A discutir, sin decidir:** dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.
