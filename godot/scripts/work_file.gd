@@ -23,11 +23,15 @@ extends RefCounted
 ## `sorted`, en la toma de una forma: se puso con el cielo y las colinas detrás (LandShape.DEPTHS). Sin él, encima de las anteriores.
 ##
 ## Formato 3: solo en las obras con trazos de arco, también si ya están borrados. `bow`, en el trazo y en su toma, es su gesto
-## (bow.gd), y en una capa dice que es la suya. Las demás se siguen escribiendo en el 2.
+## (bow.gd), y en una capa dice que es la suya.
+##
+## Formato 4: solo si algo se ha apagado o encendido, aunque ya se haya borrado. `muted`, en un trazo, es opcional: solo está si está
+## apagado. La toma que lo hizo es una Tape.Kind.MUTE. Cada obra se escribe en el menor que le vale.
 
 const EXTENSION := "chroma-obra"
-const FORMAT := 3 ## El último que se sabe leer
-const PLAIN := 2 ## El de una obra sin arcos
+const FORMAT := 4 ## El último que se sabe leer, y el de una obra con algo apagado
+const BOWED := 3 ## Con arcos y nada apagado
+const PLAIN := 2 ## Sin nada de eso
 const MAGIC := "CHROBRA\n"
 const HEADER := 20 # Bytes delante de cada bloque
 const SUM := 8

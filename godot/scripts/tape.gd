@@ -20,6 +20,7 @@ enum Kind {
 	PUSH, ## Empujar los trazos; en `extras`, la velocidad
 	LEVEL, PAPER, DRESS, ## El nivel de un instrumento, el fondo y el bioma del que se viste el lienzo
 	ASK_SCENE, ENTER_SCENE, ## Pedir una escena, y el instante en que entró
+	MUTE, ## Apagar o encender un trazo, con los de su capa. También se puede deshacer. En `settings`, cuál es (Painting.strokes) y cómo queda
 }
 
 class Take:
@@ -38,10 +39,10 @@ class Take:
 	var born := 0
 
 	func is_setting() -> bool:
-		return kind >= Kind.LEVEL
+		return kind >= Kind.LEVEL and kind != Kind.MUTE
 
 	func has_ink() -> bool:
-		return kind < Kind.PUSH
+		return kind < Kind.PUSH or kind == Kind.MUTE
 
 var takes: Array[Take] = [] ## Por orden de comienzo
 var beat := 0.0 ## Ahora
@@ -153,6 +154,12 @@ func push(pos: Vector2, pressure: float, speed: float) -> void:
 
 func end_push() -> void:
 	changes += int(_pushing != null)
+	_pushing = null
+
+
+## No empujaba: era un toque.
+func drop_push() -> void:
+	takes.erase(_pushing)
 	_pushing = null
 
 

@@ -8,6 +8,9 @@ extends RefCounted
 ## Lo que la goma se lleva se calla: cada pincelada dice qué tramos de su recorrido conserva, y la capa toca los
 ## que conserve alguna de ellas.
 ##
+## Las que están apagadas (`MusicalStroke.muted`) conservan su sitio, pero no cuentan. Con todas así, la capa calla entera y se queda
+## como si ninguna lo estuviera: al encenderla no hay nada que recomponer.
+##
 ## La de los trazos de arco (`is_bowed`) no tiene ancla ni forma: cada uno lleva su gesto, y aquí solo comparten el empuje y
 ## los matices.
 
@@ -79,7 +82,7 @@ func place() -> void:
 	if is_bowed: # Cada trazo tiene su sitio
 		return
 	pan = _center_pan()
-	for stroke in strokes:
+	for stroke in _heard():
 		spread = maxf(spread, stroke.spread)
 
 
@@ -100,9 +103,25 @@ func settle(stroke: MusicalStroke) -> void:
 		mirror_voice = stroke.copies.size() == Mirror.VOICE_FOLD
 
 
+## Le queda alguna pincelada encendida.
+func is_lit() -> bool:
+	return strokes.any(func(stroke: MusicalStroke) -> bool: return not stroke.muted)
+
+
+## Calla entera. Los arcos se apagan de uno en uno, así que su capa nunca.
+func is_muted() -> bool:
+	return not is_bowed and not is_lit()
+
+
+## Las que deciden cómo suena: las encendidas o, si no hay ninguna, todas.
+func _heard() -> Array[MusicalStroke]:
+	var lit := strokes.filter(func(stroke: MusicalStroke) -> bool: return not stroke.muted)
+	return strokes if lit.is_empty() else lit
+
+
 ## Cada pincelada unida acerca la densidad al máximo; al borrarla, vuelve atrás.
 func density() -> float:
-	return 1.0 - (1.0 - gesture.density) * (1.0 - BLOOM) ** (strokes.size() - 1)
+	return 1.0 - (1.0 - gesture.density) * (1.0 - BLOOM) ** (_heard().size() - 1)
 
 
 ## Lo que se manda al motor, en el orden de AudioBridge.set_layer_gesture().
@@ -114,22 +133,24 @@ func shape() -> Array:
 ## Los tramos que siguen sonando, uno por bit.
 func mask() -> int:
 	var bits := 0
-	for stroke in strokes:
+	for stroke in _heard():
 		bits |= stroke.mask()
 	return bits
 
 
 ## Una nota pedal, que no se mueve mientras solo haya trazos largos y bajos. En cuanto se le une otro, la capa
-## echa a andar.
+## echa a andar. La que se está dibujando aún no dice nada.
 func is_held() -> bool:
-	return strokes.all(func(stroke: MusicalStroke) -> bool: return stroke.gesture == null or stroke.gesture.held)
+	var shaped := _heard().filter(func(stroke: MusicalStroke) -> bool: return stroke.gesture != null)
+	return not shaped.is_empty() and shaped.all(func(stroke: MusicalStroke) -> bool: return stroke.gesture.held)
 
 
 func update(delta: float, fields: Array[ForceField]) -> void:
+	var heard := _heard()
 	_accent *= exp(-delta / ACCENT_TIME)
-	_presence = lerpf(_presence, MAX_PRESENCE * (1.0 - 1.0 / strokes.size()),
+	_presence = lerpf(_presence, MAX_PRESENCE * (1.0 - 1.0 / heard.size()),
 			1.0 - exp(-delta / PRESENCE_TIME))
-	var follow := 1.0 - exp(-delta / (GROUP_PAN_TIME if strokes.size() > 1 else MusicalStroke.PAN_TIME))
+	var follow := 1.0 - exp(-delta / (GROUP_PAN_TIME if heard.size() > 1 else MusicalStroke.PAN_TIME))
 	pan = 0.0 if is_bowed else lerpf(pan, _center_pan(), follow)
 
 	modulation.opening = 0.0
@@ -139,7 +160,7 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 	modulation.wobble = 0.0
 	modulation.sends = Vector3.ZERO
 	var widest := 0.0
-	for stroke in strokes:
+	for stroke in heard:
 		widest = maxf(widest, 0.0 if is_bowed else stroke.spread)
 		_measure(stroke, fields)
 		modulation.opening = maxf(modulation.opening, _one.opening)
@@ -199,7 +220,7 @@ func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:
 func _center_pan() -> float:
 	var sum := 0.0
 	var weight := 0.0
-	for stroke in strokes:
+	for stroke in _heard():
 		var size := stroke.points.size() - stroke.gone.count(1)
 		sum += stroke.pan * size
 		weight += size

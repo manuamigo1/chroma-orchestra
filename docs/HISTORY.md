@@ -368,3 +368,26 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 - **Lo que se pierde:** una colina ya no tapa una silueta, una mancha ni un boceto a Grafito.
 
 **Tests:** `arcos`, `pulso`, `vuelta`, `paisaje` y `ola`, y un render nuevo para aprobar de oído.
+
+#### Slice 19d — Apagar y encender trazos
+
+**Completado: diseño del 2026-12-28, probado con la Wacom.** Fue antes del 20b, en dos commits: primero el motor y el puente, y después el lienzo. El resumen está en `CLAUDE.md`.
+
+- **Gesto:** un toque corto y quieto en Deformar (menos de 0,25 s y 8 px), con su botón o con Espacio, o un clic corto del botón derecho o lateral. Mantenerlo sigue deformando. La barra no crece.
+- **En el motor:** una marca propia, por la cola, aparte de la máscara de la goma: a 0, esa máscara libera la capa o el sitio. El bucle se cierra como en un hueco y vuelve en rampa; el arco suelta su voz y conserva su sitio; la gota deja de pulsar y lo que resuena se apaga solo.
+- **Un grupo de bucles se apaga y se enciende entero:** todos los trazos de la capa toman el estado contrario al del que se toca y **se atenúan, o se encienden, juntos en pantalla**. Arcos y gotas van de uno en uno.
+- **Un trazo nuevo encima de un grupo apagado:** no hereda el estado.
+  - `muted` es de cada trazo, no de la capa, y uno nuevo nace siempre encendido. La capa suena mientras le quede alguno encendido.
+  - Se une a la capa con las reglas de siempre (`JOIN_DISTANCE`), así que **no abre otra ni gasta una de las 12**. Suena desde que se apoya el lápiz; los demás siguen apagados y tenues.
+  - Solo los encendidos cuentan para la máscara, la densidad, la presencia, el paneo, los matices y la nota pedal. El registro, el motivo y el color siguen siendo los del ancla, aunque esté apagada, como al unirse a cualquier grupo.
+  - En un grupo así, tocar uno apagado los enciende todos, y tocar el encendido los apaga todos.
+- **Un grupo apagado conserva su capa,** y cuenta para las 12 y para las 3 de su papel.
+- **Aspecto:** fantasma tenue, sin actividad ni vuelta. La goma lo borra igual, y al encenderlo sigue borrado lo que se borró.
+- **Lo demás:** entra en Deshacer y Rehacer, en la cinta (un `Tape.Kind` nuevo, al final), en el `.wav` y en el vídeo. En el archivo, `muted` es opcional: si falta, está encendido.
+- **Sin nada apagado:** idéntico bit a bit.
+- **Decidido al escribirlo:**
+  - Un trazo libre (17d) apagado deja de soltar a su instrumento, que vuelve a sus tramos.
+  - Apagar algo en una obra de la app empieza su copia.
+  - El empuje breve que da el lápiz durante el toque se ve, pero no queda en la cinta.
+- **Con las 12 capas ocupadas:** un bucle nuevo siempre cabe, porque cada papel tiene su ranura reservada; un arco que no cabe no entra, y parpadea el contador.
+- **Test `vuelta`, con ventana:** su comparación de noche entre el arco más apretado y el más flojo pedía 1,5 y fallaba al azar, también antes del 19d. Con los mismos granos, 1,40 de media antes y 1,52 después. Ahora pide 1,2; en papel sigue en 1,5.

@@ -233,7 +233,7 @@ func _measure(scene_beats: Dictionary) -> void:
 
 func _plan() -> void:
 	for take in takes:
-		if take.is_setting() or take.kind == Tape.Kind.WIPE:
+		if take.is_setting() or take.kind in [Tape.Kind.WIPE, Tape.Kind.MUTE]: # De una vez
 			_add_step(take.start, Step.SET, take)
 			continue
 		_add_step(take.times[0], Step.BEGIN, take)
@@ -313,6 +313,9 @@ func _apply(painting: Painting, kind: Tape.Kind, with: Dictionary, hurry: bool) 
 	match kind:
 		Tape.Kind.WIPE:
 			painting.wipe(with.land)
+		Tape.Kind.MUTE:
+			if with.stroke < painting.strokes.size():
+				painting.mute(painting.strokes[with.stroke], with.muted)
 		Tape.Kind.LEVEL:
 			painting.levels[with.role] = with.level
 			painting.audio.set_instrument_level(with.role, with.level)

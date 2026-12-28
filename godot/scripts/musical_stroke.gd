@@ -66,6 +66,8 @@ const RECOLOR_TIME := 0.7
 const FRESH_TIME := 0.6 # Constante de tiempo: recién pintado sigue encendido un poco
 const REST_ACTIVITY := 0.6 # Sin capa o con la música parada
 const HUSHED := 0.26 # Lo que se ve de un trazo con su instrumento callado
+const GHOST := 0.3 # y de uno apagado: se tiene que encontrar para volver a encenderlo
+const GHOST_TIME := 0.09 # Constante de tiempo
 const DEEP_HUSH := 2.0 # Exponente de lo que se resiste a apagarse: la luz y la acuarela
 
 # Sonido del trazo en reposo; los campos suman a partir de aquí. El filtro depende del
@@ -97,6 +99,7 @@ var medium := 0 ## El material con el que se dibuja en papel
 var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
 var nib := Brushes.Nib.NORMAL ## La punta: solo cambia el ancho. Se pone antes de begin() o de remake()
 var is_free := false ## Pintado a mano en una pieza que hace callar a su instrumento a ratos: mientras exista, no calla
+var muted := false ## Apagado (mute): calla, pero conserva su sitio y su capa
 var is_bowed := false ## De arco (bow.gd): una sola voz, que suena lo que dura el gesto. Se pone antes de set_brush()
 var bow := {} ## Su gesto. Vacío mientras se mide
 var bow_slot := -1 ## Su sitio en el motor; -1 = ninguno
@@ -131,6 +134,7 @@ var _recolor: Tween
 var _fade: Tween
 var _brightness := 1.0
 var _look := 1.0 # Por el nivel de su instrumento
+var _lit := 1.0 # 0 = apagado del todo
 var grain := randf() ## Su grano: el mismo da siempre el mismo dibujo. Se pone antes de begin()
 var _fresh := 1.0 # 1 mientras se dibuja
 var _wet := 1.0
@@ -346,6 +350,9 @@ func animate(delta: float) -> void:
 
 ## Lleva el sonido hacia su destino: el lápiz mientras se dibuja, el reposo después.
 func update_sound(delta: float) -> void:
+	if _lit != float(not muted):
+		_lit = move_toward(lerpf(_lit, float(not muted), 1.0 - exp(-delta / GHOST_TIME)), float(not muted), 0.004)
+		_show_brightness(_brightness)
 	var settle := 1.0 - exp(-delta / (SETTLE_TIME if _finished else LIVE_TIME))
 	if _finished:
 		_fresh *= exp(-delta / FRESH_TIME)
@@ -363,7 +370,8 @@ func update_sound(delta: float) -> void:
 ## Lo que toca su capa: actividad en [0, 1], chispa del último ataque y cuál ha sido. `calm` es la actividad
 ## que se ve en papel, más pausada. La tinta bajo el lápiz está siempre encendida.
 func show_activity(activity: float, spark: float, strike: float, calm: float) -> void:
-	var now := Vector3(maxf(activity, _fresh), spark, strike)
+	var now := Vector3(maxf(activity, _fresh) * _lit, spark * _lit, strike)
+	calm *= _lit
 	if absf(now.x - _shown.x) > 0.004:
 		_shown.x = now.x
 		_light.set_instance_shader_parameter(&"activity", now.x)
@@ -448,13 +456,21 @@ func show_volume(volume: float) -> void:
 		_show_brightness(_brightness)
 
 
-## Se apaga y se libera.
+## Apaga el trazo o lo enciende: queda como un fantasma, sin actividad. Con `at_once`, sin transición.
+func mute(on: bool, at_once := false) -> void:
+	muted = on
+	if at_once:
+		_lit = float(not on)
+		_show_brightness(_brightness)
+
+
+## Se va y se libera.
 func fade_out() -> void:
 	_fade_to(0.0, FADE_OUT_TIME)
 	_fade.tween_callback(queue_free)
 
 
-## Se apaga, pero se guarda por si Deshacer o Rehacer lo recuperan.
+## Se va, pero se guarda por si Deshacer o Rehacer lo recuperan.
 func erase(time := ERASE_TIME) -> void:
 	_fade_to(0.0, time)
 	_fade.tween_callback(hide)
@@ -478,8 +494,9 @@ func _fade_to(level: float, time: float) -> void:
 ## La luz pasa de blanco y la acuarela tiñe por capas: para que se note que bajan, tienen que bajar mucho más.
 func _show_brightness(value: float) -> void:
 	_brightness = value
-	var light := value * pow(_look, DEEP_HUSH)
-	var tint := light if medium == WATERCOLOR else value * _look
+	var look := minf(_look, lerpf(GHOST, 1.0, _lit))
+	var light := value * pow(look, DEEP_HUSH)
+	var tint := light if medium == WATERCOLOR else value * look
 	_light.set_instance_shader_parameter(&"brightness", light)
 	_halo.tell_light(&"brightness", light)
 	_ink.set_instance_shader_parameter(&"brightness", tint)
@@ -619,6 +636,22 @@ func nearest_to(pos: Vector2, reach := INF) -> float:
 	for copy in copies:
 		nearest = minf(nearest, distance_to(copy * pos, minf(reach, nearest)))
 	return nearest
+
+
+## Lo que le falta a `pos` para tocar la cinta que se ve, en cualquiera de sus copias: 0 o menos, encima de ella. INF si no llega a
+## `reach`. Lo borrado no cuenta.
+func gap_to(pos: Vector2, reach: float, in_ink: bool) -> float:
+	var widest := INK_HALF_WIDTH[medium].y if in_ink else LIGHT_HALF_WIDTH.y
+	var nearest := INF
+	var touches := _touches(pos, widest + reach)
+	if not touches.is_empty():
+		_know_widths()
+	for at in touches:
+		for i in range(1, points.size()):
+			if not _is_cut(i):
+				var closest := Geometry2D.get_closest_point_to_segment(at, points[i - 1], points[i])
+				nearest = minf(nearest, at.distance_to(closest) - BODY * maxf(half_width_at(i - 1, in_ink), half_width_at(i, in_ink)))
+	return nearest if nearest < reach else INF
 
 
 ## Dónde caería el lápiz sobre el trazo original si toca una copia: los sitios a menos de `margin` de él. Las copias son

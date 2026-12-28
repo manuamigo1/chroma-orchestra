@@ -79,6 +79,7 @@ func _check_bridge() -> void:
 	await _check_painted_bow()
 	await _check_plucks()
 	await _check_muting()
+	await _check_painted_muting()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -814,6 +815,87 @@ func _check_muting() -> void:
 	DirAccess.remove_absolute(folder)
 	audio.stop_audio()
 	audio.free()
+
+
+## Un trazo pintado, apagado de un toque y con otro encima, en una obra con el puente de verdad; y su cinta, en una partitura.
+func _check_painted_muting() -> void:
+	var Brushes: GDScript = load("res://scripts/brushes.gd")
+	var MusicalStroke: GDScript = load("res://scripts/musical_stroke.gd")
+	var Tape: GDScript = load("res://scripts/tape.gd")
+	var SceneLibrary: GDScript = load("res://scripts/scene_library.gd")
+	var Replay: GDScript = load("res://scripts/replay.gd")
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var home: RefCounted = SceneLibrary.load_all(audio, "user://no-existe")[0]
+	var stand := func(bridge: Node, pace: int) -> Node:
+			var made: Node = Replay.new_painting(bridge, pace, home, Vector2i(1152, 648), Vector2i(1152, 648))
+			root.add_child(made.get_parent())
+			return made
+	var live: Node = stand.call(audio, MusicalStroke.Pace.LIVE)
+	live.tape = Tape.new()
+	live.tape.seed_value = audio.get_variation_seed()
+	live.tape.enter_scene(0, 120.0)
+	live.playing = true
+	audio.set_playing(true)
+	# Avanza la obra esos segundos y devuelve lo más que ha sonado su capa en la segunda mitad.
+	var go := func(seconds: float) -> float:
+			var most := 0.0
+			var began := Time.get_ticks_usec()
+			var last := began
+			while last - began < 1.0e6 * seconds:
+				await process_frame
+				var now := Time.get_ticks_usec()
+				live.advance((now - last) * 1.0e-6)
+				last = now
+				if now - began > 0.5e6 * seconds:
+					most = maxf(most, audio.get_layer_levels()[0])
+			return most
+	var draw := func(y: float) -> void:
+			live.begin_stroke(1, 6, Brushes.Nib.NORMAL, 1, Vector2(300, y), 0.5, 0.5, Vector2(576, 324))
+			live.sound_drawing()
+			for x in range(310, 700, 10):
+				live.extend_to(Vector2(x, y), 0.6)
+			live.finish_drawing()
+	await go.call(0.3)
+	draw.call(300.0)
+	var levels := [await go.call(1.5)]
+	_check(live.toggle(Vector2(500, 304)), "Un toque encuentra el trazo")
+	levels.append(await go.call(1.9))
+	draw.call(330.0)
+	levels.append(await go.call(1.5))
+	_check(levels[0] > 0.003 and levels[1] < 0.02 * levels[0] and levels[2] > 0.003, "  calla en el motor, y uno nuevo encima suena en su misma capa %s" % [levels])
+	_check(live.pool.layers.size() == 1 and live.strokes[0].muted and not live.strokes[1].muted, "  sin despertar al primero")
+	audio.set_playing(false)
+
+	var score: Node = audio.new_score()
+	root.add_child(score)
+	var writer: Node = stand.call(score, MusicalStroke.Pace.BLIND)
+	var reel: RefCounted = live.tape.reel({0: 16.0})
+	reel.open(writer)
+	writer.playing = true
+	while score.get_clock_beat() < reel.beats:
+		reel.play_to(writer, score.get_clock_beat())
+		writer.advance(1.0 / 30.0)
+		score.advance(1.0 / 30.0)
+	score.finish(reel.beats)
+	_check(writer.outline() == live.outline(), "Repetida a ciegas, los mismos apagados")
+	var off: float = reel.takes[-2].start # Los de la repetición, que quita los ratos muertos
+	var over: float = reel.takes[-1].start
+	var path := OS.get_temp_dir().path_join("chroma_toque_%d.wav" % OS.get_process_id())
+	var began_writing: bool = audio.start_score_export(score, path)
+	while audio.get_export_state() == 1:
+		await process_frame
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var heard := func(from: float, to: float) -> int:
+			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
+	var parts := [heard.call(0.5 * off - 0.6, 0.5 * off), heard.call(0.5 * over - 0.7, 0.5 * over - 0.1), heard.call(0.5 * over + 0.4, 0.5 * over + 1.2)]
+	_check(began_writing and parts[0] > 300 and parts[1] < parts[0] / 10 and parts[2] > 300, "  y en su .wav calla y vuelve en su sitio %s" % [parts])
+	writer.get_parent().free()
+	live.get_parent().free()
+	score.free()
+	audio.free()
+	DirAccess.remove_absolute(path)
 
 
 ## Lo más que da cada capa en esos segundos.

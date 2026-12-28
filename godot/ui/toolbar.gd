@@ -53,7 +53,7 @@ const TOOL_HINTS: Array[String] = ["una aguada libre", "pasadas anchas y suaves"
 		"arrastra y crece", "dibuja un contorno y se rellena solo", "para bocetar y perfilar; la goma lo borra por partes"]
 const TOOL_ICONS: Array[IconButton.Icon] = [IconButton.Icon.BLOT, IconButton.Icon.SKY, IconButton.Icon.HILL, IconButton.Icon.GRASS, IconButton.Icon.FIGURE,
 		IconButton.Icon.GRAPHITE]
-const MODE_HINTS: Array[String] = ["toca y empuja con el lápiz lo que has pintado", "empuja los trazos; toca para volver a pintar",
+const MODE_HINTS: Array[String] = ["empuja lo pintado; un toque corto o el clic derecho lo apaga o lo enciende", "un toque en un trazo lo apaga o lo enciende; pulsa aquí para volver a pintar",
 		"toca para volver a pintar"]
 const SHADE_HINTS: Array[String] = ["pásala por encima de un trazo: lo moja y le da espacio", "pásalo por encima de un trazo: se repite y se aleja",
 		"pásala por encima de un trazo: tiembla y se despeina"]

@@ -43,6 +43,7 @@ const WAVE_TIME := 0.45 # s que tarda el color de una escena en cruzar la pantal
 const CLOCK_TURN := 3600.0 # s: a partir de aquí el ruido de los shaders perdería precisión
 const SEE_BUDGET := 6.0 # ms por paso en dibujar los trazos de una obra recién abierta: van apareciendo
 const REPLAY_CLOCK := 100.0 # s: por dónde empieza el reloj del fondo de una repetición. Siempre el mismo
+const TAP_REACH := 12.0 # px alrededor de un trazo en los que un toque también es suyo: los hay de un hilo
 const SAME_ZOOM := 1.0e-5 # Menos que esto entre dos escalas es solo redondeo
 
 enum LandCatch { NONE, LINES, SHAPES }
@@ -82,11 +83,15 @@ class Erasure:
 class Shading:
 	var before := {}
 
+## Un toque que apaga o enciende un trazo, con los de su capa: cómo estaba cada uno de los que cambian (MusicalStroke.muted).
+class Muting:
+	var before := {}
+
 ## Algo que Deshacer ha retirado. Mientras espera a Rehacer no suena ni ocupa capa: solo es un nodo oculto.
 class Undone:
 	var entry: Object ## Lo que había en el historial
 	var taken: Erasure ## Si era un trazo o una forma, con qué capa y en qué sitio devolverlo
-	var after := {} ## Si era una pasada: trazo o línea -> cómo lo había dejado (gone o MusicalStroke.shades)
+	var after := {} ## Si era una pasada: trazo o línea -> cómo lo había dejado (gone, MusicalStroke.shades o muted)
 
 @export var stroke_material: ShaderMaterial ## De noche
 @export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela
@@ -113,7 +118,7 @@ var _fit_due := false # Lo que hay ha cambiado: puede necesitar otro margen, o n
 
 var strokes: Array[MusicalStroke] = [] ## Terminados, del más antiguo al más reciente
 var drawing: MusicalStroke ## El que se está pintando
-# Lo que puede revertir Deshacer: trazos, formas, y pasadas de la goma y de los matices. Un trazo borrado
+# Lo que puede revertir Deshacer: trazos, formas, pasadas de la goma y de los matices, y apagar o encender. Un trazo borrado
 # conserva su sitio, porque la pasada que lo recupera está siempre después.
 var history := []
 var undone: Array[Undone] = [] ## Lo que puede devolver Rehacer; al final, lo primero que vuelve
@@ -121,6 +126,7 @@ var pool := LayerPool.new()
 var sent_shapes := {} # layer_id -> lo último que conoce el motor (AudioLayer.shape)
 var _free_roles := PackedInt32Array() # Los que no esperan a sus tramos, según sabe el motor
 var sent_masks := {} # Y de su máscara; las que faltan están enteras
+var sent_muted := {} # Las capas que tiene apagadas
 var bows: Array[MusicalStroke] = [] ## Los trazos de arco por su sitio en el motor; null, libre
 var materials: Array[ShaderMaterial] = [] ## Todo lo que pinta trazos
 
@@ -578,11 +584,15 @@ func _start_sound(stroke: MusicalStroke) -> void:
 	_send_cues(stroke)
 	if layer != null:
 		stroke.start_from_rest()
+		var asleep := layer.is_muted() # Lo nuevo nace encendido: suena él, y los demás siguen apagados
 		layer.join(stroke)
+		if asleep:
+			layer.place()
+			_send_gestures()
 		audio.touch_layer(layer.id)
 	else:
 		layer = pool.open(role)
-		if not audio.add_stroke(layer.id, role, stroke.pan):
+		if not _add_layer(layer, stroke.pan):
 			pool.layers.erase(layer)
 			return
 		layer.start_with(stroke)
@@ -625,7 +635,7 @@ func _put_bow(stroke: MusicalStroke) -> void:
 		_take_bow_place(stroke)
 	if stroke.bow_slot >= 0:
 		var mask := stroke.mask()
-		if audio.set_bow(stroke.bow_slot, stroke.layer_id, stroke.bow.section, stroke.bow.beat, stroke.tone(), stroke.bow.points, mask):
+		if audio.set_bow(stroke.bow_slot, stroke.layer_id, stroke.bow.section, stroke.bow.beat, stroke.tone(), stroke.bow.points, mask, stroke.muted):
 			stroke.bow_mask = mask
 
 
@@ -672,7 +682,7 @@ func _follow_bows(delta: float) -> void:
 ## Las vueltas que ha tocado el motor en los últimos `back` beats, de la más reciente a la más antigua: la que se frotó a mano no
 ## cuenta. Igual que `lifted` en Engine::follow_bows().
 func _passes_of(stroke: MusicalStroke, now: float, piece: PackedFloat64Array, back: float) -> PackedFloat64Array:
-	if stroke.bow_mask == 0:
+	if stroke.bow_mask == 0 or stroke.muted:
 		return PackedFloat64Array()
 	var list := Bow.since_start(stroke.bow, piece, back)
 	var by_hand := minf(stroke.bow_up, stroke.bow_down + Bow.cycle(stroke.bow) - Bow.OVERRUN)
@@ -710,9 +720,15 @@ func _let_go_by_engine(placed: Array, now: float, piece: PackedFloat64Array, old
 	return silenced
 
 
-## Abre la capa en el motor. False si no puede.
-func _add_layer(layer: AudioLayer, at: float) -> bool:
-	return audio.add_bow_layer(layer.id, layer.role) if layer.is_bowed else audio.add_stroke(layer.id, layer.role, at)
+## Abre la capa en el motor, apagada con `muted`. False si no puede.
+func _add_layer(layer: AudioLayer, at: float, muted := false) -> bool:
+	if layer.is_bowed:
+		return audio.add_bow_layer(layer.id, layer.role)
+	if not audio.add_stroke(layer.id, layer.role, at, muted):
+		return false
+	if muted:
+		sent_muted[layer.id] = true
+	return true
 
 
 func discard(stroke: MusicalStroke) -> void:
@@ -732,6 +748,7 @@ func _silence(stroke: MusicalStroke) -> void:
 			pool.layers.erase(layer)
 			sent_shapes.erase(layer.id)
 			sent_masks.erase(layer.id)
+			sent_muted.erase(layer.id)
 			audio.remove_stroke(layer.id) # Con sus arcos
 		elif stroke.bow_mask != 0:
 			audio.clear_bow(stroke.bow_slot)
@@ -746,12 +763,12 @@ func _silence(stroke: MusicalStroke) -> void:
 
 
 ## Una pieza puede hacer callar a un instrumento fuera de sus tramos. Lo que se pinta a mano encima (`is_free`) tiene que sonar
-## al momento: mientras quede algo, aunque sea un trozo, el instrumento entero no hace caso a los suyos. Va antes que la capa de
+## al momento: mientras quede algo encendido, aunque sea un trozo, el instrumento entero no hace caso a los suyos. Va antes que la capa de
 ## `arriving`, el trazo que está a punto de sonar, para que nazca sonando.
 func _send_cues(arriving: MusicalStroke = null) -> void:
 	var free := PackedInt32Array()
 	for stroke in strokes + ([drawing] if drawing != null and drawing.layer_id >= 0 else []) + ([arriving] if arriving != null else []):
-		if stroke.is_free and stroke.role not in free:
+		if stroke.is_free and not stroke.muted and stroke.role not in free:
 			free.append(stroke.role)
 	for role in LayerPool.ROLES:
 		if (role in free) != (role in _free_roles):
@@ -762,6 +779,7 @@ func _send_cues(arriving: MusicalStroke = null) -> void:
 ## Manda al motor la forma de las capas que han cambiado y los tramos que les ha quitado la goma. Todo es del
 ## ancla menos la densidad, que depende de cuántas pinceladas la acompañan.
 func _send_gestures() -> void:
+	_send_muted(true)
 	for layer in pool.layers:
 		if layer.gesture == null:
 			continue
@@ -773,6 +791,7 @@ func _send_gestures() -> void:
 
 
 func _send_masks() -> void:
+	_send_muted(true)
 	for layer in pool.layers:
 		if layer.is_bowed:
 			_send_bow_masks(layer)
@@ -781,6 +800,19 @@ func _send_masks() -> void:
 		if sent_masks.get(layer.id, AudioLayer.WHOLE) != mask:
 			sent_masks[layer.id] = mask
 			audio.set_layer_mask(layer.id, mask)
+	_send_muted(false)
+
+
+## Apaga en el motor las capas a las que ya no les queda nada encendido o, con false, enciende las que vuelven a tenerlo. Se apagan
+## antes de cambiarles nada más, y se encienden después: así no se cuela un ataque con lo de antes.
+func _send_muted(muted: bool) -> void:
+	for layer in pool.layers:
+		if sent_muted.has(layer.id) != muted and layer.is_muted() == muted:
+			if muted:
+				sent_muted[layer.id] = true
+			else:
+				sent_muted.erase(layer.id)
+			audio.set_layer_muted(layer.id, muted)
 
 
 ## Los arcos se callan uno a uno, sin cortar la nota que suena. Los que aún no tienen su gesto no tienen qué callar.
@@ -837,10 +869,11 @@ func remake_stroke(grain: float, fold: int, center: Vector2, painted_on: Vector2
 func sound_all() -> void:
 	sent_shapes.clear()
 	sent_masks.clear()
+	sent_muted.clear()
 	_send_cues()
 	for layer in pool.layers.duplicate():
 		layer.place()
-		if not _add_layer(layer, layer.pan):
+		if not _add_layer(layer, layer.pan, layer.is_muted()):
 			pool.layers.erase(layer)
 		elif layer.is_bowed:
 			for stroke in layer.strokes:
@@ -855,7 +888,7 @@ func sound_all() -> void:
 func outline() -> Array:
 	var facts := [landscape.shapes.size()]
 	for stroke in strokes:
-		facts.append([stroke.role, stroke.pigment, stroke.layer_id, stroke.mask()])
+		facts.append([stroke.role, stroke.pigment, stroke.layer_id, stroke.mask(), stroke.muted])
 	for layer in pool.layers:
 		facts.append([layer.id, layer.role, layer.strokes.size(), layer.tone, layer.gesture.cycle_beats, layer.gesture.register_shift, layer.gesture.voicing] if layer.gesture != null else [layer.id, layer.strokes.size()])
 	return facts
@@ -883,6 +916,10 @@ func undo() -> void:
 			for stroke: MusicalStroke in back.entry.before:
 				back.after[stroke] = stroke.shades
 			_unshade(back.entry)
+		elif back.entry is Muting:
+			for stroke: MusicalStroke in back.entry.before:
+				back.after[stroke] = stroke.muted
+			_show_muted(back.entry.before)
 		else:
 			back.taken = Erasure.new()
 			if back.entry is LandShape:
@@ -910,6 +947,8 @@ func redo() -> void:
 	elif back.entry is Shading:
 		for stroke: MusicalStroke in back.after:
 			stroke.show_shades(back.after[stroke])
+	elif back.entry is Muting:
+		_show_muted(back.after)
 	else:
 		_restore(back.taken)
 	changed.emit()
@@ -1028,6 +1067,7 @@ func _clear_music() -> void:
 	pool.layers.clear()
 	sent_shapes.clear()
 	sent_masks.clear()
+	sent_muted.clear()
 	_send_cues()
 	history = history.filter(func(entry: Object) -> bool:
 			return entry is LandShape or entry is Erasure and entry.has_land())
@@ -1203,6 +1243,7 @@ func _restore(erasure: Erasure) -> void:
 	for line: LandShape in erasure.line_cuts:
 		landscape.show_only(line, erasure.line_cuts[line])
 	var reopened: Array[AudioLayer] = []
+	var changed_layers: Array[AudioLayer] = []
 	var woken: Array[AudioLayer] = [] # Un aviso por capa, no por trazo: en la cola del audio caben 64
 	for i in range(erasure.strokes.size() - 1, -1, -1):
 		var stroke := erasure.strokes[i]
@@ -1214,25 +1255,26 @@ func _restore(erasure: Erasure) -> void:
 		if layer == null:
 			continue
 		if layer in pool.layers:
-			if layer not in woken:
-				if not layer.is_bowed:
-					audio.touch_layer(layer.id)
+			if layer not in woken and not (layer.is_bowed or stroke.muted or sent_muted.has(layer.id)): # Si estaba apagada, la despierta _send_gestures()
+				audio.touch_layer(layer.id)
 				woken.append(layer)
 		elif not pool.reopen(layer):
 			continue
-		elif not _add_layer(layer, stroke.pan):
+		elif not _add_layer(layer, stroke.pan, stroke.muted): # Si vuelve también alguno encendido, _send_gestures() la enciende
 			pool.layers.erase(layer)
 			continue
 		else:
 			reopened.append(layer)
 			woken.append(layer)
+		if layer not in changed_layers:
+			changed_layers.append(layer)
 		layer.strokes.insert(mini(erasure.turns[i], layer.strokes.size()), stroke)
 		stroke.layer_id = layer.id
 		if stroke.is_bowed:
 			_put_bow(stroke)
-	for layer in reopened: # Ya con todos los suyos: vuelven a su sitio, sin deslizarse hasta él
-		layer.place()
-	for layer in woken:
+	for layer in changed_layers: # Ya con todos los suyos. Las que callaban vuelven a su sitio, sin deslizarse hasta él
+		if layer in reopened or sent_muted.has(layer.id):
+			layer.place()
 		_update_layer(layer, 0.0)
 	_send_gestures()
 
@@ -1254,7 +1296,7 @@ func _forget_oldest() -> void:
 		for shape in oldest.shapes:
 			history.erase(shape)
 			landscape.forget(shape)
-		_forget_shading(oldest.strokes)
+		_forget_touches(oldest.strokes)
 		kept -= oldest.strokes.size() + oldest.shapes.size()
 
 
@@ -1319,10 +1361,72 @@ func _unshade(shading: Shading) -> void:
 		stroke.show_shades(shading.before[stroke])
 
 
-## Estos trazos ya no volverán: tampoco sus matices.
-func _forget_shading(strokes: Array[MusicalStroke]) -> void:
+## Estos trazos ya no volverán: tampoco sus matices, ni lo que se apagaron.
+func _forget_touches(strokes: Array[MusicalStroke]) -> void:
 	for entry: Object in history:
-		if entry is Shading:
+		if entry is Shading or entry is Muting:
 			for stroke in strokes:
 				entry.before.erase(stroke)
-	history = history.filter(func(entry: Object) -> bool: return not entry is Shading or not entry.before.is_empty())
+	history = history.filter(func(entry: Object) -> bool: return not (entry is Shading or entry is Muting) or not entry.before.is_empty())
+
+
+# --- Apagar y encender --------------------------------------------------------------
+
+
+## Un toque: el trazo que haya en `pos` se apaga o se enciende, con todos los de su capa. False si ahí no hay ninguno.
+func toggle(pos: Vector2) -> bool:
+	var stroke := stroke_at(pos)
+	if stroke == null:
+		return false
+	if tape != null:
+		tape.drop_push()
+		tape.begin(Tape.Kind.MUTE, false, {stroke = strokes.find(stroke), muted = not stroke.muted})
+		tape.sample(pos, 0.0)
+	_close_take(mute(stroke, not stroke.muted))
+	return true
+
+
+## El que se ve en `pos` o, si no hay ninguno, el más próximo de los que están casi debajo.
+func stroke_at(pos: Vector2) -> MusicalStroke:
+	var found: MusicalStroke = null
+	var best := TAP_REACH / zoom
+	for i in range(strokes.size() - 1, -1, -1): # El de encima, primero
+		var gap := strokes[i].gap_to(pos, best, not background.is_night())
+		if gap < best:
+			best = gap
+			found = strokes[i]
+			if gap <= 0.0:
+				break
+	return found
+
+
+## Deja así el trazo y, si es de un bucle, a todos los que comparten su capa: suenan a la vez. Los arcos van de uno en uno. Devuelve
+## lo que ha quedado en el historial.
+func mute(stroke: MusicalStroke, muted: bool) -> Muting:
+	var layer := pool.by_id(stroke.layer_id)
+	var after := {}
+	var muting := Muting.new()
+	for other: MusicalStroke in ([stroke] if layer == null or layer.is_bowed else layer.strokes):
+		if other.muted != muted:
+			muting.before[other] = other.muted
+			after[other] = muted
+	_remember(muting)
+	_show_muted(after)
+	changed.emit()
+	return muting
+
+
+## Trazo -> cómo queda. Lo borrado sigue borrado.
+func _show_muted(values: Dictionary) -> void:
+	var asleep := pool.layers.filter(func(layer: AudioLayer) -> bool: return layer.is_muted())
+	for stroke: MusicalStroke in values:
+		stroke.mute(values[stroke])
+		if stroke.is_bowed and stroke.bow_mask != 0:
+			audio.set_bow_muted(stroke.bow_slot, stroke.muted)
+	for layer: AudioLayer in asleep: # Las que vuelven, ya en su sitio: sin deslizarse hasta él
+		if layer.is_lit():
+			layer.place()
+			_update_layer(layer, 0.0)
+	_send_muted(true)
+	_send_cues()
+	_send_gestures()

@@ -237,6 +237,8 @@ func _draw_dab(dab: Replay.Dab, ink: Color) -> void:
 				_track.draw_arc(at, 4.0, 0.0, TAU, 16, Color(ink, 0.34 * there), 1.2, true)
 			Tape.Kind.SHADE:
 				_track.draw_arc(at, 3.0, PI, TAU, 10, Color(ink, 0.42 * there), 1.4, true)
+			Tape.Kind.MUTE:
+				_track.draw_circle(at, 2.4, Color(ink, 0.40 * there), true, -1.0, true)
 			Tape.Kind.PUSH:
 				_track.draw_arc(at, 3.0, 0.0, PI, 10, Color(ink, 0.24 * there), 1.2, true)
 

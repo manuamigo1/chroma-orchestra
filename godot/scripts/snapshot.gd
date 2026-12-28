@@ -26,6 +26,8 @@ static func take(painting: Painting) -> Dictionary:
 		})
 		if stroke.is_free:
 			strokes[-1].free = true
+		if stroke.muted:
+			strokes[-1].muted = true
 		if stroke.is_bowed:
 			strokes[-1].bow = stroke.bow
 		if stroke.room != Vector2.ZERO:
@@ -59,6 +61,7 @@ static func put(painting: Painting, state: Dictionary) -> void:
 		var stroke := painting.remake_stroke(data.grain, data.fold, data.center, data.canvas)
 		stroke.nib = data.get("nib", Brushes.Nib.NORMAL) # Las de formato 1 no la traen
 		stroke.is_free = data.get("free", false)
+		stroke.mute(data.get("muted", false), true)
 		stroke.room = data.get("room", Vector2.ZERO)
 		stroke.is_bowed = data.has("bow")
 		stroke.bow = data.get("bow", {})

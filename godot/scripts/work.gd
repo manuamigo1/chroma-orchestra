@@ -50,8 +50,12 @@ static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Diction
 		seed = tape.seed_value, canvas = [canvas.x, canvas.y], biome = painting.dressed().key, title = painting.dressed().title,
 		strokes = painting.strokes.size(), shapes = painting.landscape.shapes.size(), saved = int(Time.get_unix_time_from_system()),
 	}
-	if (file.state.strokes + file.takes.map(func(data: Dictionary) -> Dictionary: return data.settings)).any(func(data: Dictionary) -> bool: return data.has("bow")):
+	var facts: Array = file.state.strokes + file.takes.map(func(data: Dictionary) -> Dictionary: return data.settings)
+	var any_has := func(field: String) -> bool: return facts.any(func(data: Dictionary) -> bool: return data.has(field))
+	if any_has.call("muted"):
 		file.format = WorkFile.FORMAT
+	elif any_has.call("bow"):
+		file.format = WorkFile.BOWED
 	if painting.room != Vector2.ZERO:
 		file.head.room = [painting.room.x, painting.room.y]
 	return file

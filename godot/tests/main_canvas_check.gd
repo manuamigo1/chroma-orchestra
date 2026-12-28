@@ -44,7 +44,7 @@ const GreatWave := preload("res://scripts/great_wave.gd")
 const Bow := preload("res://scripts/bow.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "apagar", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -236,6 +236,16 @@ func _initialize() -> void:
 		await _check_bow_return_replayed()
 		if DisplayServer.get_name() != "headless":
 			await _check_bow_return_look()
+	if _runs("apagar"):
+		await _check_mute_touch()
+		await _check_mute_groups()
+		await _check_mute_full()
+		await _check_mute_history()
+		await _check_mute_bows()
+		await _check_mute_cues()
+		await _check_mute_works()
+		if DisplayServer.get_name() != "headless":
+			await _check_mute_look()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -4874,8 +4884,8 @@ func _check_redo_steps() -> void:
 	_check(_painting().undone.is_empty(), "Lo deshecho antes de seguir pintando ya no se puede rehacer")
 	var kinds := {}
 	for entry: Object in _painting().history:
-		kinds["trazo" if entry is MusicalStroke else "forma" if entry is LandShape else "goma" if entry is Painting.Erasure else "matiz"] = true
-	_check(kinds.size() == 4, "Una pieza con trazos, paisaje, goma y matices")
+		kinds["trazo" if entry is MusicalStroke else "forma" if entry is LandShape else "goma" if entry is Painting.Erasure else "toque" if entry is Painting.Muting else "matiz"] = true
+	_check(kinds.size() == 5, "Una pieza con trazos, paisaje, goma, matices y algo apagado")
 	await _down_and_up("La pieza")
 	var takes: Array = _canvas.tape.takes.duplicate()
 	var made := _look_of(_painting(), false)
@@ -5401,6 +5411,10 @@ func _paint_a_piece() -> void:
 	await _click(_ui("EraseButton"))
 	await _click(_ui("ModeButton"))
 	await draw.call(Vector2(400, 540), Vector2(460, 500), 0.8)
+	for i: int in [1, 3, 3]: # Apaga las dos del arpa, y la viola, que vuelve a encenderse
+		_tap(_painting().strokes[i].points[12])
+		_audio.beat += 0.5
+		await _frames(1)
 	await _click(_ui("ModeButton"))
 	_canvas.get_node("%BalanceSheet").level_changed.emit(2, 0.5)
 	_canvas._change_paper(Papers.GARDEN, 0, Vector2(300, 300))
@@ -5412,7 +5426,7 @@ func _paint_a_piece() -> void:
 func _look_of(painting: Painting, moving: bool) -> Array:
 	var look := [painting.background.paper, painting.history.size()]
 	for stroke in painting.strokes:
-		look.append([stroke.points, stroke.pressures, stroke.gone, stroke.shades, stroke.grain, stroke.copies, stroke.role, stroke.pigment, stroke.layer_id, stroke.mask(), stroke.nib, stroke.medium, stroke.bow])
+		look.append([stroke.points, stroke.pressures, stroke.gone, stroke.shades, stroke.grain, stroke.copies, stroke.role, stroke.pigment, stroke.layer_id, stroke.mask(), stroke.nib, stroke.medium, stroke.bow, stroke.muted])
 	if painting.drawing != null:
 		look.append([painting.drawing.points, painting.drawing.pressures])
 	for shape in painting.landscape.shapes:
@@ -5798,7 +5812,7 @@ func _asked_of_engine() -> Dictionary:
 	var asked := {}
 	for id: int in _audio.layers:
 		var layer: FakeAudioBridge.Layer = _audio.layers[id]
-		asked[id] = [layer.pattern, layer.register_shift, layer.cycle, layer.tone, layer.voicing, layer.mirror_voice, layer.density, layer.held, layer.mask]
+		asked[id] = [layer.pattern, layer.register_shift, layer.cycle, layer.tone, layer.voicing, layer.mirror_voice, layer.density, layer.held, layer.mask, layer.muted]
 	if not _audio.bows.is_empty(): # El sitio que ocupe cada uno da igual
 		var bows := _audio.bows.values().map(func(bow: Array) -> String: return str(bow))
 		bows.sort()
@@ -8096,7 +8110,9 @@ func _check_bow_return_look() -> void:
 						_change(rest, now, Rect2i(int(head) - 80, y - 36, 50, 72))])
 			print("       %s, detras y delante del lapiz: %s" % [title, strength])
 			_check(strength.all(func(pair: Array) -> bool: return pair[0] > 3.0 * pair[1] and pair[0] > 0.02), "%s: cambia por donde acaba de pasar, no por delante" % title)
-			_check(strength[4][2] > 1.5 * strength[0][2], "  y mas cuanto mas se apreto")
+			# De noche el margen es corto: el fondo se mueve y cada trazo nace con su grano. Con 1,5 fallaba al azar: antes del 19d ya
+			# promediaba 1,40 (de 1,26 a 1,65), y después, 1,52 con los mismos granos (con otros, desde 1,24). En papel pasa de 2,9.
+			_check(strength[4][2] > (1.2 if night else 1.5) * strength[0][2], "  y mas cuanto mas se apreto (%.2f)" % (strength[4][2] / strength[0][2]))
 		# Lo que cuestan los seis, a la vez y a medio recorrer, frente a los mismos en reposo.
 		var ballast := SubViewport.new()
 		root.add_child(ballast)
@@ -8202,5 +8218,473 @@ func _check_bow_look() -> void:
 		_canvas.clear()
 		await _seconds(0.4)
 	_hold_loop()
+	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
+	await _start_blank()
+
+
+# --- Apagar y encender --------------------------------------------------------------------
+
+
+func _muted() -> Array:
+	return _painting().strokes.map(func(stroke: MusicalStroke) -> bool: return stroke.muted)
+
+
+## Un toque en Deformar, sobre el punto `i` de ese trazo.
+func _tap_stroke(stroke: MusicalStroke, i := 5) -> void:
+	_key(KEY_SPACE, true)
+	_tap(stroke.points[i])
+	_key(KEY_SPACE, false)
+
+
+func _touch(pos: Vector2, pressed: bool) -> void:
+	var event := InputEventScreenTouch.new()
+	event.position = pos
+	event.pressed = pressed
+	root.push_input(event, true)
+
+
+## Qué es un toque y qué no, con cada manera de llegar a Deformar.
+func _check_mute_touch() -> void:
+	await _start_blank()
+	_hold(1)
+	_line(Vector2(200, 300), Vector2(700, 300), 0.6)
+	await _seconds(0.1)
+	var stroke: MusicalStroke = _painting().strokes[0]
+	var layer: FakeAudioBridge.Layer = _audio.layers[0]
+	var at := stroke.points[20]
+	await _click(_ui("ModeButton"))
+	_button(at, true)
+	await _frames(3) # Mientras tanto empuja un poco
+	_button(at, false)
+	await _frames(2)
+	_check(stroke.muted and layer.muted and _audio.layers.size() == 1 and _painting().history.size() == 2, "Un toque corto en Deformar apaga el trazo, que conserva su capa")
+	var kinds: Array = _canvas.tape.takes.filter(func(take: Tape.Take) -> bool: return not take.is_setting()).map(func(take: Tape.Take) -> int: return take.kind)
+	_check(kinds == [Tape.Kind.STROKE, Tape.Kind.MUTE], "  y en la cinta queda el toque, no un empujon %s" % [kinds])
+	_tap(at + Vector2(3, 2))
+	_check(not stroke.muted and not layer.muted, "Otro lo enciende")
+	_touch(at, true)
+	_touch(at, false)
+	_check(stroke.muted, "Con el dedo, igual")
+	_tap(at)
+
+	var depth := _painting().history.size()
+	_button(at, true)
+	await _seconds(0.32)
+	_button(at, false)
+	_check(not stroke.muted, "Mantenerlo apoyado no es un toque")
+	_button(at, true)
+	_motion(at + Vector2(14, 0), 0.6)
+	_motion(at, 0.6)
+	_button(at, false)
+	_check(not stroke.muted, "  ni moverlo, aunque vuelva al mismo sitio")
+	var takes: int = _canvas.tape.count_ink()
+	_tap(Vector2(900, 550))
+	_check(_painting().history.size() == depth and _canvas.tape.count_ink() == takes, "Un toque donde no hay nada no deja rastro")
+	_button(at, true)
+	_canvas.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_button(at, false)
+	_check(not stroke.muted, "Perder el foco a medias tampoco es un toque")
+	await _click(_ui("ModeButton"))
+	_tap(at)
+	_check(not stroke.muted and _painting().strokes.size() == 1, "En Pintar, un toque no apaga nada")
+
+	_key(KEY_SPACE, true)
+	_button(at, true)
+	_key(KEY_SPACE, false) # Se suelta antes que el lápiz
+	_button(at, false)
+	_check(stroke.muted and _painting().strokes.size() == 1, "Con Espacio, aunque se suelte antes de levantar el lapiz")
+	_button(at, true, MOUSE_BUTTON_RIGHT)
+	_button(at, false, MOUSE_BUTTON_RIGHT)
+	_check(not stroke.muted, "Un clic del boton derecho o lateral, sin apoyar la punta")
+	_button(at, true, MOUSE_BUTTON_RIGHT)
+	_motion(at, 0.6, MOUSE_BUTTON_MASK_RIGHT)
+	_motion(at, 0.0, MOUSE_BUTTON_MASK_RIGHT)
+	_check(stroke.muted, "Con el lateral apretado, la punta da un toque")
+	_button(at, false, MOUSE_BUTTON_RIGHT)
+	_check(stroke.muted, "  y al soltar el boton no cuenta otra vez")
+	_button(at, true, MOUSE_BUTTON_RIGHT)
+	_motion(at, 0.6, MOUSE_BUTTON_MASK_RIGHT)
+	_button(at, false, MOUSE_BUTTON_RIGHT)
+	_check(not stroke.muted, "  tampoco si se suelta con la punta apoyada: es un solo toque")
+	_button(at, true, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.32)
+	_button(at, false, MOUSE_BUTTON_RIGHT)
+	_check(not stroke.muted, "Mantener el boton no apaga")
+	_button(at, true, MOUSE_BUTTON_RIGHT)
+	_motion(at + Vector2(0, 12), 0.0, MOUSE_BUTTON_MASK_RIGHT)
+	_button(at + Vector2(0, 12), false, MOUSE_BUTTON_RIGHT)
+	_check(not stroke.muted, "  ni arrastrarlo")
+	_button(Vector2(200, 480), true)
+	_motion(Vector2(300, 480), 0.6)
+	_button(at, true, MOUSE_BUTTON_RIGHT)
+	_button(at, false, MOUSE_BUTTON_RIGHT)
+	_button(at, false)
+	_check(_muted() == [false, false], "  ni darle mientras se pinta")
+	_motion(at, 0.0, 0, true)
+	_key(KEY_SPACE, true)
+	_button(at, true)
+	_button(at, false)
+	_key(KEY_SPACE, false)
+	_motion(at, 0.0, 0, false)
+	_check(true not in _muted(), "Con el lapiz del reves se borra, no se apaga")
+
+	# Cuál se toca.
+	await _start_blank()
+	_canvas._nibs.fill(Brushes.Nib.FINE)
+	_hold(3)
+	_line(Vector2(200, 200), Vector2(600, 200), 0.1)
+	_canvas._nibs.fill(Brushes.Nib.NORMAL)
+	_hold(0)
+	_line(Vector2(400, 60), Vector2(400, 400), 0.95)
+	var thin: MusicalStroke = _painting().strokes[0]
+	_check(_painting().stroke_at(Vector2(250, 208)) == thin and _painting().stroke_at(Vector2(250, 222)) == null, "A un trazo de un hilo se le acierta desde al lado")
+	_check(_painting().stroke_at(Vector2(400, 200)) == _painting().strokes[1], "Donde se cruzan dos, el de encima")
+	_canvas._fold = 4
+	_hold(1)
+	_line(Vector2(700, 500), Vector2(1000, 520), 0.6)
+	_canvas._fold = 1
+	var many: MusicalStroke = _painting().strokes[2]
+	_check(range(4).all(func(k: int) -> bool: return _painting().stroke_at(many.copies[k] * many.points[10]) == many), "Desde cualquiera de sus copias")
+	await _click(_ui("EraseButton"))
+	_line(Vector2(300, 190), Vector2(300, 215), 0.3, 5)
+	await _click(_ui("EraseButton"))
+	_check(thin.gone.has(1) and _painting().stroke_at(Vector2(300, 200)) == null, "  y no en lo borrado")
+
+
+## Un grupo se apaga entero, y uno nuevo encima no hereda el silencio.
+func _check_mute_groups() -> void:
+	await _start_blank()
+	_hold(1)
+	_line(Vector2(300, 300), Vector2(600, 300), 0.6)
+	_line(Vector2(320, 340), Vector2(620, 340), 0.6)
+	_line(Vector2(340, 380), Vector2(640, 380), 0.6)
+	_hold(3)
+	_line(Vector2(300, 560), Vector2(600, 560), 0.6)
+	await _seconds(0.6)
+	var layer: AudioLayer = _painting().pool.by_id(_painting().strokes[0].layer_id)
+	var heard: FakeAudioBridge.Layer = _audio.layers[layer.id]
+	var asked := _asked_of_engine()
+	_check(layer.strokes.size() == 3, "Tres trazos en una capa")
+	_audio.orders.clear()
+	_tap_stroke(_painting().strokes[1])
+	_check(_muted() == [true, true, true, false] and heard.muted and not _audio.layers[_painting().strokes[3].layer_id].muted, "Tocar uno los apaga a los tres, y a nadie mas")
+	_check(_audio.orders == [[&"mute", layer.id, true]], "  con una sola orden %s" % [_audio.orders])
+	await _seconds(0.6)
+	_check(_painting().strokes[0]._lit == 0.0 and _painting().strokes[0]._shown.x < 0.01 and _painting().strokes[3]._lit == 1.0, "  y se quedan sin actividad")
+	_audio.orders.clear()
+	_tap_stroke(_painting().strokes[2])
+	_check(_audio.orders == [[&"mute", layer.id, false]] and _asked_of_engine() == asked, "Encenderlos es otra, y el motor queda como estaba")
+
+	# Un trazo nuevo encima, con el lápiz aún apoyado.
+	_tap_stroke(_painting().strokes[0])
+	_audio.orders.clear()
+	_hold(1)
+	_button(Vector2(420, 360), true)
+	_check(_painting().drawing.layer_id == layer.id and _audio.layers.size() == 2 and not heard.muted, "Un trazo nuevo se une al grupo apagado sin abrir otra capa, y suena desde que se apoya")
+	var names := _audio.orders.map(func(order: Array) -> StringName: return order[0])
+	_check(names == [&"shape", &"mute", &"touch"], "  primero su forma, despues se enciende y despues el toque %s" % [names])
+	_check(is_equal_approx(heard.density, layer.gesture.density) and not heard.held and is_equal_approx(heard.pan, _painting().drawing.pan), "  solo cuenta el: densidad, paneo y nada de nota pedal")
+	for x in range(430, 1000, 10):
+		_motion(Vector2(x, 360), 0.6)
+	_button(Vector2(1000, 360), false)
+	await _seconds(0.8)
+	var newest: MusicalStroke = _painting().strokes[-1]
+	_check(_muted() == [true, true, true, false, false] and absf(heard.pan - newest.pan) < 0.01, "  y al terminarlo los demas siguen apagados")
+	_tap_stroke(_painting().strokes[0])
+	_check(_muted() == [false, false, false, false, false] and not heard.muted and heard.density > layer.gesture.density, "Tocar uno apagado los enciende todos")
+	_tap_stroke(newest, 60)
+	_check(_muted() == [true, true, true, false, true] and heard.muted, "  y uno encendido los apaga todos")
+	_canvas.undo()
+	_canvas.undo()
+	_check(_muted() == [true, true, true, false, false] and not heard.muted, "Deshacer vuelve a dejar encendido solo el nuevo")
+
+	# Quitar lo único encendido.
+	await _click(_ui("EraseButton"))
+	_line(Vector2(700, 360), Vector2(1020, 360), 0.99, 30)
+	_check(newest.gone.has(1) and heard.mask == newest.mask() and heard.mask != AudioLayer.WHOLE and not heard.muted, "Con un tramo borrado, la mascara es la del encendido")
+	_line(Vector2(400, 360), Vector2(720, 360), 0.99, 30)
+	await _click(_ui("EraseButton"))
+	_check(newest not in _painting().strokes, "Borrado entero")
+	if _painting().strokes.size() == 4:
+		_check(heard.muted and _audio.layers.has(layer.id), "  la capa vuelve a callar")
+	_canvas.undo()
+	_check(newest in _painting().strokes and not heard.muted, "  y Deshacer la despierta")
+	_canvas.undo()
+	_canvas.undo()
+	_check(_painting().strokes.size() == 4 and heard.muted, "Deshacer el nuevo la apaga")
+	_button(Vector2(420, 360), true)
+	_check(not heard.muted, "Un roce la despierta mientras dura")
+	_button(Vector2(424, 360), false)
+	_check(heard.muted and _painting().strokes.size() == 4, "  y al descartarse vuelve a callar")
+
+	# Lo borrado, borrado se queda.
+	await _click(_ui("EraseButton"))
+	for x: float in [330.0, 400.0]:
+		_line(Vector2(x, 280), Vector2(x, 400), 0.8, 20)
+	await _click(_ui("EraseButton"))
+	var left := layer.mask()
+	_check(left != AudioLayer.WHOLE and heard.mask == left and heard.muted, "La goma recorta igual los apagados, sin despertarlos")
+	_tap_stroke(_painting().strokes[0], 25)
+	_check(heard.mask == left and not heard.muted and layer.mask() == left, "  y al encenderlos sigue borrado")
+
+	# Una nota pedal.
+	await _start_blank()
+	_hold(1)
+	_line(Vector2(100, 560), Vector2(900, 560), 0.6)
+	heard = _audio.layers.values()[0]
+	var was_held := heard.held
+	_line(Vector2(110, 540), Vector2(200, 530), 0.6)
+	_check(was_held and not heard.held, "Una pedal, y un detalle que la pone en marcha")
+	_tap_stroke(_painting().strokes[0], 70)
+	_line(Vector2(100, 500), Vector2(900, 500), 0.6)
+	_check(_muted() == [true, true, false] and heard.held, "Con el detalle apagado, otra larga encima vuelve a ser una pedal")
+
+	# «Guardar» necesita algo encendido.
+	_check(_canvas._can_save(), "Con algo encendido se puede guardar")
+	_tap_stroke(_painting().strokes[2], 70)
+	await _frames(2)
+	_check(not _canvas._can_save(), "  y con todo apagado, no")
+
+
+## Con las doce capas ocupadas y apagadas.
+func _check_mute_full() -> void:
+	await _start_blank()
+	var spots := {} # Papel -> sus capas
+	for role: int in [0, 1, 3, 2, 4]:
+		_hold(role)
+		for x: float in [80.0, 500.0, 920.0]:
+			_line(Vector2(x, 60 + 110 * role), Vector2(x + 80, 70 + 110 * role), 0.6, 10)
+	_check(_audio.layers.size() == 12, "Doce capas")
+	for layer: AudioLayer in _painting().pool.layers.duplicate():
+		_tap_stroke(layer.strokes[0], 4)
+	_check(false not in _muted() and _audio.layers.values().all(func(layer: FakeAudioBridge.Layer) -> bool: return layer.muted), "  todas apagadas: siguen contando para las doce")
+	var strokes := _painting().strokes.size()
+	for role in 5:
+		_hold(role)
+		_button(Vector2(290, 90 + 110 * role), true) # Lejos de las de su papel: pediría otra capa, y no la hay
+		var drawing := _painting().drawing
+		_check(drawing != null and drawing.layer_id >= 0 and not drawing.muted and not _audio.layers[drawing.layer_id].muted and _audio.layers[drawing.layer_id].pattern == role,
+				"Uno nuevo del papel %d entra en una de las suyas y suena" % role)
+		_motion(Vector2(330, 95 + 110 * role), 0.6)
+		_motion(Vector2(370, 95 + 110 * role), 0.6)
+		_button(Vector2(370, 95 + 110 * role), false)
+	_check(_audio.layers.size() == 12 and _painting().strokes.size() == strokes + 5 and _muted().slice(strokes) == [false, false, false, false, false]
+			and false not in _muted().slice(0, strokes), "  sin pasar de doce, y los de antes siguen apagados")
+	var takes: int = _canvas.tape.takes.size()
+	_canvas._toolbar.modulate = Color.WHITE
+	_hold_bow()
+	_line(Vector2(300, 300), Vector2(500, 300), 0.6)
+	_check(_audio.layers.size() == 12 and _painting().strokes.size() == strokes + 5 and _canvas.tape.takes.size() == takes and _ui("CountLabel").modulate != Color.WHITE,
+			"Un arco, que necesita su propia capa, no entra, y lo dice el contador")
+	_hold_loop()
+
+
+## Deshacer, Rehacer, la goma y la papelera.
+func _check_mute_history() -> void:
+	await _start_blank()
+	_hold(1)
+	_line(Vector2(300, 300), Vector2(600, 300), 0.6)
+	_line(Vector2(320, 340), Vector2(620, 340), 0.6)
+	_hold(3)
+	_line(Vector2(300, 520), Vector2(600, 520), 0.6)
+	_tap_stroke(_painting().strokes[0])
+	_check(_painting().undone.is_empty(), "Apagar entra en el historial")
+	_hold(1)
+	_line(Vector2(340, 380), Vector2(640, 380), 0.6)
+	_tap_stroke(_painting().strokes[2])
+	_canvas.wipe()
+	await _down_and_up("Con trazos apagados")
+	_audio.orders.clear()
+	_canvas.undo()
+	var adds := _audio.orders.filter(func(order: Array) -> bool: return order[0] == &"add")
+	_check(adds.size() == 2 and adds.any(func(order: Array) -> bool: return order[1] == _painting().strokes[2].layer_id and order[2]), "Lo que vuelve apagado nace apagado %s" % [_audio.orders])
+	_check(_muted() == [true, true, true, false], "  y la papelera devuelve cada uno como estaba")
+	_canvas.undo()
+	_canvas.undo() # Sin el nuevo
+	await _click(_ui("EraseButton"))
+	_line(Vector2(280, 300), Vector2(620, 300), 0.99, 30)
+	await _click(_ui("EraseButton"))
+	_audio.orders.clear()
+	_canvas.undo()
+	_check(_muted() == [true, true, false] and _audio.orders.filter(func(order: Array) -> bool: return order[0] in [&"touch", &"mute"]).is_empty(),
+			"Recuperar uno apagado en su capa apagada no la despierta %s" % [_audio.orders])
+	_canvas.undo()
+	_check(_muted() == [false, false, false], "Deshacer un toque enciende el grupo")
+	_line(Vector2(700, 100), Vector2(900, 100), 0.6)
+	_check(_painting().undone.is_empty(), "  y pintar algo nuevo suelta lo deshecho")
+
+
+## Los arcos, de uno en uno.
+func _check_mute_bows() -> void:
+	await _start_blank()
+	_hold_bow()
+	for y: float in [200.0, 300.0, 400.0]:
+		_audio.beat = 0.0
+		await _rub(Vector2(200, y), Vector2(700, y), 0.7, 0.5)
+	var painting := _painting()
+	var slot: int = painting.strokes[1].bow_slot
+	_audio.orders.clear()
+	_tap_stroke(painting.strokes[1])
+	_check(_muted() == [false, true, false] and _audio.orders == [[&"bow", slot, true]] and _audio.bows.size() == 3, "Un arco se apaga solo, y conserva su sitio %s" % [_audio.orders])
+	await _play_on(8.4)
+	await _frames(12)
+	_check(_lit_bows() == [true, false, true], "En su vuelta se recorren los otros dos %s" % [_lit_bows()])
+	_tap_stroke(painting.strokes[1])
+	await _dwell(0.2)
+	_check(_audio.bows[slot][6] == false and _lit_bows() == [true, true, true], "Encendido a mitad, se le ve entrar %s" % [_lit_bows()])
+	for stroke in painting.strokes:
+		_tap_stroke(stroke)
+	_check(_audio.bows.values().all(func(bow: Array) -> bool: return bow[6]) and _audio.layers.size() == 1 and not _canvas._can_save(), "Los tres apagados, su capa sigue")
+	_audio.beat += 0.5
+	_line(Vector2(200, 500), Vector2(700, 500), 0.7)
+	_check(_muted() == [true, true, true, false] and _audio.bows.size() == 4, "Uno nuevo suena")
+	_canvas.undo()
+	_canvas.wipe()
+	_canvas.undo()
+	_check(_audio.bows.size() == 3 and _audio.bows.values().all(func(bow: Array) -> bool: return bow[6]), "La papelera, deshecha, los devuelve apagados")
+	_canvas.redo()
+	await _down_and_up("Con arcos")
+	_hold_loop()
+
+
+## Apagar lo pintado a mano en una pieza con tramos la devuelve a ellos.
+func _check_mute_cues() -> void:
+	await _start_blank()
+	_canvas._cued = PackedInt32Array([2])
+	_hold(2)
+	_line(Vector2(300, 200), Vector2(600, 210), 0.6)
+	var painting := _painting()
+	_check(painting.strokes[0].is_free and Array(_audio.freed) == [2], "Un trazo libre suelta al arpa de sus tramos")
+	_tap_stroke(painting.strokes[0])
+	_check(_audio.freed.is_empty(), "  apagado, vuelve a ellos")
+	_tap_stroke(painting.strokes[0])
+	_check(Array(_audio.freed) == [2], "  y encendido, los deja otra vez")
+	_canvas._cued = PackedInt32Array()
+
+
+## La cinta, el archivo y las medidas de antes.
+func _check_mute_works() -> void:
+	await _start_blank()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	_audio.beat = 0.0
+	await _frames(2)
+	var capture := func() -> int:
+			var work: WorkFile = Work.capture(_painting(), _canvas.tape, _audio, _canvas._biomes, _canvas._scene, _balance().levels)
+			work.to_bytes()
+			return work.head.format
+	_hold(1)
+	_line(Vector2(300, 300), Vector2(600, 300), 0.6)
+	_check(capture.call() == WorkFile.PLAIN, "Sin nada apagado, formato 2")
+	_hold_bow()
+	_audio.beat = 2.0
+	await _rub(Vector2(200, 500), Vector2(500, 500), 0.7, 0.4)
+	_hold_loop()
+	_check(capture.call() == WorkFile.BOWED, "  con un arco, 3")
+	_audio.beat += 1.0
+	await _frames(1)
+	_tap_stroke(_painting().strokes[0])
+	_audio.beat += 1.0
+	await _frames(1)
+	_tap_stroke(_painting().strokes[1])
+	_audio.beat += 1.0
+	await _frames(1)
+	_line(Vector2(320, 340), Vector2(620, 350), 0.6)
+	await _frames(2)
+	_check(_muted() == [true, true, false], "Un bucle y un arco apagados, y otro bucle encima del primero")
+	var made := _final_look()
+	var asked := _asked_of_engine()
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var file := WorkFile.read(path) as WorkFile
+	_check(file.head.format == 4 and file.state.strokes.map(func(data: Dictionary) -> bool: return data.has("muted")) == [true, true, false], "Se guarda en formato 4, con la marca solo en los apagados")
+	var older := FileAccess.get_file_as_bytes(path)
+	_check(older.size() > 0 and WorkFile.FORMAT == 4, "  que una version anterior sabe que no sabe leer")
+	_canvas.wipe()
+	_audio.orders.clear()
+	_check(_canvas.open_work(path) and _same_look(made, _final_look()) and _asked_of_engine() == asked, "Se abre igual, tambien para el motor")
+	_check(_painting().strokes[0]._lit == 0.0 and _painting().strokes[2]._lit == 1.0, "  y ya se ve asi, sin transicion")
+	var replayed: Array = _replay(_canvas.tape.reel({0: 64.0}))[-1]
+	replayed[1] = 0
+	_check(_same_look(made, replayed), "Volver a verla los apaga en su momento, y acaba igual")
+	_check(_go_back(_canvas.tape.reel({0: 64.0})), "  tambien hacia atras")
+
+	# Encendido y borrado, solo queda en la cinta; deshecho, ni ahi.
+	await _start_blank()
+	_keeper().turn_over()
+	_hold(1)
+	_line(Vector2(300, 300), Vector2(600, 300), 0.6)
+	_tap_stroke(_painting().strokes[0])
+	_tap_stroke(_painting().strokes[0])
+	_check(_muted() == [false] and capture.call() == 4, "Encendido otra vez, la cinta aun lo lleva: formato 4")
+	_canvas.undo()
+	_canvas.undo()
+	_check(capture.call() == 2, "  y deshecho, en el 2")
+	_keeper().folder = ""
+	_remove_works()
+	await _start_blank()
+
+
+## Recorre la repetición a saltos, hacia delante y hacia atrás: en cada sitio, lo mismo que la primera vez.
+func _go_back(reel: Reel) -> bool:
+	var stage := SubViewport.new()
+	stage.size = SIZE
+	stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var painting: Painting = load("res://scenes/painting.tscn").instantiate()
+	painting.pace = MusicalStroke.Pace.STEPS
+	painting.audio = ReplayAudio.new()
+	stage.add_child(painting.audio)
+	root.add_child(stage)
+	stage.add_child(painting)
+	painting.home = _brasas()
+	reel.open(painting)
+	var last: float = reel.takes[-1].end + 0.5
+	var seen := {}
+	for i in 13:
+		reel.go_to(painting, last * i / 12.0)
+		seen[i] = painting.strokes.map(func(stroke: MusicalStroke) -> bool: return stroke.muted)
+	var same: bool = seen[12] == [true, true, false]
+	for i: int in [7, 10, 3, 12, 0, 9, 8, 5, 12, 11]:
+		reel.go_to(painting, last * i / 12.0)
+		same = same and seen[i] == painting.strokes.map(func(stroke: MusicalStroke) -> bool: return stroke.muted)
+	stage.free()
+	return same
+
+
+## Con ventana: un fantasma tenue, pero que se encuentra, y que no sigue a la música.
+func _check_mute_look() -> void:
+	await _start_blank()
+	_canvas._playing = false
+	_audio.playing = false
+	for paper: int in [Papers.HILLS, Papers.SHEET, Papers.REEF, Papers.STARS]:
+		var night: bool = Papers.at(paper).night
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.4)
+		var empty := _screen()
+		for role in 5:
+			_hold(role)
+			_line(Vector2(120, 70 + 84 * role), Vector2(520, 80 + 84 * role), 0.8)
+			_line(Vector2(640, 70 + 84 * role), Vector2(1040, 80 + 84 * role), 0.8)
+		_hold_bow()
+		_line(Vector2(120, 490), Vector2(520, 500), 0.8)
+		_line(Vector2(640, 490), Vector2(1040, 500), 0.8)
+		_hold_loop()
+		await _seconds(2.6)
+		var lit := _screen()
+		for i in range(1, 12, 2): # Los de la derecha
+			if not _painting().strokes[i].muted:
+				_tap_stroke(_painting().strokes[i], 20)
+		await _seconds(1.0)
+		await _shot("apagar_%s_%d" % ["noche" if night else "papel", paper])
+		var ghosts := _screen()
+		var shares := []
+		for row in 6:
+			var area := Rect2i(660, 40 + 84 * row, 360, 70)
+			shares.append(_change(empty, ghosts, area) / maxf(_change(empty, lit, area), 1e-5))
+		_check(shares.min() > 0.04 and shares.max() < 0.55, "Fondo %d: apagados se ven tenues, sin desaparecer %s" % [paper, shares.map(func(share: float) -> String: return "%.2f" % share)])
+		_canvas.clear()
+		await _seconds(0.4)
+	_canvas._playing = true
+	_audio.playing = true
 	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
 	await _start_blank()

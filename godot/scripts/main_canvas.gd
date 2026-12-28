@@ -36,7 +36,25 @@ const Mode := Toolbar.Mode
 const SHADE_EASE := 0.4 # Por muestra: la presión no da saltos dentro de una pasada
 const EXPORT_RUNNING := 1 # AudioBridge.get_export_state()
 const EXPORT_DONE := 2
+const TAP_TIME := 0.25 # s: en Deformar, un contacto más corto y quieto es un toque, que apaga o enciende el trazo
+const TAP_DISTANCE := 8.0 # px de la ventana
 const ADMIRE_TIME := 0.9 # s que se ve terminada una obra de la app antes de pintarse sola
+
+## Un contacto que empieza en Deformar: si es corto y quieto, no era para empujar.
+class Tap:
+	var pos: Vector2 # En la ventana
+	var _began := Time.get_ticks_msec()
+	var _moved := false
+
+	func _init(at: Vector2) -> void:
+		pos = at
+
+	func follow(at: Vector2) -> void:
+		_moved = _moved or at.distance_to(pos) >= TAP_DISTANCE
+
+	func is_done() -> bool:
+		return not _moved and Time.get_ticks_msec() - _began < 1000.0 * TAP_TIME
+
 
 ## Carpeta de escenas importadas; vacía, la de los documentos del usuario.
 @export var scenes_folder := ""
@@ -70,6 +88,8 @@ var _mode := Mode.PAINT
 var _space_held := false
 var _right_held := false
 var _right_tip := false # El lápiz dibuja con su botón lateral apretado
+var _tap: Tap # El contacto en curso, mientras pueda ser un toque
+var _click: Tap # Lo mismo del botón derecho, si nada toca el lienzo
 var _shown_mode := Mode.PAINT
 var _shade_pressure := 0.0
 var _bow_pressure := 0.0 # La última que conoce el arco en curso
@@ -458,9 +478,9 @@ func _update_balance(delta: float) -> void:
 		_exporting = ""
 
 
-## Hace falta algo que se oiga: al menos una capa que no esté callada del todo.
+## Hace falta algo que se oiga: al menos una capa con algo encendido y un instrumento que no esté callado del todo.
 func _can_save() -> bool:
-	return _exporting.is_empty() and not _choosing and _painting.pool.layers.any(func(layer: AudioLayer) -> bool: return _balance.levels[layer.role] > 0.0)
+	return _exporting.is_empty() and not _choosing and _painting.pool.layers.any(func(layer: AudioLayer) -> bool: return layer.is_lit() and _balance.levels[layer.role] > 0.0)
 
 
 func _ask_where_to_save() -> void:
@@ -541,6 +561,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT
 			and event.pressed and not _replay.is_open):
 		_right_held = true
+		_click = null if _stylus.current.is_down else Tap.new(event.position)
 		_mode_changed()
 
 
@@ -548,10 +569,15 @@ func _input(event: InputEvent) -> void:
 	if not _right_held:
 		return
 	if event is InputEventMouseMotion:
+		if _click != null:
+			_click.follow(event.position)
 		_follow_right_tip(event)
 	elif (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT
 			and not event.pressed):
+		var click := _click
 		_release_right()
+		if click != null and click.is_done():
+			_toggle(click.pos)
 
 
 func _notification(what: int) -> void:
@@ -560,6 +586,7 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_space_held = false
+		_tap = null
 		_release_right()
 		_stylus.release()
 		_keeper.flush(false)
@@ -587,6 +614,7 @@ func _follow_right_tip(event: InputEventMouseMotion) -> void:
 
 func _release_right() -> void:
 	_right_held = false
+	_click = null
 	if _right_tip:
 		_right_tip = false
 		_stylus.release()
@@ -691,6 +719,8 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 	var pos := _painting.from_window(sample.pos)
 	if began:
 		_open_only(null)
+		_click = null # El botón lateral, con el lápiz apoyado: es un solo toque, el del lápiz
+	_follow_tap(sample, began)
 	if sample.eraser and _shown_mode != Mode.ERASE:
 		# Se ha sabido con el lápiz ya apoyado: lo que empezó no era un trazo.
 		began = sample.is_down
@@ -732,6 +762,27 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		_painting.extend_to(pos, sample.pressure)
 	else:
 		_finish_drawing()
+
+
+func _follow_tap(sample: StylusInput.Sample, began: bool) -> void:
+	if began:
+		_tap = Tap.new(sample.pos) if is_deforming() else null
+	if _tap == null:
+		return
+	_tap.follow(sample.pos)
+	if sample.eraser:
+		_tap = null
+	elif not sample.is_down:
+		var tap := _tap
+		_tap = null
+		if tap.is_done():
+			_toggle(tap.pos)
+
+
+## Apaga o enciende el trazo que haya ahí. Una obra de la app que iba a pintarse sola se queda en el lienzo.
+func _toggle(at: Vector2) -> void:
+	if _painting.toggle(_painting.from_window(at)):
+		_admiring = -1.0
 
 
 func _shade_with(pressure: float) -> void:

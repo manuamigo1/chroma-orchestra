@@ -18,6 +18,7 @@ class Layer:
 	var voicing := 0
 	var mirror_voice := false
 	var mask := 0xFFFFFFFF
+	var muted := false
 	var masks := 0 # Veces que ha cambiado
 	var density := 0.5
 	var held := false
@@ -197,19 +198,25 @@ func set_muted(value: bool) -> void:
 	muted = value
 
 
-func add_stroke(id: int, pattern: int, pan: float) -> bool:
+## Las órdenes que importan por su orden: [nombre, capa o sitio, y cómo queda si se apaga o se enciende].
+var orders := []
+
+
+func add_stroke(id: int, pattern: int, pan: float, is_muted := false) -> bool:
 	if id < 0 or id >= 12 or layers.has(id) or pattern < 0 or pattern >= 5 or absf(pan) > 1.0:
 		errors += 1
 		return false
 	var layer := Layer.new()
 	layer.pattern = pattern
 	layer.pan = pan
+	layer.muted = is_muted
 	layers[id] = layer
 	added += 1
+	orders.append([&"add", id, is_muted])
 	return true
 
 
-## Los trazos de arco: sitio -> [capa, sección, beat, color, puntos, tramos]. `hand` es el lápiz en vivo: [sitio, capa, color,
+## Los trazos de arco: sitio -> [capa, sección, beat, color, puntos, tramos, apagado]. `hand` es el lápiz en vivo: [sitio, capa, color,
 ## altura, presión, paneo], o vacía; y `hand_path`, por dónde ha pasado cada vez.
 var bows := {}
 var hand := []
@@ -260,13 +267,13 @@ func lift_bow() -> void:
 	hand = []
 
 
-func set_bow(slot: int, id: int, in_section: int, at: float, tone: int, points: PackedFloat32Array, mask := 0xFFFFFFFF) -> bool:
+func set_bow(slot: int, id: int, in_section: int, at: float, tone: int, points: PackedFloat32Array, mask := 0xFFFFFFFF, is_muted := false) -> bool:
 	var count := points.size() / 5
 	if (slot not in range(64) or not _is_bow_layer(id) or not hand.is_empty() or at < 0.0 or tone not in [1, 2, 3] or mask <= 0 or mask > 0xFFFFFFFF
 			or points.size() % 5 != 0 or count < 2 or count > 128 or points[5 * (count - 1)] <= 0.0):
 		errors += 1
 		return false
-	bows[slot] = [id, in_section, at, tone, points, mask]
+	bows[slot] = [id, in_section, at, tone, points, mask, is_muted]
 	return true
 
 
@@ -276,6 +283,14 @@ func set_bow_mask(slot: int, mask: int) -> void:
 		return
 	bows[slot][5] = mask
 	bow_masks += 1
+
+
+func set_bow_muted(slot: int, is_muted: bool) -> void:
+	if not bows.has(slot) or bows[slot][6] == is_muted: # El lienzo solo manda cambios
+		errors += 1
+		return
+	bows[slot][6] = is_muted
+	orders.append([&"bow", slot, is_muted])
 
 
 func clear_bow(slot: int) -> void:
@@ -295,6 +310,7 @@ func touch_layer(id: int) -> void:
 	if not layers.has(id) or _is_bow_layer(id):
 		errors += 1
 	touched += 1
+	orders.append([&"touch", id])
 
 
 func set_layer_gesture(id: int, register_shift: int, density: float, held := false, cycle := 0.0, tone := 0, voicing := 0, mirror_voice := false) -> void:
@@ -311,6 +327,7 @@ func set_layer_gesture(id: int, register_shift: int, density: float, held := fal
 	layer.density = density
 	layer.held = held
 	layer.gestures += 1
+	orders.append([&"shape", id])
 
 
 ## Una máscara a cero sería una capa sin trazos: el lienzo tiene que haberla quitado antes.
@@ -320,6 +337,15 @@ func set_layer_mask(id: int, mask: int) -> void:
 		return
 	layers[id].mask = mask
 	layers[id].masks += 1
+	orders.append([&"mask", id])
+
+
+func set_layer_muted(id: int, is_muted: bool) -> void:
+	if not layers.has(id) or _is_bow_layer(id) or layers[id].muted == is_muted:
+		errors += 1
+		return
+	layers[id].muted = is_muted
+	orders.append([&"mute", id, is_muted])
 
 
 func clear_strokes() -> void:

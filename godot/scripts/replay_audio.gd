@@ -42,7 +42,7 @@ func set_scene(_id: int) -> bool:
 	return true
 
 
-func add_stroke(_id: int, _pattern: int, _pan: float) -> bool:
+func add_stroke(_id: int, _pattern: int, _pan: float, _muted := false) -> bool:
 	return true
 
 
@@ -62,6 +62,10 @@ func set_layer_mask(_id: int, _mask: int) -> void:
 	pass
 
 
+func set_layer_muted(_id: int, _muted: bool) -> void:
+	pass
+
+
 func add_bow_layer(_id: int, _role: int) -> bool:
 	return true
 
@@ -74,11 +78,15 @@ func lift_bow() -> void:
 	pass
 
 
-func set_bow(_slot: int, _id: int, _section: int, _beat: float, _tone: int, _points: PackedFloat32Array, _mask: int) -> bool:
+func set_bow(_slot: int, _id: int, _section: int, _beat: float, _tone: int, _points: PackedFloat32Array, _mask: int, _muted := false) -> bool:
 	return true
 
 
 func set_bow_mask(_slot: int, _mask: int) -> void:
+	pass
+
+
+func set_bow_muted(_slot: int, _muted: bool) -> void:
 	pass
 
 
