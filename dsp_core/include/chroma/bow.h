@@ -36,6 +36,7 @@ struct BowStroke {
     Tone tone = Tone::Natural;
     // 32 tramos del trazo, del bit 0 en adelante. En uno borrado el arco se levanta, sin mover los demás.
     std::uint32_t phase_mask = 0xFFFFFFFFu;
+    bool muted = false; // Apagado: sigue contando sus vueltas, en silencio
 
     double length() const noexcept { return count > 0 ? points[count - 1].beat : 0.0; }
     // Un punto más, posterior al último. Si ya no cabe, se olvida antes el que menos se echa en falta: un trazo largo guarda

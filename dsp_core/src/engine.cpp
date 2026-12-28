@@ -5,6 +5,7 @@
 #include <numbers>
 #include <span>
 #include <type_traits>
+#include <utility>
 
 #include "chroma/denormals.h"
 #include "chroma/mirror_voice.h"
@@ -336,7 +337,7 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     adopt_part(layer.config);
     layer.state = LayerState::On;
     layer.join = true;
-    layer.muted = layer.replaces = false;
+    layer.muted = layer.replaces = layer.wakes = false;
     layer.next_side = 0;
     layer.crowd = {};
     layer.fade_length = fade_in_samples_;
@@ -427,6 +428,17 @@ void Engine::set_phase_mask(std::size_t index, std::uint32_t mask) noexcept {
     }
 }
 
+void Engine::set_layer_muted(std::size_t index, bool muted) noexcept {
+    if (index >= kMaxLayers) return;
+    Layer& layer = layers_[index];
+    if (layer.has_pending) {
+        layer.pending.muted = muted;
+    } else if (layer.state == LayerState::On && layer.config.muted != muted) {
+        layer.config.muted = muted; // follow_mask() se entera antes de la próxima muestra
+        layer.wakes = !muted;
+    }
+}
+
 void Engine::release_held(std::size_t layer_index) noexcept {
     for (auto& voice : voices_) {
         if (voice.layer == layer_index) voice.synth->release();
@@ -467,11 +479,15 @@ std::uint64_t Engine::follow_mask(std::size_t layer_index) noexcept {
         const auto role = static_cast<std::size_t>(layer.config.role);
         if (heeds_cues_[role] && scene_.cues[role].any()) open &= in_cue(layer, change);
     }
+    open &= !layer.config.muted;
+    const bool wakes = std::exchange(layer.wakes, false);
     if (open != layer.muted) return change;
     layer.muted = !open;
     if (!open && sustains(layer.config.instrument)) release_held(layer_index);
     if (open && breathes(layer)) {
-        layer.breath.resume(breath_context(layer), std::max(0.0, clock_.beats() - origin_));
+        const double beat = std::max(0.0, clock_.beats() - origin_);
+        layer.breath.resume(breath_context(layer), beat);
+        if (wakes) layer.breath.touch(breath_context(layer), beat); // Detrás: si algo ha vuelto ya, no añade nada
         schedule(layer);
     } else if (open && is_written(layer) && !layer.join && sustains(layer.config.instrument)) {
         join_pattern(layer_index, kReentrySeconds);
@@ -915,6 +931,21 @@ bool Engine::set_bow_mask(std::size_t slot, std::uint32_t mask) noexcept {
     return true;
 }
 
+bool Engine::set_bow_muted(std::size_t slot, bool muted) noexcept {
+    if (slot >= bows_.size() || !bows_[slot].used) return false;
+    Bow& bow = bows_[slot];
+    if (bow.stroke.muted == muted) return true;
+    bow.stroke.muted = muted;
+    if (muted) {
+        release_bow(slot);
+    } else { // Que follow_bows() vuelva a mirar dónde está
+        bow.pass = kNoPass;
+        bow.next = 0;
+        bows_change_[bow.layer] = 0;
+    }
+    return true;
+}
+
 void Engine::clear_bow(std::size_t slot) noexcept {
     if (slot >= bows_.size()) return;
     if (slot == live_) lift_bow();
@@ -1018,7 +1049,7 @@ std::uint64_t Engine::follow_bows(std::size_t layer_index) noexcept {
                 bow.start = latest_start;
                 const auto shortest = static_cast<std::int64_t>(kMinJoinSeconds * sample_rate_);
                 // Solo calla la que se ha tocado a mano. Si el gesto se ha pasado un poco de su ciclo, la siguiente ya va por ahí.
-                const bool heard = bow.lifted && origin_ + latest_start < bow.touched + cycle.cycle - kBowOverrun;
+                const bool heard = bow.stroke.muted || (bow.lifted && origin_ + latest_start < bow.touched + cycle.cycle - kBowOverrun);
                 if (plucked) {
                     if (!heard) start_run(slot, position - begin);
                 } else if (!heard && (position == begin || end > position + shortest)) {

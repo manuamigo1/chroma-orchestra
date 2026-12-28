@@ -31,9 +31,9 @@ bool ScoreBridge::set_scene(int id) {
     return recorder_->set_scene(scene);
 }
 
-bool ScoreBridge::add_stroke(int layer_id, int pattern_id, float pan) {
+bool ScoreBridge::add_stroke(int layer_id, int pattern_id, float pan, bool muted) {
     ERR_FAIL_INDEX_V_MSG(pattern_id, chroma::kStrokePatternCount, false, "El patron no existe.");
-    ERR_FAIL_COND_V_MSG(layer_id < 0 || !recorder_->add_layer(static_cast<std::size_t>(layer_id), chroma::role_layer(pattern_id), pan), false,
+    ERR_FAIL_COND_V_MSG(layer_id < 0 || !recorder_->add_layer(static_cast<std::size_t>(layer_id), make_layer(pattern_id, muted), pan), false,
                         "La capa no existe o esta ocupada.");
     return true;
 }
@@ -50,6 +50,10 @@ void ScoreBridge::set_layer_gesture(int layer_id, int register_shift, float gest
 
 void ScoreBridge::set_layer_mask(int layer_id, std::int64_t mask) {
     ERR_FAIL_COND_MSG(!recorder_->set_mask(static_cast<std::size_t>(layer_id), static_cast<std::uint32_t>(mask)), kNoLayer);
+}
+
+void ScoreBridge::set_layer_muted(int layer_id, bool muted) {
+    ERR_FAIL_COND_MSG(!recorder_->set_muted(static_cast<std::size_t>(layer_id), muted), kNoLayer);
 }
 
 bool ScoreBridge::add_bow_layer(int layer_id, int role) {
@@ -70,14 +74,18 @@ void ScoreBridge::lower_bow(int slot, int layer_id, int, float, float, float) {
     ERR_FAIL_COND_MSG(!recorder_->lower_bow(static_cast<std::size_t>(slot), static_cast<std::size_t>(layer_id)), kNoBow);
 }
 
-bool ScoreBridge::set_bow(int slot, int layer_id, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask) {
+bool ScoreBridge::set_bow(int slot, int layer_id, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask, bool muted) {
     ERR_FAIL_INDEX_V_MSG(tone, 4, false, "El color no existe.");
-    ERR_FAIL_COND_V_MSG(!recorder_->set_bow(static_cast<std::size_t>(slot), static_cast<std::size_t>(layer_id), make_bow(section, beat, tone, points, mask)), false, kNoBow);
+    ERR_FAIL_COND_V_MSG(!recorder_->set_bow(static_cast<std::size_t>(slot), static_cast<std::size_t>(layer_id), make_bow(section, beat, tone, points, mask, muted)), false, kNoBow);
     return true;
 }
 
 void ScoreBridge::set_bow_mask(int slot, std::int64_t mask) {
     ERR_FAIL_COND_MSG(!recorder_->set_bow_mask(static_cast<std::size_t>(slot), static_cast<std::uint32_t>(mask)), kNoBow);
+}
+
+void ScoreBridge::set_bow_muted(int slot, bool muted) {
+    ERR_FAIL_COND_MSG(!recorder_->set_bow_muted(static_cast<std::size_t>(slot), muted), kNoBow);
 }
 
 void ScoreBridge::clear_bow(int slot) { ERR_FAIL_COND_MSG(!recorder_->clear_bow(static_cast<std::size_t>(slot)), kNoBow); }
@@ -129,19 +137,21 @@ void ScoreBridge::finish(double beats) { recorder_->finish(beats); }
 
 void ScoreBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_scene", "id"), &ScoreBridge::set_scene);
-    ClassDB::bind_method(D_METHOD("add_stroke", "layer_id", "pattern_id", "pan"), &ScoreBridge::add_stroke);
+    ClassDB::bind_method(D_METHOD("add_stroke", "layer_id", "pattern_id", "pan", "muted"), &ScoreBridge::add_stroke, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("remove_stroke", "layer_id"), &ScoreBridge::remove_stroke);
     ClassDB::bind_method(D_METHOD("touch_layer", "layer_id"), &ScoreBridge::touch_layer);
     ClassDB::bind_method(D_METHOD("set_layer_gesture", "layer_id", "register_shift", "gesture_density", "held", "cycle_beats", "tone", "voicing", "mirror_voice"),
                          &ScoreBridge::set_layer_gesture, DEFVAL(false), DEFVAL(0.0f), DEFVAL(0), DEFVAL(0), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_layer_mask", "layer_id", "mask"), &ScoreBridge::set_layer_mask);
+    ClassDB::bind_method(D_METHOD("set_layer_muted", "layer_id", "muted"), &ScoreBridge::set_layer_muted);
     ClassDB::bind_method(D_METHOD("add_bow_layer", "layer_id", "role"), &ScoreBridge::add_bow_layer);
     ClassDB::bind_method(D_METHOD("add_pluck_layer", "layer_id", "role"), &ScoreBridge::add_pluck_layer);
     ClassDB::bind_method(D_METHOD("lower_bow", "slot", "layer_id", "tone", "height", "pressure", "pan"), &ScoreBridge::lower_bow);
     ClassDB::bind_method(D_METHOD("move_bow", "height", "pressure", "pan"), &ScoreBridge::move_bow);
     ClassDB::bind_method(D_METHOD("lift_bow"), &ScoreBridge::lift_bow);
-    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask"), &ScoreBridge::set_bow, DEFVAL(0xFFFFFFFFll));
+    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask", "muted"), &ScoreBridge::set_bow, DEFVAL(0xFFFFFFFFll), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_bow_mask", "slot", "mask"), &ScoreBridge::set_bow_mask);
+    ClassDB::bind_method(D_METHOD("set_bow_muted", "slot", "muted"), &ScoreBridge::set_bow_muted);
     ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &ScoreBridge::clear_bow);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &ScoreBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("update_layer_modulation", "layer_id", "cutoff", "reverb_send", "expression", "tremolo", "pitch_wobble"),

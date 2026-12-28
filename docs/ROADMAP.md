@@ -12,7 +12,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 19d — Apagar y encender trazos
 
-**Diseño aprobado (2026-12-28), sin empezar.** Es lo siguiente, antes del 20b.
+**Diseño aprobado (2026-12-28).** Es lo siguiente, antes del 20b. **Paso 1, motor, cola, partitura y puentes, hecho** (véase `CLAUDE.md`). **Paso 2, lienzo y obra, sin empezar.**
 
 - **Gesto:** un toque corto y quieto en Deformar (menos de 0,25 s y 8 px), con su botón o con Espacio, o un clic corto del botón derecho o lateral. Mantenerlo sigue deformando. La barra no crece.
 - **En el motor:** una marca propia, por la cola, aparte de la máscara de la goma: a 0, esa máscara libera la capa o el sitio. El bucle se cierra como en un hueco y vuelve en rampa; el arco suelta su voz y conserva su sitio; la gota deja de pulsar y lo que resuena se apaga solo.
@@ -26,7 +26,14 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **Aspecto:** fantasma tenue, sin actividad ni vuelta. La goma lo borra igual, y al encenderlo sigue borrado lo que se borró.
 - **Lo demás:** entra en Deshacer y Rehacer, en la cinta (un `Tape.Kind` nuevo, al final), en el `.wav` y en el vídeo. En el archivo, `muted` es opcional: si falta, está encendido.
 - **Sin nada apagado:** idéntico bit a bit.
-- **Tests:** `dsp_test`, `audio_device_test`, `audio_bridge_check.gd`, `obras`, `rehacer`, `cinta` y un grupo nuevo, `apagar`.
+- **Avisos para el paso 2:**
+  - `AudioLayer.mask()` no puede dar 0 porque todos estén apagados: 0 libera la capa. Sin ninguno encendido, la máscara es la de todos y lo que se manda es `set_layer_muted(capa, true)`.
+  - En `audio_layer.gd` cuentan solo los encendidos en `density()`, `mask()`, `is_held()`, `_center_pan()` (que divide por su peso: ojo con 0) y `update()`.
+  - Trazo nuevo sobre un grupo apagado: `set_layer_muted(capa, false)`, después de su forma y su máscara y antes de `touch_layer()`. Si se descarta por ser un roce, o se borra el último encendido, la capa vuelve a apagarse.
+  - Lo que vuelve apagado (abrir una obra, Deshacer la goma, Rehacer) nace así: con el `muted` de `add_stroke()` y de `set_bow()`.
+  - `replay_audio.gd` y `tests/fake_audio_bridge.gd` necesitan las órdenes nuevas y los dos argumentos opcionales.
+  - «Guardar» se apaga si todo lo que hay está apagado.
+- **Tests:** `obras`, `rehacer`, `cinta`, un grupo nuevo, `apagar`, y con ventana los del dibujo que se toque.
 
 ### `FORMAT` 4, compartido por el 19d y el 20b
 

@@ -70,6 +70,9 @@ public:
     // sostenido vuelve en rampa con el acorde de ese instante. No mueve el reloj ni las
     // decisiones de la capa. Con 0 equivale a clear_layer().
     void set_phase_mask(std::size_t index, std::uint32_t mask) noexcept;
+    // Apaga una capa entera, o la enciende, sin tocar su máscara ni liberar su sitio. Se cierra como en un tramo apagado; al
+    // encenderla vuelve en rampa y, si descansaba, suena en el acto.
+    void set_layer_muted(std::size_t index, bool muted) noexcept;
     // Respiración de las capas con papel (breath.h), activa por defecto. La misma semilla da
     // el mismo render; sin variación, cada parte se repite tal como está escrita.
     void set_variation(bool enabled, std::uint32_t seed = 1) noexcept;
@@ -94,6 +97,9 @@ public:
     bool set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke) noexcept;
     // Lo que la goma deja de él (BowStroke::phase_mask), sin cortar la nota ni empezarla de nuevo. Con 0, como clear_bow().
     bool set_bow_mask(std::size_t slot, std::uint32_t mask) noexcept;
+    // Lo apaga, sin quitarlo de su sitio, o lo enciende. Apagado suelta la cuerda, o deja de pulsar: lo que resuena se apaga solo.
+    // Si se enciende a mitad del trazo, entra en rampa; en una gota, con las cuerdas que falten.
+    bool set_bow_muted(std::size_t slot, bool muted) noexcept;
     void clear_bow(std::size_t slot) noexcept; // Suelta la cuerda
     // El lápiz toca la cuerda y, hasta lift_bow(), manda bow_hand(). Solo hay una mano: si ya había un trazo en vivo, se levanta.
     // Suena también en pausa. Al levantarlo, el sitio queda en silencio hasta que llegue el gesto grabado con set_bow().
@@ -151,7 +157,8 @@ private:
         LayerConfig pending; // Sustituta que espera al final del fundido
         bool has_pending = false;
         bool join = false;             // Debe retomar las notas ya empezadas
-        bool muted = false;            // En un tramo apagado de su máscara
+        bool muted = false;            // Callada: en un tramo apagado de su máscara o de su papel, o entera (LayerConfig::muted)
+        bool wakes = false;            // La acaban de encender
         bool replaces = false;         // La próxima nota sustituye a las que aún suenan
         std::uint32_t fade_left = 0;   // Muestras que quedan de fundido
         std::uint32_t fade_length = 1;

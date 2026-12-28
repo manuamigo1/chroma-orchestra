@@ -21,6 +21,9 @@ struct LayerConfig {
     LayerGesture gesture;    // Solo lo interpretan las capas que respiran (breath.h)
     // Los 32 tramos del ciclo de la capa, del bit 0 en adelante. En un tramo a 0 la capa calla.
     std::uint32_t phase_mask = 0xFFFFFFFFu;
+    // Apagada: calla entera y conserva su sitio. No es una máscara a 0, que la libera. En una capa de lo que se toca a mano no
+    // cuenta: ahí se apaga cada trazo (BowStroke::muted).
+    bool muted = false;
     // Capa de lo que se toca a mano: solo suena lo que se frota (bow.h) o se pulsa (pluck.h) en ella, según el instrumento. Ni
     // patrón, ni gesto, ni máscara: eso lo lleva cada trazo.
     bool bowed = false;

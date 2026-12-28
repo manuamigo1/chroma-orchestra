@@ -78,6 +78,7 @@ func _check_bridge() -> void:
 	await _check_bows()
 	await _check_painted_bow()
 	await _check_plucks()
+	await _check_muting()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -756,3 +757,73 @@ func _loudest_in(bytes: PackedByteArray) -> int:
 	for i in range(44, bytes.size() - 5, 6):
 		loudest = maxi(loudest, absi(bytes.decode_s16(i + 1)))
 	return loudest
+
+
+## Apagar y encender (Slice 19d): en el motor, en la partitura y en el .wav, sin soltar nada.
+func _check_muting() -> void:
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	_check(audio.start_audio(), "start_audio")
+	var line := PackedFloat32Array([0.0, 0.5, 0.6, 0.0, 0.0, 3.5, 0.5, 0.6, 0.0, 1.0])
+	# Viola encendida, viola que nace apagada y un arco que nace apagado.
+	audio.add_stroke(0, 1, 0.0)
+	audio.add_stroke(1, 1, 0.0, true)
+	audio.add_bow_layer(2, 0)
+	audio.set_bow(0, 2, 0, 0.0, 0, line, 0xFFFFFFFF, true)
+	for id in 3:
+		audio.update_layer_modulation(id, 0.6, 0.0, 0.3, 0.0, 0.0)
+	audio.set_playing(true)
+	var born: PackedFloat32Array = await _peaks(audio, 1.0)
+	_check(born[0] > 0.0001 and born[1] == 0.0 and born[2] == 0.0, "Lo que nace apagado calla (%.4f, %.4f y %.4f)" % [born[0], born[1], born[2]])
+	audio.set_layer_muted(0, true)
+	audio.set_layer_muted(1, false)
+	audio.set_bow_muted(0, false)
+	await create_timer(1.5).timeout
+	var turned: PackedFloat32Array = await _peaks(audio, 2.0)
+	_check(turned[0] < 0.01 * born[0] and turned[1] > 0.0001 and turned[2] > 0.0001, "  y se cambian en marcha (%.5f, %.4f y %.4f)" % [turned[0], turned[1], turned[2]])
+	audio.set_layer_mask(0, 0)
+	_check(audio.add_stroke(0, 3, 0.0), "  la capa apagada se libera como cualquiera")
+	audio.set_playing(false)
+
+	# La partitura, con las mismas órdenes: apagada desde el principio, desde la mitad o nunca.
+	var folder := OS.get_temp_dir().path_join("chroma_apagar_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("apagar.wav")
+	var loud := func(born_muted: bool, wakes: bool) -> int:
+			var score: Node = audio.new_score()
+			score.set_scene(0)
+			score.add_stroke(0, 1, 0.0, born_muted)
+			score.add_bow_layer(1, 0)
+			score.set_bow(5, 1, 0, 0.0, 0, line, 0xFFFFFFFF, born_muted)
+			while score.get_clock_beat() < 8.0:
+				if wakes and is_equal_approx(score.get_clock_beat(), 4.0):
+					score.set_layer_muted(0, false)
+					score.set_bow_muted(5, false)
+				score.advance(1.0 / 30.0)
+			score.finish(8.0)
+			audio.start_score_export(score, path)
+			while audio.get_export_state() == 1:
+				await process_frame
+			score.free()
+			return _loudest_in(FileAccess.get_file_as_bytes(path))
+	var on: int = await loud.call(false, false)
+	var off: int = await loud.call(true, false)
+	var woken: int = await loud.call(true, true)
+	_check(on > 300 and off == 0 and woken > 300, "Partitura y .wav: apagado no suena, y encendido si (picos %d, %d y %d)" % [on, off, woken])
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+	audio.stop_audio()
+	audio.free()
+
+
+## Lo más que da cada capa en esos segundos.
+func _peaks(audio: Node, seconds: float) -> PackedFloat32Array:
+	var peaks := PackedFloat32Array()
+	peaks.resize(12)
+	var begin := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - begin < seconds * 1000.0:
+		await process_frame
+		var levels: PackedFloat32Array = audio.get_layer_levels()
+		for id in 12:
+			peaks[id] = maxf(peaks[id], levels[id])
+	return peaks

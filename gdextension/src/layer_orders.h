@@ -31,11 +31,17 @@ inline chroma::LayerGesture make_gesture(int register_shift, float density, bool
     return gesture;
 }
 
+inline chroma::LayerConfig make_layer(int pattern_id, bool muted) {
+    chroma::LayerConfig config = chroma::role_layer(pattern_id);
+    config.muted = muted;
+    return config;
+}
+
 // Los puntos de un trazo de arco viajan seguidos: beat, altura, presión, paneo y sitio en la pincelada, que es solo del dibujo.
 inline constexpr std::size_t kBowNumbers = 5;
 
 // Vacío, y el motor lo rechaza, si los puntos no vienen enteros o son demasiados.
-inline chroma::BowStroke make_bow(int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask) {
+inline chroma::BowStroke make_bow(int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask, bool muted = false) {
     chroma::BowStroke stroke;
     const auto numbers = static_cast<std::size_t>(points.size());
     if (numbers % kBowNumbers != 0 || numbers > kBowNumbers * chroma::BowStroke::kMaxPoints) return stroke;
@@ -49,6 +55,7 @@ inline chroma::BowStroke make_bow(int section, double beat, int tone, const godo
     stroke.start_beat = beat;
     stroke.tone = static_cast<chroma::Tone>(tone);
     stroke.phase_mask = static_cast<std::uint32_t>(mask);
+    stroke.muted = muted;
     return stroke;
 }
 

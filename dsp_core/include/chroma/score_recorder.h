@@ -24,6 +24,7 @@ public:
     bool touch_layer(std::size_t layer);
     bool set_gesture(std::size_t layer, const LayerGesture& gesture);
     bool set_mask(std::size_t layer, std::uint32_t mask); // Con 0, como remove_layer()
+    bool set_muted(std::size_t layer, bool muted);
     LayerModulation* modulation(std::size_t layer) noexcept; // null si la capa no existe
     void set_level(Instrument instrument, float level);
     void set_cues(int role, bool enabled);
@@ -33,6 +34,7 @@ public:
     bool lower_bow(std::size_t slot, std::size_t layer);
     bool set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke);
     bool set_bow_mask(std::size_t slot, std::uint32_t mask); // Con 0, como clear_bow()
+    bool set_bow_muted(std::size_t slot, bool muted);
     bool clear_bow(std::size_t slot);
 
     void advance(double seconds); // Antes anota las modulaciones que hayan cambiado

@@ -305,6 +305,45 @@ void test_gesture() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al aplicar gestos en render()");
 }
 
+// Apagar y encender: por la cola, sin soltar la capa ni el sitio del arco, y en la foto.
+void test_muting() {
+    AudioDevice audio;
+    audio.set_variation(true, 7);
+    check(!audio.set_layer_muted(0, true) && !audio.set_layer_muted(-1, true) && !audio.set_bow_muted(0, true) && !audio.set_bow_muted(-1, true), "Apagar: rechaza lo que no existe");
+    audio.add_stroke(0, role_layer(1), 0.0f);
+    audio.set_playing(true);
+    pump(audio, 48000);
+    const bool sent = audio.set_layer_muted(0, true);
+    for (int i = 0; i < 20; ++i) pump(audio, 4800);
+    const int silent = audio.feedback().active_voices.load();
+    const bool kept = audio.modulation(0) && !audio.add_stroke(0, role_layer(0), 0.0f) && audio.set_layer_mask(0, 0x0FFFFFFFu);
+    const Score off = audio.snapshot(*own_scene(0));
+    audio.set_layer_mask(0, 0xFFFFFFFFu);
+    audio.set_layer_muted(0, false);
+    pump(audio, 64);
+    check(sent && silent == 0 && kept && audio.feedback().active_voices.load() == 2, "Apagar: calla, conserva la capa y vuelve en el bloque siguiente");
+    check(off.layers.size() == 1 && off.layers[0].muted && off.layers[0].phase_mask == 0x0FFFFFFFu && !audio.snapshot(*own_scene(0)).layers[0].muted, "  y la foto lo sabe");
+
+    BowStroke stroke;
+    stroke.start_beat = 1.0;
+    stroke.add({0.0f, 0.5f, 0.6f, 0.0f});
+    stroke.add({2.0f, 0.5f, 0.6f, 0.0f});
+    BowStroke born = stroke;
+    born.muted = true;
+    bool bows = audio.add_stroke(5, bow_layer(0)) && audio.set_bow(0, 5, stroke) && audio.set_bow(1, 5, born) && audio.set_bow_muted(0, true) && audio.set_bow_muted(1, false);
+    const Score score = audio.snapshot(*own_scene(0));
+    bows &= score.bows.size() == 2 && score.bows[0].muted && !score.bows[1].muted;
+    for (int i = 0; i < 300; ++i) { // De un lado a otro, sin que se llene la cola
+        bows &= audio.set_bow_muted(0, i % 2 != 0) && audio.set_layer_muted(0, i % 3 == 0);
+        pump(audio, 800);
+    }
+    check(bows && audio.clear_bow(0) && !audio.set_bow_muted(0, true), "Apagar: un arco conserva su sitio hasta que se borra");
+    audio.remove_stroke(0);
+    pump(audio, 4800);
+    check(audio.add_stroke(0, role_layer(0), 0.0f) && pump(audio, 24000) > 0.002f, "  y la capa que ocupa el sitio de otra nace encendida");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones al apagar y encender en render()");
+}
+
 // La máscara de lo borrado, por el mismo camino.
 void test_mask() {
     AudioDevice audio;
@@ -847,6 +886,7 @@ int main(int argc, char** argv) {
     test_seed();
     test_gesture();
     test_mask();
+    test_muting();
     test_bows();
     test_plucks();
     test_mute();

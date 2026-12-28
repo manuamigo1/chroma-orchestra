@@ -7478,6 +7478,218 @@ void render_plucks(const std::string& wav_path) {
 
 // Para escuchar: una pieza A A B B con la orquesta. Se van sumando un arco de un compás, otro de dos, otro de cuatro y, al final,
 // gotas de arpa y de celesta. Cada uno vuelve en su ciclo y sus notas siguen al acorde, también en la B.
+// --- Apagar y encender (Slice 19d) ---------------------------------------------------
+
+// Una capa entera: calla sin perder su sitio ni su cuenta.
+void test_muted_layers() {
+    const Scene embers = *own_scene(0), tide = *own_scene(3);
+    const auto name = [](int role) { return kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)]; };
+    const auto dry = [](Engine& engine) {
+        engine.modulation(0).reverb_send = 0.0f;
+        engine.modulation(0).filter_cutoff = 1.0f;
+        engine.modulation(0).expression = 0.55f;
+    };
+
+    const auto full = render(*make_breathing_engine(tide), 6 * 48000, {512}, ensemble_session);
+    check(render(*make_breathing_engine(tide), 6 * 48000, {512}, [](Engine& e, std::uint32_t frame) {
+              ensemble_session(e, frame);
+              for (std::size_t l = 0; l < Engine::kMaxLayers; ++l) e.set_layer_muted(l, false);
+          }) == full, "Apagar: sin nada apagado es identico bit a bit");
+
+    // En cualquier momento: calla, conserva las voces a cero y, al volver, se oye en el acto. También el clarinete que descansaba.
+    for (int role = 0; role < kRoleCount; ++role) {
+        const bool rings = role == 2 || role == 4;
+        double loudest = 0.0, latest = 0.0, click = 0.0;
+        bool kept = true;
+        for (int moment = 0; moment < 10; ++moment) {
+            auto engine = make_breathing_engine(embers, 11u + static_cast<std::uint32_t>(moment));
+            dry(*engine);
+            engine->set_layer(0, role_layer(role));
+            const std::uint32_t off = static_cast<std::uint32_t>(150 + 71 * moment) * kGrid, on = off + 400 * kGrid;
+            const auto both = render(*engine, on + 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+                if (frame == off) e.set_layer_muted(0, true);
+                if (frame == on) {
+                    kept &= rings || e.feedback().active_voices.load() == 0;
+                    e.set_layer_muted(0, false);
+                }
+            });
+            const auto x = channel(both, 0);
+            const double at = static_cast<double>(on) / kSampleRate;
+            loudest = std::max(loudest, rms(x, at - (rings ? 0.4 : 3.0), at) / rms(x, 0.0, static_cast<double>(off) / kSampleRate));
+            double heard = at;
+            while (heard < at + 0.9 && rms(x, heard, heard + 0.02) < 1.5e-3) heard += 0.01;
+            latest = std::max(latest, heard - at);
+            if (!rings) click = std::max(click, worst_click(x, kSampleRate).ratio);
+        }
+        check(kept && db(std::max(loudest, 1e-9)) < (rings ? -20.0 : -50.0) && latest < (rings ? 0.4 : 0.25) && click < kClickThreshold, "Apagar: calla entera y vuelve en el acto, sin clicks",
+              text("%s: %.0f dB, vuelve en %.0f ms, ratio %.1f", name(role), db(std::max(loudest, 1e-9)), 1000.0 * latest, click));
+    }
+
+    // El reloj no se entera y la capa sigue por donde iría; la máscara de la goma es otra cosa.
+    const auto run = [&](bool muted, const std::vector<std::uint32_t>& blocks) {
+        auto engine = make_breathing_engine(embers);
+        dry(*engine);
+        engine->set_layer(0, role_layer(0));
+        auto out = channel(render(*engine, 16 * 48000, blocks, [&](Engine& e, std::uint32_t frame) {
+            if (frame == 94 * kGrid) e.set_phase_mask(0, 0xFFFFFF0Fu);
+            if (muted && frame == 188 * kGrid) e.set_layer_muted(0, true);
+            if (muted && frame == 750 * kGrid) e.set_layer_muted(0, false);
+        }), 0);
+        return std::pair(out, engine->feedback().beat_position.load());
+    };
+    const auto [whole, beat] = run(false, {512});
+    const auto [back, same_beat] = run(true, {512});
+    double apart = 0.0;
+    for (double t = 10.0; t < 15.8; t += 0.25) {
+        const double a = rms(whole, t, t + 0.25), b = rms(back, t, t + 0.25);
+        if (std::max(a, b) > 2.0e-3) apart = std::max(apart, std::abs(db(a / std::max(b, 1e-6))));
+    }
+    check(beat == same_beat && back != whole && apart < 4.0, "Apagar: vuelve a donde iria, con lo borrado aun borrado y sin mover el reloj", text("hasta %.1f dB por cuarto de segundo", apart));
+    check(run(true, {64}).first == back && run(true, {1, 37, 211, 480}).first == back, "  y no depende del tamano de bloque");
+
+    // Nace apagada, también si espera a que se vaya la anterior; en pausa no se pierde nada, y a cero la máscara la libera igual.
+    for (const int role : {0, 4}) {
+        auto engine = make_breathing_engine(embers);
+        dry(*engine);
+        LayerConfig config = role_layer(role);
+        config.muted = true;
+        engine->set_layer(0, config);
+        const float born = peak(render(*engine, 48000, {512}));
+        engine->set_layer(0, role_layer(role));
+        engine->set_layer_muted(0, true); // La que espera su sitio
+        const float waiting = peak(render(*engine, 48000, {512}));
+        engine->set_playing(false);
+        render(*engine, 4800, {512});
+        engine->set_layer_muted(0, false);
+        const float paused = peak(render(*engine, 4800, {512}));
+        engine->set_playing(true);
+        const float on = peak(render(*engine, 24000, {512}));
+        engine->set_layer_muted(0, true);
+        engine->set_phase_mask(0, 0);
+        render(*engine, 96000, {512});
+        engine->set_layer(0, role_layer(role));
+        check(born == 0.0f && waiting == 0.0f && paused == 0.0f && on > 0.01f && peak(render(*engine, 24000, {512})) > 0.002f, "Apagar: nace apagada, en pausa se guarda y su sitio se libera igual", name(role));
+    }
+
+    // Un papel escrito retoma su nota al encenderlo.
+    std::string error;
+    const auto spec = parse_scene(read_piece("chopin_op28_4.chroma-piece"), error);
+    const auto piece = spec ? arrange_scene(*spec, error) : std::nullopt;
+    if (!piece) return check(false, "Apagar: la pieza no se lee", error);
+    const auto play = [&](bool muted) {
+        auto engine = make_breathing_engine(*piece);
+        dry(*engine);
+        engine->set_layer(0, role_layer(0));
+        return channel(render(*engine, 12 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            if (muted && frame == 376 * kGrid) e.set_layer_muted(0, true);
+            if (muted && frame == 658 * kGrid) e.set_layer_muted(0, false);
+        }), 0);
+    };
+    const auto written = play(false), hushed = play(true);
+    check(rms(hushed, 5.0, 7.0) < 0.003 * rms(written, 5.0, 7.0) && std::abs(db(rms(hushed, 7.5, 11.5) / rms(written, 7.5, 11.5))) < 1.5, "Apagar: un papel escrito calla y retoma su parte",
+          text("%+.1f dB al volver", db(rms(hushed, 7.5, 11.5) / rms(written, 7.5, 11.5))));
+}
+
+// Un trazo de arco o una gota, sin tocar a los demás de su capa.
+void test_muted_bows() {
+    {
+        auto engine = make_bow_engine();
+        engine->set_bow(0, 0, steady_bow(0.0, 3.0, 0.5f, 0.6f)); // A 60 BPM: suena 3 s de cada 4
+        bool sent = !engine->set_bow_muted(1, true) && !engine->set_bow_muted(kMaxBowStrokes, true);
+        const auto both = render(*engine, 16 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            if (frame == 94 * kGrid) sent &= e.set_bow_muted(0, true);   // En 1,0 s
+            if (frame == 141 * kGrid) sent &= e.set_bow_muted(0, false); // En 1,5 s
+            if (frame == 188 * kGrid) sent &= e.set_bow_muted(0, true);  // En 2,0 s, y así toda la vuelta siguiente
+            if (frame == 797 * kGrid) sent &= e.set_bow_muted(0, false); // En 8,5 s, a mitad de la tercera
+        });
+        const auto spans = heard_spans(channel(both, 0));
+        const auto near = [&](std::size_t i, double from, double to) { return std::abs(spans[i][0] - from) < 0.12 && std::abs(spans[i][1] - to) < 0.45; };
+        check(sent && spans.size() == 4 && near(0, 0.0, 1.0) && near(1, 1.5, 2.0) && near(2, 8.5, 11.0) && near(3, 12.0, 15.0), "Apagar un arco: suelta la cuerda y vuelve en rampa o en su vuelta", spans_text(spans));
+        check_no_clicks(both, "  sin clicks");
+    }
+    { // Los demás, como si no estuviera
+        const auto pair = [](bool muted) {
+            auto engine = make_bow_engine();
+            engine->set_bow(0, 0, steady_bow(0.0, 3.0, height_of(45), 0.6f));
+            BowStroke other = steady_bow(0.5, 3.0, height_of(57), 0.6f);
+            other.muted = true;
+            if (muted) engine->set_bow(1, 0, other);
+            return render(*engine, 8 * 48000, {512});
+        };
+        check(pair(true) == pair(false), "  y uno que nace apagado no se nota en los otros");
+    }
+    { // Recién tocado a mano: apagarlo y encenderlo no lo repite antes de tiempo
+        auto engine = make_bow_engine();
+        engine->bow_hand().height = 0.5f;
+        engine->bow_hand().pressure = 0.6f;
+        engine->lower_bow(0, 0, Tone::Natural);
+        const auto out = channel(render(*engine, 7 * 48000, {512}, [](Engine& e, std::uint32_t frame) {
+            if (frame != 94 * kGrid) {
+                if (frame == 141 * kGrid) e.set_bow_muted(0, true);
+                if (frame == 188 * kGrid) e.set_bow_muted(0, false);
+                return;
+            }
+            e.lift_bow();
+            e.set_bow(0, 0, steady_bow(0.0, 1.0, 0.5f, 0.6f));
+        }), 0);
+        const auto spans = heard_spans(out);
+        check(spans.size() == 2 && std::abs(spans[1][0] - 4.0) < 0.1, "  ni repite lo que se acaba de tocar", spans_text(spans));
+    }
+    // Una gota: lo que ya resuena se apaga solo, igual que si no hubiera más; al volver, en su beat.
+    for (const int role : {2, 4}) {
+        const auto play = [&](int what) {
+            auto engine = make_pluck_engine(role);
+            engine->set_bow(0, 0, tap(0.5, 0.4f, 0.7f));
+            return channel(render(*engine, 14 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+                if (frame == 94 * kGrid && what == 1) e.set_bow_muted(0, true);
+                if (frame == 94 * kGrid && what == 2) e.clear_bow(0);
+                if (frame == 659 * kGrid && what == 1) e.set_bow_muted(0, false); // En 7,0 s
+            }), 0);
+        };
+        const auto muted = play(1), gone = play(2);
+        const auto attacks = attacks_in(muted);
+        const bool same = std::equal(muted.begin(), muted.begin() + 7 * 48000, gone.begin());
+        check(same && attacks.size() == 3 && std::abs(attacks[0] - 0.5) < 0.02 && std::abs(attacks[1] - 8.5) < 0.02 && std::abs(attacks[2] - 12.5) < 0.02, "Apagar una gota: resuena hasta el final, calla sus vueltas y vuelve en su beat",
+              text("%s, %d notas", kInstrumentNames[static_cast<std::size_t>(role_layer(role).instrument)], static_cast<int>(attacks.size())));
+    }
+}
+
+// La partitura: apagar y encender en marcha, lo que nace apagado y lo que se estaba dibujando.
+void test_muted_score() {
+    ScoreRecorder recorder(7);
+    check(!recorder.set_muted(0, true) && !recorder.set_bow_muted(0, true), "Partitura: no apaga lo que no existe");
+    recorder.set_scene(*own_scene(0)); // 120 BPM
+    recorder.add_layer(0, role_layer(1), 0.0f);
+    recorder.add_layer(1, bow_layer(0), 0.0f);
+    bool sent = true;
+    for (int step = 0; recorder.beat() < 32.0; ++step) {
+        if (step == 90) sent &= recorder.set_muted(0, true);   // Beat 6
+        if (step == 105) sent &= recorder.lower_bow(3, 1);     // Beat 7
+        if (step == 120) sent &= recorder.set_bow(3, 1, steady_bow(7.0, 1.0, 0.5f, 0.7f)) && recorder.set_bow_muted(3, true);
+        if (step == 330) sent &= recorder.set_bow_muted(3, false); // Beat 22: su vuelta, en el 23
+        if (step == 420) sent &= recorder.set_muted(0, false); // Beat 28
+        recorder.advance(1.0 / 30.0);
+    }
+    recorder.finish(32.0);
+    Score score = recorder.score();
+    for (ScoreEvent& event : score.events) {
+        if (auto* add = std::get_if<ScoreEvent::AddLayer>(&event.action)) {
+            LayerModulation still;
+            still.reverb_send = 0.0f;
+            still.expression = 0.6f;
+            add->modulation = ModulationValues(still);
+        }
+    }
+    const auto both = play_score(score, {512});
+    const auto x = channel(both, 0);
+    const double music = rms(x, 0.5, 2.8);
+    check(sent && rms(x, 3.5, 3.9) > 0.1 * music && rms(x, 5.5, 11.3) < 0.003 * music && rms(x, 11.55, 11.95) > 0.1 * music && rms(x, 12.6, 13.4) < 0.003 * music && rms(x, 14.3, 15.9) > 0.3 * music,
+          "Partitura: lo apagado calla en su sitio, y lo que se dibujaba se oye antes", text("%.0f dB apagado", db(std::max(rms(x, 5.5, 11.3), 1e-9) / music)));
+    // Hasta la cola: seca del todo, allí solo quedan restos de 1e-38 que dependen de cómo se parta.
+    const auto other = play_score(score, {1, 37, 211, 480, 7, 128});
+    check(other.size() == both.size() && std::equal(both.begin(), both.begin() + 2 * 16 * 48000, other.begin()), "  identica bit a bit con bloques irregulares");
+}
+
 void render_loops(const std::string& wav_path) {
     std::string error;
     const Scene scene = *arrange_scene(suite_spec({}), error);
@@ -7583,7 +7795,7 @@ int main(int argc, char** argv) {
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
         !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
         !runs("niveles") && !runs("exportar") && !runs("partitura") && !runs("pieza") &&
-        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a") && !runs("pulsar") && !runs("pulso") && !runs("slice20a") && !runs("slice19c")) {
+        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a") && !runs("pulsar") && !runs("pulso") && !runs("slice20a") && !runs("slice19c") && !runs("apagar")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -7741,6 +7953,11 @@ int main(int argc, char** argv) {
     }
     if (runs("pulso")) test_pluck_pulse();
     if (runs("slice20a")) render_plucks(folder + "test_slice20a_gotas.wav");
+    if (runs("apagar")) {
+        test_muted_layers();
+        test_muted_bows();
+        test_muted_score();
+    }
     if (runs("slice19c")) render_loops(folder + "test_slice19c_bucle.wav");
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.

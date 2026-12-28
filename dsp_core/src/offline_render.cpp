@@ -61,6 +61,7 @@ void OfflineRenderer::apply(const ScoreEvent& event) {
         [&](const ScoreEvent::TouchLayer& e) { engine.touch_layer(e.layer); },
         [&](const ScoreEvent::SetGesture& e) { engine.set_gesture(e.layer, e.gesture); },
         [&](const ScoreEvent::SetMask& e) { engine.set_phase_mask(e.layer, e.mask); },
+        [&](const ScoreEvent::SetMuted& e) { engine.set_layer_muted(e.layer, e.muted); },
         [&](const ScoreEvent::Modulate& e) {
             if (e.layer < Engine::kMaxLayers) e.modulation.write_to(engine.modulation(e.layer));
         },
@@ -82,6 +83,10 @@ void OfflineRenderer::apply(const ScoreEvent& event) {
         [&](const ScoreEvent::SetBowMask& e) {
             if (drawing_ && drawing_->slot == e.slot) finish_drawing();
             engine.set_bow_mask(e.slot, e.mask);
+        },
+        [&](const ScoreEvent::SetBowMuted& e) {
+            if (drawing_ && drawing_->slot == e.slot) finish_drawing();
+            engine.set_bow_muted(e.slot, e.muted);
         },
         [&](const ScoreEvent::ClearBow& e) {
             if (drawing_ && drawing_->slot == e.slot) finish_drawing();

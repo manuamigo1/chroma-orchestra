@@ -47,7 +47,7 @@ if(BUILD_TESTING)
                   sala mono ataque arco
                   niveles exportar partitura pieza
                   frotar arcos mano slice19a
-                  pulsar pulso slice20a slice19c)
+                  pulsar pulso slice20a slice19c apagar)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

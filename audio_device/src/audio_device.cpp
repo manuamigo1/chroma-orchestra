@@ -23,7 +23,7 @@ constexpr double kFadeOutSeconds = 0.005;
 constexpr double kMuteSeconds = 0.03;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene, SetSeed, SetCues, LowerBow, LiftBow, SetBow, SetBowMask, ClearBow, SetFeel };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, SetLayerMuted, ClearStrokes, SetBpm, SetScene, SetSeed, SetCues, LowerBow, LiftBow, SetBow, SetBowMask, SetBowMuted, ClearBow, SetFeel };
 
 struct Command {
     CommandType type = CommandType::Stop;
@@ -35,7 +35,7 @@ struct Command {
     LayerGesture gesture; // Unos pocos números: viajan en la propia cola
     std::uint32_t mask = 0;
     std::uint32_t seed = 0;
-    bool enabled = false;
+    bool enabled = false; // En SetLayerMuted y SetBowMuted, si se apaga
     BowPoint at;           // En LowerBow, dónde se apoya
     float peak = 0.0f;     // En LiftBow, lo más que se ha apretado
     PluckFeel feel;
@@ -157,6 +157,7 @@ struct AudioDevice::Impl {
                 case CommandType::TouchLayer: engine.touch_layer(command.layer); break;
                 case CommandType::SetGesture: engine.set_gesture(command.layer, command.gesture); break;
                 case CommandType::SetMask: engine.set_phase_mask(command.layer, command.mask); break;
+                case CommandType::SetLayerMuted: engine.set_layer_muted(command.layer, command.enabled); break;
                 case CommandType::ClearStrokes:
                     for (std::size_t i = 0; i < Engine::kMaxLayers; ++i) engine.clear_layer(i);
                     break;
@@ -173,6 +174,7 @@ struct AudioDevice::Impl {
                     break;
                 }
                 case CommandType::SetBowMask: engine.set_bow_mask(command.bow, command.mask); break;
+                case CommandType::SetBowMuted: engine.set_bow_muted(command.bow, command.enabled); break;
                 case CommandType::ClearBow: engine.clear_bow(command.bow); break;
                 case CommandType::SetScene: {
                     SceneSlot& slot = scene_slots[command.slot];
@@ -419,6 +421,15 @@ bool AudioDevice::set_layer_mask(int layer, std::uint32_t mask) {
     return true;
 }
 
+bool AudioDevice::set_layer_muted(int layer, bool muted) {
+    if (!modulation(layer) ||
+        !impl_->send({.type = CommandType::SetLayerMuted, .layer = static_cast<std::uint8_t>(layer), .enabled = muted})) {
+        return false;
+    }
+    impl_->sent[static_cast<std::size_t>(layer)].muted = muted;
+    return true;
+}
+
 bool AudioDevice::clear_strokes() {
     if (!impl_->send({.type = CommandType::ClearStrokes})) return false;
     impl_->layer_used.fill(false);
@@ -482,6 +493,14 @@ bool AudioDevice::set_bow_mask(int slot, std::uint32_t mask) {
     if (!is_bow_slot(slot) || s.bow_layers[static_cast<std::size_t>(slot)] == Impl::kNoLayer) return false;
     if (!s.send({.type = CommandType::SetBowMask, .bow = static_cast<std::uint8_t>(slot), .mask = mask})) return false;
     s.bows[static_cast<std::size_t>(slot)].phase_mask = mask;
+    return true;
+}
+
+bool AudioDevice::set_bow_muted(int slot, bool muted) {
+    Impl& s = *impl_;
+    if (!is_bow_slot(slot) || s.bow_layers[static_cast<std::size_t>(slot)] == Impl::kNoLayer) return false;
+    if (!s.send({.type = CommandType::SetBowMuted, .bow = static_cast<std::uint8_t>(slot), .enabled = muted})) return false;
+    s.bows[static_cast<std::size_t>(slot)].muted = muted;
     return true;
 }
 

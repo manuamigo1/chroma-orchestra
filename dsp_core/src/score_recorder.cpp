@@ -78,6 +78,12 @@ bool ScoreRecorder::set_mask(std::size_t layer, std::uint32_t mask) {
     return true;
 }
 
+bool ScoreRecorder::set_muted(std::size_t layer, bool muted) {
+    if (!modulation(layer)) return false;
+    write(ScoreEvent::SetMuted{layer, muted});
+    return true;
+}
+
 LayerModulation* ScoreRecorder::modulation(std::size_t layer) noexcept {
     return layer < used_.size() && used_[layer] ? &modulation_[layer] : nullptr;
 }
@@ -113,6 +119,12 @@ bool ScoreRecorder::set_bow_mask(std::size_t slot, std::uint32_t mask) {
     if (mask == 0) return clear_bow(slot);
     if (slot >= kMaxBowStrokes || bow_layers_[slot] == kNoLayer) return false;
     write(ScoreEvent::SetBowMask{slot, mask});
+    return true;
+}
+
+bool ScoreRecorder::set_bow_muted(std::size_t slot, bool muted) {
+    if (slot >= kMaxBowStrokes || bow_layers_[slot] == kNoLayer) return false;
+    write(ScoreEvent::SetBowMuted{slot, muted});
     return true;
 }
 

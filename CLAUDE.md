@@ -522,9 +522,19 @@ El lápiz pulsa cuerdas de arpa o celesta: cada toque es una nota y, al arrastra
 - **Coste en el PC:** con las 12 capas llenas, de 70 a 100 ms de CPU por segundo, con o sin 128 gotas; el peor bloque de 10,7 ms, 1,4 ms.
 - **Tests:** grupos `pulsar`, `pulso` y `slice20a` de `dsp_test` (el último escribe el render), `audio_device_test` y `_check_plucks()` en `audio_bridge_check.gd`.
 
+## Slice 19d, a medias («Apagar y encender trazos»): hecho el paso 1, motor y puente
+Falta el paso 2, el lienzo: diseño y avisos en [`docs/ROADMAP.md`](docs/ROADMAP.md).
+- **Marca aparte (`muted`):** en `LayerConfig` y en `BowStroke`; nunca es una `phase_mask` a 0, que libera la capa o el sitio. No toca lo borrado, el reloj ni las decisiones de la capa.
+- **Capa entera (`Engine::set_layer_muted`):** se cierra en `follow_mask()`, como en un hueco. Al encenderla, lo sostenido vuelve en rampa y, si descansaba, suena en el acto: no hace falta `touch_layer`. La celesta puede tardar hasta 0,35 s si su nota siguiente ya está cerca.
+- **Arco o gota (`set_bow_muted`):** el arco suelta la cuerda y, encendido a mitad del gesto, entra en rampa; lo ya pulsado resuena hasta el final. No repite lo que se acaba de tocar a mano.
+- **Puentes:** `set_layer_muted(capa, apagada)` y `set_bow_muted(sitio, apagado)`, en el vivo y en la partitura. `add_stroke(…, muted)` y `set_bow(…, muted)`, opcional y al final, para lo que nace apagado: así no se cuela un ataque.
+- **Partitura y foto:** `ScoreEvent::SetMuted` y `SetBowMuted`; la foto lo lleva en cada capa y en cada gesto.
+- **Sin nada apagado:** idéntico bit a bit; `kSoundVersion` no cambia.
+- **Tests:** grupo `apagar` de `dsp_test`, `audio_device_test` y `_check_muting()` en `audio_bridge_check.gd`.
+
 ## Próximos slices
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 19d, apagar y encender trazos:** es lo siguiente, antes del 20b. Con el diseño aprobado, sin empezar.
+- **Slice 19d, apagar y encender trazos:** es lo siguiente, antes del 20b. Falta el paso 2, el lienzo.
 - **Slice 20, «Dibujar la melodía», con el diseño aprobado:** gotas sueltas de arpa y celesta. Cada toque es una nota y, al arrastrar, suena cada cuerda que se cruza. Quedan dos cortes: 20b (lienzo y obra; el ciclo de las gotas pasa a ser de 4 compases como poco) y 20c (la vuelta).
 - **A discutir, sin decidir:** dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

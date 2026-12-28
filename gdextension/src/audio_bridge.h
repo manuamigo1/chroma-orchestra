@@ -29,8 +29,8 @@ public:
     void set_playing(bool playing);
     void set_muted(bool muted); // Sin sonido, pero todo lo demás sigue
     int add_demo_stroke(); // Devuelve el layer_id, o -1 si no hay sitio
-    // `pattern_id` de 0 a 4 (stroke_patterns.h) y `pan` en [-1, 1].
-    bool add_stroke(int layer_id, int pattern_id, float pan);
+    // `pattern_id` de 0 a 4 (stroke_patterns.h) y `pan` en [-1, 1]. Con `muted` nace apagada.
+    bool add_stroke(int layer_id, int pattern_id, float pan, bool muted);
     void remove_stroke(int layer_id);
     void touch_layer(int layer_id); // Un trazo nuevo se ha unido a esa capa
     // Lo que dicen la forma y el color del trazo (gesture.h). Cada instrumento acepta lo suyo:
@@ -44,6 +44,8 @@ public:
     void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice);
     // Los 32 tramos del ciclo de la capa que siguen sonando, uno por bit; con 0 queda libre.
     void set_layer_mask(int layer_id, std::int64_t mask);
+    // Apaga la capa entera, o la enciende, sin liberarla ni tocar su máscara. Los arcos y las gotas, de uno en uno: set_bow_muted().
+    void set_layer_muted(int layer_id, bool muted);
     // Trazos de arco (chroma/bow.h): el lápiz frota la cuerda y el gesto vuelve cada 1, 2 o 4 compases. Todos los de un papel comparten una
     // capa, que se añade con add_bow_layer(); hoy, solo el cello. `slot`, de 0 a 127, lo elige quien llama.
     //   height    0 la nota más grave, 1 la más aguda; `pressure`, en [0, 1]; `pan`, en [-1, 1]
@@ -51,12 +53,14 @@ public:
     //   section, beat  dónde se apoyó, como los da get_section_place()
     //   points    los de BowTake.finish()
     //   mask      los 32 tramos de su duración que siguen pintados; con 0 queda libre
+    //   muted     apagado: calla y conserva su sitio
     bool add_bow_layer(int layer_id, int role);
     void lower_bow(int slot, int layer_id, int tone, float height, float pressure, float pan);
     void move_bow(float height, float pressure, float pan); // Hasta lift_bow(). No pasa por la cola
     void lift_bow();
-    bool set_bow(int slot, int layer_id, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask);
+    bool set_bow(int slot, int layer_id, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask, bool muted);
     void set_bow_mask(int slot, std::int64_t mask); // Sin cortar la nota que suena
+    void set_bow_muted(int slot, bool muted);
     void clear_bow(int slot);
     // Gotas sueltas (chroma/pluck.h): el lápiz pulsa las cuerdas del arpa o de la celesta. En su capa valen las mismas órdenes
     // de los trazos de arco y los mismos sitios. Un toque es un gesto de un solo punto.

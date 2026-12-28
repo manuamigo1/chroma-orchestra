@@ -74,6 +74,8 @@ public:
     // Los 32 tramos del ciclo de la capa que siguen sonando (Engine::set_phase_mask). Con 0 no
     // queda nada: equivale a remove_stroke() y la capa queda libre.
     bool set_layer_mask(int layer, std::uint32_t mask);
+    // La apaga entera, o la enciende, sin liberarla (Engine::set_layer_muted). La que deba nacer apagada lo lleva en su LayerConfig.
+    bool set_layer_muted(int layer, bool muted);
     bool clear_strokes();
     // Si un papel hace caso a los tramos de la escena (Engine::set_cues). Antes de añadir la capa que deba nacer sonando.
     bool set_cues(int role, bool enabled);
@@ -85,6 +87,7 @@ public:
     bool lift_bow();
     bool set_bow(int slot, int layer, const BowStroke& stroke); // El gesto ya medido (bow_take.h)
     bool set_bow_mask(int slot, std::uint32_t mask); // Con 0, como clear_bow()
+    bool set_bow_muted(int slot, bool muted); // Lo apaga sin quitarlo; el que nazca apagado lo lleva en su BowStroke
     bool clear_bow(int slot);
     bool set_pluck_feel(const PluckFeel& feel); // El tacto de las gotas sueltas, solo para ajustarlo. No sale en la foto
 

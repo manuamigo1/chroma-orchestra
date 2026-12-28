@@ -39,6 +39,7 @@ struct ScoreEvent {
     struct TouchLayer { std::size_t layer; };
     struct SetGesture { std::size_t layer; LayerGesture gesture; };
     struct SetMask { std::size_t layer; std::uint32_t mask; };
+    struct SetMuted { std::size_t layer; bool muted; };
     struct Modulate { std::size_t layer; ModulationValues modulation; };
     struct SetLevel { Instrument instrument; float level; };
     struct SetCues { int role; bool enabled; }; // Engine::set_cues()
@@ -47,10 +48,11 @@ struct ScoreEvent {
     struct SetBow { std::size_t slot, layer, stroke; };
     struct DrawBow { std::size_t slot, layer, stroke; };
     struct SetBowMask { std::size_t slot; std::uint32_t mask; };
+    struct SetBowMuted { std::size_t slot; bool muted; };
     struct ClearBow { std::size_t slot; };
 
     double beat = 0.0; // Del reloj maestro, desde el principio de la partitura
-    std::variant<SetScene, AddLayer, RemoveLayer, TouchLayer, SetGesture, SetMask, Modulate, SetLevel, SetCues, SetBow, DrawBow, SetBowMask, ClearBow> action;
+    std::variant<SetScene, AddLayer, RemoveLayer, TouchLayer, SetGesture, SetMask, SetMuted, Modulate, SetLevel, SetCues, SetBow, DrawBow, SetBowMask, SetBowMuted, ClearBow> action;
 };
 
 struct Score {
