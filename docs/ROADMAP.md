@@ -43,9 +43,16 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
    - Voz nueva (`blown_voice.h`): la presión es el aire, con golpe de lengua al apretar de golpe y 2 clarinetes a la vez.
    - `test_slice21c_soplo.wav`: notas sueltas, crescendo, frase ligada, *staccato*, *divisi* a 2 y conjunto con cello y viola.
 4. **21d, clarinete en el lienzo.** El toque se llama «soplo».
-   - **Primero, un boceto HTML,** en papel y de noche, con dos variantes del vaho: es una animación nueva.
+   - **Aspecto, decidido sobre boceto animado (2026-12-28): variante A, «Aliento», en papel; variante B, «Volutas», de noche.**
+   - **Boceto:** `out/boceto_slice21d.html`, sin versionar. Tiene las fórmulas exactas que hay que portar: `INK_FS` con `variant` 0 y `LIGHT_FS` con `variant` 1. Se borra al cerrar el 21d.
    - **En reposo:** en papel, una línea nítida de grafito con un difumino leve; de noche, un hilo fino con un vaho tenue. La presión abre el vaho; la línea apenas engorda.
-   - **La vuelta:** en papel, un vaho de grafito se abre a los lados y se recoge; de noche, una bruma sale de la línea y se disipa.
+   - **Al sonar, en papel (A):** una nube de grafito pegada a la línea, que se abre a los dos lados y se recoge. Al acabar, el papel queda idéntico.
+   - **Al sonar, de noche (B):** el aire se despega de la línea en jirones que se rizan, se van y se deshacen; no vuelven.
+   - **También en directo:** el vaho sale bajo el lápiz mientras se dibuja, no solo en la vuelta, y se apaga a su paso al levantarlo. Es nuevo: hoy los arcos solo se recorren en la vuelta.
+   - **Puntas redondas:** cada vértice lleva un dato más, cuánto le falta a la cinta para tener todo su ancho (`whole` en el boceto: 0 en la punta, 1 en el cuerpo). Sin él, un *staccato* sale en rombo. Además, una nota corta nunca es más ancha que larga.
+   - **Apagado:** el aspecto fantasma del 19d, sin vaho.
+   - **GPU:** ni mallas ni pasadas nuevas, y como mucho 0,3 ms más que hoy con 128 trazos, medido con `--only=coste`. En el boceto, con dos sonando, unos 0,1 ms más de noche y menos en papel; es orientativo, porque el pincel con el que se compara está simplificado.
+   - **Ojo al portar:** de noche, el boceto usa la presión tal cual, y el shader de Godot recibe la carga (`_loads`). La cinta es mucho más ancha que la línea: la goma y los matices tienen que medir lo que se ve en reposo, no la cinta.
 
 ## Futuro, a discutir
 
