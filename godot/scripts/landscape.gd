@@ -13,7 +13,7 @@ const MAX_LINES := 256 # De Grafito, aparte: no gastan una textura cada una
 const MASK_DETAIL := 0.5 # Resolución de las máscaras respecto a la pantalla
 const GRASS_DETAIL := 1.0 # Las briznas son finas
 
-var shapes: Array[LandShape] = [] ## De la más antigua, debajo, a la más reciente
+var shapes: Array[LandShape] = [] ## De la que está más al fondo a la de delante
 var sketch: LandShape ## La que se está dibujando
 
 var _canvas := Vector2.ONE # El tamaño de la obra: de él depende la geometría
@@ -23,7 +23,8 @@ var _papers: Array[int] = [0, 0]
 var _front := 0
 var _stages: Array[SubViewport] = [] # El paisaje pintado, con cada fondo
 var _masks := {} # LandShape -> SubViewport
-var _live := SubViewport.new() # La forma en curso, sola
+var _place := 0 # El sitio de la que se está dibujando
+var _live := SubViewport.new() # La forma en curso, sola: si va delante de todas. Si no, se pinta entre las demás (_is_among)
 var _live_mask := SubViewport.new()
 var _live_view := ColorRect.new()
 var _live_node := Node2D.new()
@@ -102,12 +103,12 @@ func fit(canvas: Vector2, view: Rect2, pixels: Vector2i) -> void:
 	_live_mask.size = (Vector2(pixels) * MASK_DETAIL).ceil()
 	_live_node.scale = Vector2(_live_mask.size) / view.size
 	_live_node.position = -view.position * _live_node.scale
-	if sketch != null:
-		_show_sketch()
 	for shape: LandShape in _masks.keys(): # También las borradas, que pueden volver
 		_make_mask(shape)
 	for slot in 2:
 		_undress(slot)
+	if sketch != null:
+		_show_sketch()
 	_repaint_in = 2
 
 
@@ -125,7 +126,7 @@ func update(both: bool) -> void:
 		if _due[slot]:
 			_due[slot] = false
 			_stages[slot].render_target_update_mode = SubViewport.UPDATE_ONCE
-			if slot == _front and sketch == null and _repaint_in < 0:
+			if slot == _front and (sketch == null or _is_among()) and _repaint_in < 0:
 				_live_shown = false # La forma terminada ya está en su sitio
 	if _repaint_in >= 0:
 		_repaint_in -= 1
@@ -137,13 +138,16 @@ func update(both: bool) -> void:
 # --- Dibujar -------------------------------------------------------------------------
 
 
-## False si no caben más. `copies`, dónde se repite (mirror.gd); `grain`, el azar de su aguada.
-func begin(tool: LandShape.Tool, color: int, nib: Brushes.Nib, pos: Vector2, pressure: float, copies: Array[Transform2D], grain := randf()) -> bool:
+## False si no caben más. `copies`, dónde se repite (mirror.gd); `grain`, el azar de su aguada. `sorted`: el cielo y las colinas
+## van detrás de lo demás (LandShape.DEPTHS); si no, encima de todo, como en las obras de antes.
+func begin(tool: LandShape.Tool, color: int, nib: Brushes.Nib, pos: Vector2, pressure: float, copies: Array[Transform2D], grain := randf(),
+		sorted := false) -> bool:
 	var line := tool == LandShape.Tool.GRAPHITE
 	if count(line) >= (MAX_LINES if line else MAX_SHAPES):
 		return false
 	sketch = new_shape(tool, color, nib, _canvas, copies)
 	sketch.seed_value = 50.0 * grain
+	_place = _place_for(tool) if sorted else shapes.size()
 	sketch.extend_to(pos, pressure)
 	_show_sketch()
 	return true
@@ -161,17 +165,36 @@ func finish() -> LandShape:
 	if shape == null:
 		return null
 	if not shape.is_long_enough():
-		_live_shown = false
+		_drop_sketch()
 		return null
 	if shape is GraphiteLine:
 		shape.close()
-	insert(shape, shapes.size())
+	insert(shape, _place)
 	return shape
 
 
 func cancel() -> void:
+	if sketch != null:
+		_drop_sketch()
+
+
+func _drop_sketch() -> void:
 	sketch = null
 	_live_shown = false
+	_repaint_in = maxi(_repaint_in, 0) # Si estaba entre las demás, hay que quitarla de ahí
+
+
+## Detrás de la primera que tenga que quedar delante. En una obra de antes, las suyas no se mueven.
+func _place_for(tool: LandShape.Tool) -> int:
+	for i in shapes.size():
+		if LandShape.DEPTHS[shapes[i].tool] > LandShape.DEPTHS[tool]:
+			return i
+	return shapes.size()
+
+
+## La que se está dibujando tiene otras delante: hay que pintarlas todas cada vez que crece.
+func _is_among() -> bool:
+	return sketch != null and _place < shapes.size()
 
 
 # --- Quitar y devolver -----------------------------------------------------------------
@@ -242,6 +265,16 @@ func show_only(line: GraphiteLine, left: PackedByteArray) -> void:
 
 
 func _show_sketch() -> void:
+	if _is_among():
+		_live_node.queue_redraw()
+		_live_mask.render_target_update_mode = SubViewport.UPDATE_ONCE # Va dentro de `_live`: se pinta antes que los dos paisajes
+		if not _views[_front].has(sketch):
+			_repaint_in = maxi(_repaint_in, 0)
+			return
+		_dress_view(_views[_front][sketch], sketch, _papers[_front], _live_mask.get_texture(), _view)
+		if not _due[_front]: # Recién puesta en su sitio, espera un fotograma (_rebuild)
+			_stages[_front].render_target_update_mode = SubViewport.UPDATE_ONCE
+		return
 	_live_shown = true
 	_live_line.visible = sketch is GraphiteLine
 	_live_view.visible = not _live_line.visible
@@ -277,14 +310,19 @@ func _make_mask(shape: LandShape) -> void:
 func _rebuild(slot: int, seen := true) -> void:
 	var stage := _stages[slot]
 	var views := _views[slot]
+	var stack: Array[LandShape] = shapes.duplicate()
+	if slot == _front and _is_among():
+		stack.insert(_place, sketch)
 	var here := {}
-	for shape in shapes:
+	for shape in stack:
 		here[shape] = true
 	for shape: LandShape in views.keys():
 		if not here.has(shape):
 			_drop_view(slot, shape)
-	for i in shapes.size():
-		var shape := shapes[i]
+	for i in stack.size():
+		var shape := stack[i]
+		if views.has(shape) and shape != sketch and views[shape].material.get_shader_parameter("mask") == _live_mask.get_texture():
+			_drop_view(slot, shape) # Se acaba de terminar: ya tiene su propia máscara
 		if not views.has(shape): # Una vez vestida, ya no cambia: solo su malla o su sitio
 			var view: CanvasItem = Node2D.new() if shape is GraphiteLine else ColorRect.new()
 			view.material = _new_material(shape is GraphiteLine)
@@ -294,7 +332,8 @@ func _rebuild(slot: int, seen := true) -> void:
 				_dress_line(view, shape, _papers[slot])
 				view.draw.connect(_draw_line.bind(view, shape))
 			else:
-				_dress_view(view, shape, _papers[slot], _masks[shape].get_texture(), shape.area(_view))
+				var is_sketch: bool = shape == sketch
+				_dress_view(view, shape, _papers[slot], (_live_mask if is_sketch else _masks[shape]).get_texture(), _view if is_sketch else shape.area(_view))
 		if views[shape].get_index() != i:
 			stage.move_child(views[shape], i)
 	_due[slot] = _due[slot] or seen

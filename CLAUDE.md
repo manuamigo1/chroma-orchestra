@@ -482,8 +482,10 @@ Dos reglas fijas: el gesto se graba a 30 Hz, nunca por fotograma, y un arco pint
 - **Tests:** grupo `vuelta`, con ventana también el dibujo, `audio_bridge_check.gd` y `video_check.gd`, cuya pieza lleva un arco.
 - **No tocar sin pedirlo:** la vuelta, el contraste de la tinta húmeda y la curva de presión están validados con la Wacom.
 
-## Slice 19c, primera mitad completada («Bucle de los arcos»), aprobada de oído y probada con la Wacom
-Los arcos y las gotas sueltas vuelven cada 1, 2 o 4 compases. Donde contradiga al 19a, 19b o 20a (vuelven con su sección, solo en la suya), vale esto. Falta la segunda mitad, el orden del paisaje.
+## Slice 19c, completado («Bucle de los arcos y orden del paisaje»), aprobado de oído y probado con la Wacom
+
+### Bucle de los arcos
+Los arcos y las gotas sueltas vuelven cada 1, 2 o 4 compases. Donde contradiga al 19a, 19b o 20a (vuelven con su sección, solo en la suya), vale esto.
 - **Ciclo (`BowCycle` en `bow.h`):** el menor de 4, 8, 16… beats en el que cabe el gesto, en A y en B, en el punto del compás en el que se tocó. Un arco puede pasarse 0,25 beats (`kBowOverrun`) y esa cola se suelta; las gotas, nada. La rejilla empieza con cada vuelta de la pieza o, si el ciclo no cabe, cada varias.
 - **La misma cuenta en Godot (`Bow.since_start()`):** si cambia una, cambian las dos. `get_section_place()` da `{section, beat, piece}`; `piece` es `[beats de la escena, lo que dura la pieza, dónde empieza la A, dónde la B]` y sustituye a `passes`.
 - **`beat` cuenta desde la primera vez que empezó su sección** y puede pasar de lo que dura: así un gesto de más de 4 compases vuelve donde se tocó, también si fue en la segunda A. `FORMAT` no cambia.
@@ -494,6 +496,15 @@ Los arcos y las gotas sueltas vuelven cada 1, 2 o 4 compases. Donde contradiga a
 - **En los tests,** los renders del 19a y del 20a tocan cada trazo una sola vez (`play_once`).
 - **Tests:** `arcos`, `mano`, `pulso` y `slice19c` de `dsp_test` (el último escribe el render), `vuelta` del lienzo, `audio_bridge_check.gd` y `video_check.gd`.
 - **No tocar sin pedirlo:** el bucle de los arcos y cómo se seca una vuelta mientras empieza la siguiente están validados con la Wacom.
+
+### Orden del paisaje
+Solo Godot. El cielo y las colinas quedan detrás, se pinten cuando se pinten. Donde contradiga a los Slices 10 y 16b (cada forma, encima de las anteriores), vale esto.
+- **Orden (`DEPTHS` en `land_shape.gd`):** fondo, cielo, colinas y, por orden de creación, mancha, hierba, silueta y Grafito; encima, los trazos. La forma entra ya en su sitio de `Landscape.shapes`, detrás de la primera que tenga que quedar delante, y de esa lista salen la miniatura, «Volver a ver» y el vídeo.
+- **La marca (`sorted`, en la toma):** la pone solo `main_canvas.gd`. Sin ella, `begin_shape()` deja la forma encima de todo: así se repiten las obras de antes y se pinta «La gran ola», con su bruma sobre el Fuji. Lo nuevo que se pinte en una de ellas se coloca sin mover lo que había. `FORMAT` y `DRAWING_VERSION` no cambian, y la ola no se rehace.
+- **Mientras se dibuja (`_is_among()` en `landscape.gd`):** si tiene otras delante, la forma en curso va entre ellas, con la máscara en vivo, y se repinta el paisaje entero cada vez que crece. Si va delante de todas, como siempre: sola y aparte.
+- **Coste en el PC:** dibujar una colina detrás de 63 formas y 256 líneas, 0,9 ms de GPU por fotograma (2,4 el peor); delante, 0,2. La CPU no cambia. Se mide con `--only=coste`.
+- **Tests:** `paisaje` (con ventana, también la forma en curso) y `ola`; la pieza de `cinta`, `obras`, `repeticion` y `rehacer` lleva una colina pintada al final.
+- **No tocar sin pedirlo:** el orden y cómo se ve la forma en curso están validados con la Wacom.
 
 ## Slice 20a, escrito («Pulsar»: motor y puente), pendiente de aprobar de oído y con la Wacom
 El lápiz pulsa cuerdas de arpa o celesta: cada toque es una nota y, al arrastrar, suena cada una que cruza. El lienzo es el 20b, y verlas volver, el 20c. En el código, *pluck*.
@@ -513,7 +524,7 @@ El lápiz pulsa cuerdas de arpa o celesta: cada toque es una nota y, al arrastra
 
 ## Próximos slices
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 19c, segunda mitad, el orden del paisaje:** es lo siguiente. Con el diseño aprobado, sin empezar.
+- **Slice 19d, apagar y encender trazos:** es lo siguiente, antes del 20b. Con el diseño aprobado, sin empezar.
 - **Slice 20, «Dibujar la melodía», con el diseño aprobado:** gotas sueltas de arpa y celesta. Cada toque es una nota y, al arrastrar, suena cada cuerda que se cruza. Quedan dos cortes: 20b (lienzo y obra; el ciclo de las gotas pasa a ser de 4 compases como poco) y 20c (la vuelta).
 - **A discutir, sin decidir:** dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

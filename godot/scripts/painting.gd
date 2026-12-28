@@ -434,14 +434,18 @@ func _sound_drawing() -> void:
 	changed.emit()
 
 
-## Empieza una forma del paisaje. False si no caben más.
+## Empieza una forma del paisaje. False si no caben más. `sorted`: con el cielo y las colinas detrás de lo demás. Las tomas de
+## antes no lo llevan, y tampoco «La gran ola», con su bruma sobre el Fuji: ahí cada forma va encima de las anteriores.
 func begin_shape(tool: LandShape.Tool, color: int, nib: Brushes.Nib, fold: int, pos: Vector2, pressure: float, grain := randf(),
-		center := 0.5 * canvas) -> bool:
+		center := 0.5 * canvas, sorted := false) -> bool:
 	var blank := is_blank()
-	if not landscape.begin(tool, color, nib, pos, pressure, Mirror.copies(fold, center), grain):
+	if not landscape.begin(tool, color, nib, pos, pressure, Mirror.copies(fold, center), grain, sorted):
 		return false
 	if tape != null:
-		tape.begin(Tape.Kind.SHAPE, blank, {tool = tool, color = color, nib = nib, fold = fold, grain = grain, center = center})
+		var settings := {tool = tool, color = color, nib = nib, fold = fold, grain = grain, center = center}
+		if sorted:
+			settings.sorted = true
+		tape.begin(Tape.Kind.SHAPE, blank, settings)
 		tape.sample(pos, pressure)
 	return true
 

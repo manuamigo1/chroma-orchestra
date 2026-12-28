@@ -721,7 +721,7 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		if began and _active_mode() == Mode.PAINT:
 			var touch := _touch if Brushes.can_bow(_brush) else Brushes.Touch.LOOP
 			_bow_pressure = sample.pressure
-			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, pos, sample.pressure) if _on_land
+			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, pos, sample.pressure, randf(), 0.5 * _painting.canvas, true) if _on_land
 					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, pos, sample.pressure, randf(),
 							0.5 * _painting.canvas, touch == Brushes.Touch.LOOP and Brushes.role_of(_brush, _pigments[_brush]) in _cued, touch)):
 				_toolbar.flash_count()

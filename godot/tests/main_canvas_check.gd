@@ -116,6 +116,7 @@ func _initialize() -> void:
 		await _check_mirror_touch()
 		await _check_mirror()
 	if "coste" in _only: # Solo si se pide: es una medida, no una comprobación
+		await _measure_land()
 		await _measure_mirror()
 	if _runs("escenas"):
 		_check_library()
@@ -150,8 +151,11 @@ func _initialize() -> void:
 		await _check_land()
 		await _check_land_eraser()
 		await _check_clear()
+		await _check_land_depths()
+		await _check_old_land()
 		if DisplayServer.get_name() != "headless":
 			await _check_land_order()
+			await _check_land_sketch()
 	if _runs("grafito"):
 		await _check_graphite()
 		await _check_graphite_eraser()
@@ -3585,6 +3589,199 @@ func _check_land_order() -> void:
 	await _start_blank()
 
 
+## Una forma a golpe de obra. Sin `sorted`, encima de todo, como en las de antes.
+func _shape(tool: LandShape.Tool, from: Vector2, to: Vector2, sorted: bool, finish := true) -> void:
+	_painting().begin_shape(tool, LandShape.NATURAL_COLOR[tool], Brushes.Nib.NORMAL, 1, from, 0.6, 0.3, 0.5 * _painting().canvas, sorted)
+	for i in range(1, 41):
+		_painting().extend_to(from.lerp(to, i / 40.0) + Vector2(0, 30 * sin(i * 0.15)), 0.6)
+	if finish:
+		_painting().finish_drawing()
+
+
+func _land_tools(painting := _painting()) -> Array:
+	return painting.landscape.shapes.map(func(shape: LandShape) -> int: return shape.tool)
+
+
+## Se pinte cuando se pinte, el cielo queda detrás de todo y las colinas, detrás de lo demás.
+func _check_land_depths() -> void:
+	const T := LandShape.Tool
+	await _start_blank()
+	_canvas._set_land(true)
+	for tool: int in [T.FIGURE, T.GRAPHITE, T.HILL, T.GRASS, T.SKY, T.BLOT, T.HILL, T.SKY]:
+		_canvas._tool = tool
+		var i := _painting().landscape.shapes.size()
+		_line(Vector2(120, 250 + 20 * i), Vector2(1000, 330 + 20 * i), 0.6)
+	var land: CanvasBackground.Landscape = _painting().landscape
+	_check(_land_tools() == [T.SKY, T.SKY, T.HILL, T.HILL, T.FIGURE, T.GRAPHITE, T.GRASS, T.BLOT], "El cielo va detras, delante las colinas y despues lo demas, por orden de creacion (%s)" % [_land_tools()])
+	_check(land.shapes[0].points[0].y < land.shapes[1].points[0].y and land.shapes[2].points[0].y < land.shapes[3].points[0].y, "  tambien entre dos cielos o dos colinas")
+	var order := land.shapes.duplicate()
+	_check(_canvas.tape.takes.all(func(take: Tape.Take) -> bool: return take.kind != Tape.Kind.SHAPE or take.settings.get("sorted", false)), "  y cada toma lo dice")
+	_button(Vector2(300, 300), true) # Otra colina, que se deja a medias
+	_canvas._tool = T.HILL
+	_canvas.undo()
+	_button(Vector2(300, 300), false)
+	_check(land.shapes == order and land.sketch == null, "Dejar una a medias no mueve a las demas")
+	await _down_and_up("Paisaje ordenado")
+	_check(land.shapes == order, "  cada una en su sitio")
+	await _click(_ui("EraseButton"))
+	_tap(Vector2(560, 540)) # Solo hay colinas
+	var left := land.shapes.duplicate()
+	_canvas.undo()
+	_check(left.size() == 7 and land.shapes == order, "La goma se lleva una de en medio, y Deshacer la devuelve ahi")
+	await _click(_ui("EraseButton"))
+	var made := _look_of(_painting(), false)
+	_check(_same_look(made, _replay(_canvas.tape.reel({0: 64.0}))[-1]), "Volver a verla da el mismo orden")
+	await _check_land_saved("  y al abrirla")
+	await _start_blank()
+
+
+## Guardada y abierta: el mismo orden, en el lienzo y al repetir su cinta.
+func _check_land_saved(label: String) -> void:
+	var made := _final_look()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	_keeper()._kept = -1 # Ya estaba pintada
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	_canvas.wipe()
+	var opened: bool = _canvas.open_work(path) and _same_look(made, _final_look())
+	var replayed: Array = _replay(_canvas.tape.reel({0: 64.0}))[-1]
+	replayed[1] = 0
+	_check(opened and _same_look(made, replayed) and (WorkFile.read(path) as WorkFile).head.format == 2, label + ", tambien repetida, sin cambiar de formato")
+	_keeper().folder = ""
+	_remove_works()
+
+
+## Una obra de antes conserva su orden, y lo que se pinte ahora encima se coloca sin moverla.
+func _check_old_land() -> void:
+	const T := LandShape.Tool
+	await _start_blank()
+	for tool: int in [T.HILL, T.FIGURE, T.SKY, T.HILL]:
+		_shape(tool, Vector2(150, 300), Vector2(1000, 320), false)
+	var land: CanvasBackground.Landscape = _painting().landscape
+	var old := land.shapes.duplicate()
+	_check(_land_tools() == [T.HILL, T.FIGURE, T.SKY, T.HILL], "Sin la marca, cada forma va encima de las anteriores")
+	_check(not _canvas.tape.takes.any(func(take: Tape.Take) -> bool: return take.settings.has("sorted")), "  y la toma es la de siempre")
+	await _check_land_saved("  y se guarda y se abre asi")
+	old = land.shapes.duplicate()
+	_canvas._set_land(true)
+	for tool: int in [T.SKY, T.HILL, T.BLOT]:
+		_canvas._tool = tool
+		_line(Vector2(200, 400), Vector2(900, 420), 0.6)
+	_check(_land_tools() == [T.SKY, T.HILL, T.HILL, T.FIGURE, T.SKY, T.HILL, T.BLOT], "Lo nuevo se coloca detras o delante (%s)" % [_land_tools()])
+	_check(land.shapes.filter(func(shape: LandShape) -> bool: return shape in old) == old, "  sin mover lo que ya habia")
+	await _check_land_saved("  y se guarda y se abre asi")
+	_canvas._tool = T.BLOT
+	await _start_blank()
+
+
+## Con ventana: una colina se ve en su sitio desde que se empieza, y al soltarla no cambia nada.
+func _check_land_sketch() -> void:
+	for paper: int in [Papers.SHEET, Papers.STARS]:
+		var title := "noche" if Papers.at(paper).night else "papel"
+		await _start_blank()
+		_painting().background.show_paper(paper, 0, Vector2.ZERO, true)
+		var land: CanvasBackground.Landscape = _painting().landscape
+		var corners: Array[Vector2] = [Vector2(400, 250), Vector2(700, 250), Vector2(700, 550), Vector2(400, 550), Vector2(400, 250)]
+		_painting().begin_shape(LandShape.Tool.FIGURE, 3, Brushes.Nib.NORMAL, 1, corners[0], 0.5, 0.3, 0.5 * _painting().canvas, true)
+		for i in 4:
+			for k in 20:
+				_painting().extend_to(corners[i].lerp(corners[i + 1], (k + 1) / 20.0), 0.5)
+		_painting().finish_drawing()
+		await _frames(6)
+		await RenderingServer.frame_post_draw
+		var alone := land.texture(true).get_image()
+		_shape(LandShape.Tool.HILL, Vector2(100, 350), Vector2(1050, 380), true, false)
+		_check(land._is_among() and land.sketch != null, "La colina en curso va detras de la silueta (%s)" % title)
+		await _frames(6)
+		await RenderingServer.frame_post_draw
+		var during := land.texture(true).get_image()
+		await _shot("63_colina_en_curso_" + title)
+		var through := _land_gap(alone, during, Rect2i(430, 280, 240, 240)).x # La silueta es aguada: algo se transparenta
+		_check(through > 0.0 and through < 0.1 and during.get_pixel(200, 560).a > 0.5 and alone.get_pixel(200, 560).a == 0.0 and not land.is_live(),
+				"  se ve mientras se dibuja, y la silueta sigue delante (%.3f)" % through)
+		_painting().finish_drawing()
+		var worst := Vector2.ZERO
+		var settled: Image
+		for i in 6: # Ni un fotograma sin ella. Con su propia máscara, el contorno se mueve menos de un píxel, como siempre
+			await _frames(1)
+			await RenderingServer.frame_post_draw
+			settled = land.texture(true).get_image()
+			worst = worst.max(_land_gap(during, settled, Rect2i(0, 0, SIZE.x, SIZE.y)))
+		_check(worst.x < 0.2 and worst.y < 0.005, "  y al soltarla no parpadea ni cambia de sitio (%.3f, en el %.2f %%)" % [worst.x, 100.0 * worst.y])
+		_shape(LandShape.Tool.SKY, Vector2(150, 200), Vector2(1000, 220), true, false)
+		await _frames(3)
+		_painting().cancel_drawing()
+		await _frames(6)
+		await RenderingServer.frame_post_draw
+		_check(_land_gap(settled, land.texture(true).get_image(), Rect2i(0, 0, SIZE.x, SIZE.y)).x == 0.0, "  y un cielo que se deja a medias no deja rastro")
+	await _start_blank()
+
+
+## Entre dos paisajes, por casillas de 8 px: la mayor diferencia media y qué parte de ellas cambia a la vista.
+func _land_gap(a: Image, b: Image, box: Rect2i) -> Vector2:
+	var worst := 0.0
+	var seen := 0
+	var all := 0
+	for y in range(box.position.y, box.end.y - 7, 8):
+		for x in range(box.position.x, box.end.x - 7, 8):
+			var d := Vector4.ZERO
+			for i in 16:
+				var p := a.get_pixel(x + 2 * (i % 4), y + 2 * (i / 4))
+				var q := b.get_pixel(x + 2 * (i % 4), y + 2 * (i / 4))
+				d += Vector4(p.r - q.r, p.g - q.g, p.b - q.b, p.a - q.a) / 16.0
+			var gap := d.abs()[d.abs().max_axis_index()]
+			worst = maxf(worst, gap)
+			seen += int(gap > 0.05)
+			all += 1
+	return Vector2(worst, seen / float(all))
+
+
+## Lo que cuesta dibujar una colina con el paisaje lleno: detrás de todo, que obliga a repintarlo, y delante, como antes.
+func _measure_land() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for load: Array in [[8, 20], [63, 256]]:
+		await _start_blank()
+		_painting().background.show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
+		for i in int(load[0]):
+			_shape(i % 5, Vector2(60 + 9 * i, 120 + 5 * i), Vector2(600 + 8 * i, 160 + 6 * i), true)
+		for i in int(load[1]):
+			_shape(LandShape.Tool.GRAPHITE, Vector2(40 + 3 * i, 100 + i), Vector2(300 + 3 * i, 200 + i), true)
+		await _frames(20)
+		var land: CanvasBackground.Landscape = _painting().landscape
+		var stages: Array[RID] = [land._stages[0].get_viewport_rid(), land._stages[1].get_viewport_rid(), land._live.get_viewport_rid(), land._live_mask.get_viewport_rid()]
+		for stage in stages:
+			RenderingServer.viewport_set_measure_render_time(stage, true)
+		for sorted: bool in [false, true]:
+			_painting().begin_shape(LandShape.Tool.HILL, 2, Brushes.Nib.NORMAL, 1, Vector2(30, 300), 0.6, 0.3, 0.5 * _painting().canvas, sorted)
+			await _frames(5)
+			var gpu: Array[float] = []
+			var cpu: Array[float] = []
+			var whole: Array[float] = []
+			var last := Time.get_ticks_usec()
+			for i in 150:
+				var began := Time.get_ticks_usec()
+				_painting().extend_to(Vector2(30 + 7.2 * i, 300 + 60 * sin(i * 0.1)), 0.6)
+				cpu.append((Time.get_ticks_usec() - began) * 0.001)
+				await _frames(1)
+				whole.append((Time.get_ticks_usec() - last) * 0.001)
+				last = Time.get_ticks_usec()
+				var spent := 0.0
+				for stage: RID in stages.slice(2) + [stages[land._front]] if sorted else stages.slice(2):
+					spent += RenderingServer.viewport_get_measured_render_time_gpu(stage)
+				gpu.append(spent)
+			_painting().cancel_drawing()
+			for list: Array[float] in [gpu, cpu, whole]:
+				list.sort()
+			print("       %d formas y %d lineas, una colina %s: GPU %.2f ms (peor %.2f), alargarla %.2f ms de CPU, fotograma entero %.2f (peor %.2f)" % [
+					load[0], load[1], "detras" if sorted else "delante", gpu[75], gpu[-1], cpu[75], whole[75], whole[-1]])
+			await _frames(5)
+	await _start_blank()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+
+
 func _check_land() -> void:
 	_canvas.clear()
 	await _seconds(0.3)
@@ -3598,9 +3795,9 @@ func _check_land() -> void:
 		await _click(_ui("Tools").get_child(tool))
 		_line(Vector2(120 + 160 * tool, 200), Vector2(300 + 160 * tool, 320 if tool == LandShape.Tool.FIGURE else 220), 0.6)
 	var land: CanvasBackground.Landscape = _painting().landscape
-	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.tool) == [0, 1, 2, 3, 4] and _ui("CountLabel").text == "5 formas",
+	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.tool) == [1, 2, 0, 3, 4] and _ui("CountLabel").text == "5 formas",
 			"Las cinco herramientas dejan su forma")
-	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.color) == LandShape.NATURAL_COLOR.slice(0, 5), "  cada una con su color natural")
+	_check(land.shapes.map(func(shape: LandShape) -> int: return shape.color) == [1, 2, 0, 3, 4].map(func(tool: int) -> int: return LandShape.NATURAL_COLOR[tool]), "  cada una con su color natural")
 	_check(_calls() == before and _painting().strokes.is_empty(), "  y al motor no le llega nada: ni la musica se pone en marcha")
 	await _click(_ui("Tools").get_child(LandShape.Tool.HILL))
 	_line(Vector2(500, 300), Vector2(510, 300), 0.6)
@@ -3843,8 +4040,7 @@ func _check_graphite_catch() -> void:
 	var land: CanvasBackground.Landscape = _painting().landscape
 	await _click(_ui("Tools").get_child(LandShape.Tool.GRAPHITE))
 	_line(Vector2(700, 480), Vector2(900, 480), 0.6) # Quedará debajo
-	await _click(_ui("Tools").get_child(LandShape.Tool.HILL))
-	_line(Vector2(150, 300), Vector2(1000, 300), 0.6)
+	_shape(LandShape.Tool.HILL, Vector2(150, 300), Vector2(1000, 300), false) # Como en una obra de antes
 	await _click(_ui("Tools").get_child(LandShape.Tool.GRAPHITE))
 	_line(Vector2(250, 420), Vector2(600, 420), 0.5)
 	var hill := land.shapes[1]
@@ -5187,6 +5383,9 @@ func _paint_a_piece() -> void:
 	_canvas._fold = 2
 	await draw.call(Vector2(150, 330), Vector2(500, 360), 0.7)
 	_canvas._fold = 1
+	_canvas._tool = LandShape.Tool.HILL # Por detrás de lo anterior
+	await draw.call(Vector2(60, 470), Vector2(1050, 440), 0.6)
+	_canvas._tool = LandShape.Tool.GRAPHITE
 	_canvas._graphite_nib = Brushes.Nib.NORMAL
 	await draw.call(Vector2(700, 90), Vector2(860, 60), 0.4)
 	await _click(_ui("EraseButton"))
@@ -6647,6 +6846,12 @@ func _check_wave_painted() -> void:
 	var inks := func(takes: Array) -> Array: return takes.filter(func(take: Tape.Take) -> bool: return take.has_ink()).map(func(take: Tape.Take) -> Array: return [take.points, take.pressures])
 	_check(inks.call(Work.takes_of(shipped, [piece.id], {piece.id: SceneLibrary.wearing(GreatWave.BIOME, [])})) == inks.call(tape.takes),
 			"La que trae la app es esta misma: si no, hay que rehacerla (great_wave_make.gd --install)")
+	const FUJI_AND_MIST := [LandShape.Tool.HILL, LandShape.Tool.SKY]
+	var painted := tape.takes.filter(func(take: Tape.Take) -> bool: return take.kind == Tape.Kind.SHAPE).map(func(take: Tape.Take) -> int: return take.settings.tool)
+	var kept: Array = shipped.state.shapes.map(func(shape: Dictionary) -> int: return shape.tool)
+	_check(kept == painted and _land_tools(paintings[0]) == painted and _land_tools(paintings[1]) == painted and kept.rfind(FUJI_AND_MIST[1]) > kept.find(FUJI_AND_MIST[0]),
+			"  con cada forma encima de las anteriores: la bruma, sobre el Fuji (%s)" % [kept])
+	_check(not (shipped.takes + tape.takes).any(func(take: Variant) -> bool: return take.settings.has("sorted")), "  porque ninguna toma lleva la marca de las nuevas")
 	var levels := paintings[1].levels
 	_check(is_equal_approx(levels[4], GreatWave.LATER[-1][2]) and levels[4] < GreatWave.LEVELS[4] and levels[2] == GreatWave.LEVELS[2], "La celesta baja en su segunda entrada, tambien repetida")
 	var looks := paintings.map(func(painting: Painting) -> Array: return _look_of(painting, false))

@@ -19,7 +19,8 @@ extends RefCounted
 ## salta. Se cambia FORMAT cuando una versión anterior ya no sepa leer lo escrito; añadir datos o bloques no lo exige.
 ##
 ## Formato 2: la punta de cada trazo (`nib`) y el Grafito del paisaje. En los de formato 1, toda punta es la normal. `free`, en un
-## trazo, es opcional: solo está si es verdad (MusicalStroke.is_free). También `room`, en trazos y formas: lo pintado en los márgenes.
+## trazo, es opcional: solo está si es verdad (MusicalStroke.is_free). También `room`, en trazos y formas: lo pintado en los márgenes. Y
+## `sorted`, en la toma de una forma: se puso con el cielo y las colinas detrás (LandShape.DEPTHS). Sin él, encima de las anteriores.
 ##
 ## Formato 3: solo en las obras con trazos de arco, también si ya están borrados. `bow`, en el trazo y en su toma, es su gesto
 ## (bow.gd), y en una capa dice que es la suya. Las demás se siguen escribiendo en el 2.

@@ -285,7 +285,7 @@ func _play(painting: Painting, take: Tape.Take, what: Step, i: int, hurry: bool)
 				painting.begin_stroke(with.brush, with.pigment, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center, with.get("free", false),
 						with.get("touch", Brushes.Touch.LOOP), with.get("bow", {}))
 			else:
-				painting.begin_shape(with.tool, with.color, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center)
+				painting.begin_shape(with.tool, with.color, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center, with.get("sorted", false))
 		Tape.Kind.ERASE:
 			if what == Step.CLOSE:
 				painting.end_erase()

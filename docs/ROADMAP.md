@@ -10,28 +10,9 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-### Slice 19c — Bucle de los arcos y orden del paisaje
-
-**Diseño aprobado (2026-12-28).** Va antes del 20b, en dos commits. El bucle está completado, aprobado de oído y probado con la Wacom. Lo siguiente es el orden del paisaje, sin empezar.
-
-**Bucle de 1, 2 o 4 compases, para arcos y gotas sueltas:**
-- **Ciclo:** el menor de 4, 8 o 16 beats en el que cabe el gesto; si dura más, 8, 16… compases, entero. Se deduce del beat de su último punto: `FORMAT` no sube.
-- **Margen:** en los arcos, 0,25 beats de más no pasan al ciclo siguiente, y esa cola se suelta al volver a empezar. En las gotas no hay margen: se perdería la última nota.
-- **Dónde:** en el punto del compás en el que se tocó, a su velocidad y con silencio el resto, en A y en B, con el acorde vigente. La rejilla empieza con cada vuelta de la pieza; si el ciclo no cabe en una, con las que hagan falta. En el Chopin (26 compases) se reajusta en cada vuelta.
-- **`lifted`:** calla solo la pasada en la que se tocó. Si el gesto se ha pasado un poco del ciclo, la siguiente ya ha empezado y entra en rampa.
-- **La vuelta:** `Bow.since_start()` y `Engine::follow_bows()` hacen la misma cuenta. La tinta tarda 2,6 beats en secarse, así que el shader conoce dos pasadas: la de ahora y la anterior, que sigue secándose. No cambian el contraste, la curva de presión ni el timbre.
-- **Lo ya pintado:** los arcos guardados suenan también con la regla nueva. Coinciden más a la vez, y el límite sigue siendo de 6. Sin arcos, idéntico bit a bit; `kSoundVersion` no cambia.
-
-**Orden del paisaje:** fondo → cielo → colinas → mancha, hierba, silueta y Grafito, por orden de creación → trazos.
-- La forma se inserta ya en su sitio de `Landscape.shapes`, que usan también la miniatura, «Volver a ver» y el vídeo. Mientras se dibuja se ve también en su sitio; hay que medir lo que cuesta.
-- **Obras anteriores:** conservan su orden. Una marca en las tomas nuevas distingue unas de otras al repetir la cinta: la bruma de «La gran ola» va pintada sobre el Fuji y tiene que seguir ahí. `DRAWING_VERSION` no sube.
-- **Lo que se pierde:** una colina ya no tapa una silueta, una mancha ni un boceto a Grafito.
-
-**Tests:** `arcos`, `pulso`, `vuelta`, `paisaje` y `ola`, y un render nuevo para aprobar de oído.
-
 ### Slice 19d — Apagar y encender trazos
 
-**Diseño aprobado (2026-12-28), sin empezar.** Detrás del 19c y antes del 20b.
+**Diseño aprobado (2026-12-28), sin empezar.** Es lo siguiente, antes del 20b.
 
 - **Gesto:** un toque corto y quieto en Deformar (menos de 0,25 s y 8 px), con su botón o con Espacio, o un clic corto del botón derecho o lateral. Mantenerlo sigue deformando. La barra no crece.
 - **En el motor:** una marca propia, por la cola, aparte de la máscara de la goma: a 0, esa máscara libera la capa o el sitio. El bucle se cierra como en un hueco y vuelve en rampa; el arco suelta su voz y conserva su sitio; la gota deja de pulsar y lo que resuena se apaga solo.

@@ -9,6 +9,8 @@ enum Tool { BLOT, SKY, HILL, GRASS, FIGURE, GRAPHITE } # Van en los archivos: no
 const TITLES: Array[String] = ["Mancha", "Cielo", "Colina", "Hierba", "Silueta", "Grafito"]
 const NATURAL_COLOR: Array[int] = [5, 5, 6, 7, 8, 3] # El de la caja que le va de entrada: uno de los del fondo
 
+const DEPTHS: Array[int] = [2, 0, 1, 2, 2, 2] # Detrás, el cielo; delante de él, las colinas; y las demás, por orden de creación
+
 const MIN_STEP := 4.0 # px entre dos puntos
 const CLOSED_STEP := 6.0 # Lo mismo en las formas que se rellenan
 const MIN_LENGTH := 40.0 # Menos es un roce, salvo en mancha y cielo
