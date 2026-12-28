@@ -25,18 +25,6 @@ float worth(const BowPoint& before, const BowPoint& point, const BowPoint& after
     return away * (after.beat - before.beat);
 }
 
-Colour bow_colour(const Chord& chord, Tone tone, Instrument instrument) noexcept {
-    const Tone asked = tone == Tone::Natural ? home_tone(instrument) : tone;
-    if (asked != Tone::Light) return colour_of(chord, asked);
-    Colour colour = colour_of(chord, Tone::Natural);
-    if (chord.tone_count == 3 && (has_interval(chord, 3) || has_interval(chord, 4))) {
-        for (const int interval : chord.scale) { // La novena menor chocaría
-            if (interval == 2 || interval >= 10) colour.notes |= 1u << interval;
-        }
-    }
-    return colour;
-}
-
 } // namespace
 
 std::size_t BowStroke::add(const BowPoint& point) noexcept {
@@ -73,7 +61,7 @@ bool BowStroke::is_open(double beat) const noexcept {
     return (phase_mask >> bit) & 1u;
 }
 
-bool limit_bow(BowStroke& stroke) noexcept {
+bool limit_bow(BowStroke& stroke, bool tap) noexcept {
     if (!(stroke.start_beat >= 0.0) || !std::isfinite(stroke.start_beat)) return false;
     const std::size_t given = std::min<std::size_t>(stroke.count, BowStroke::kMaxPoints);
     std::uint32_t kept = 0;
@@ -87,7 +75,7 @@ bool limit_bow(BowStroke& stroke) noexcept {
     }
     stroke.count = kept;
     stroke.section = std::clamp(stroke.section, 0, static_cast<int>(HarmonyEngine::kMaxSections) - 1);
-    return stroke.length() > 0.0 && stroke.phase_mask != 0;
+    return (tap ? kept > 0 : stroke.length() > 0.0) && stroke.phase_mask != 0;
 }
 
 bool bow_allows(const Chord& chord, Tone tone, Instrument instrument, int midi) noexcept {

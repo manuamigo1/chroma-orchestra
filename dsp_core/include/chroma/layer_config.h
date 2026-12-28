@@ -7,6 +7,7 @@
 #include "chroma/gesture.h"
 #include "chroma/instrument_voice.h"
 #include "chroma/midi_pattern.h"
+#include "chroma/pluck.h"
 
 namespace chroma {
 
@@ -20,13 +21,17 @@ struct LayerConfig {
     LayerGesture gesture;    // Solo lo interpretan las capas que respiran (breath.h)
     // Los 32 tramos del ciclo de la capa, del bit 0 en adelante. En un tramo a 0 la capa calla.
     std::uint32_t phase_mask = 0xFFFFFFFFu;
-    // Capa de arco (bow.h): solo suena lo que se frota en ella. Ni patrón, ni gesto, ni máscara: eso lo lleva cada trazo.
+    // Capa de lo que se toca a mano: solo suena lo que se frota (bow.h) o se pulsa (pluck.h) en ella, según el instrumento. Ni
+    // patrón, ni gesto, ni máscara: eso lo lleva cada trazo.
     bool bowed = false;
 };
 
+// ¿Es de gotas sueltas?
+constexpr bool plucks(const LayerConfig& config) noexcept { return config.bowed && can_pluck(config.instrument); }
+
 // ¿Tiene algo que tocar? Lo que no, lo rechaza el motor.
 inline bool is_playable(const LayerConfig& config) noexcept {
-    return config.max_polyphony >= 1 && (config.bowed ? can_bow(config.instrument) : config.pattern.size() > 0);
+    return config.max_polyphony >= 1 && (config.bowed ? can_bow(config.instrument) || can_pluck(config.instrument) : config.pattern.size() > 0);
 }
 
 } // namespace chroma

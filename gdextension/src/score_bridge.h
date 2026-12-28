@@ -33,6 +33,7 @@ public:
     // Trazos de arco. Lo que se frota a mano se escribe entero cuando llega su gesto con set_bow(), desde el instante en el que
     // se apoyó; por eso la mano no dice nada aquí. Un trazo que se descarta no se oye.
     bool add_bow_layer(int layer_id, int role);
+    bool add_pluck_layer(int layer_id, int role); // De gotas sueltas, con las mismas órdenes
     void lower_bow(int slot, int layer_id, int tone, float height, float pressure, float pan);
     void move_bow(float, float, float) {}
     void lift_bow() {}

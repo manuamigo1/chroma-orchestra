@@ -24,6 +24,7 @@
 #include "chroma/mod_delay.h"
 #include "chroma/modulation.h"
 #include "chroma/onset_grain.h"
+#include "chroma/pluck.h"
 #include "chroma/room.h"
 #include "chroma/scene.h"
 #include "chroma/send_fx.h"
@@ -96,9 +97,18 @@ public:
     void clear_bow(std::size_t slot) noexcept; // Suelta la cuerda
     // El lápiz toca la cuerda y, hasta lift_bow(), manda bow_hand(). Solo hay una mano: si ya había un trazo en vivo, se levanta.
     // Suena también en pausa. Al levantarlo, el sitio queda en silencio hasta que llegue el gesto grabado con set_bow().
-    bool lower_bow(std::size_t slot, std::size_t layer, Tone tone) noexcept;
-    void lift_bow() noexcept;
+    // `at`, dónde se ha apoyado; sin él, donde diga bow_hand().
+    bool lower_bow(std::size_t slot, std::size_t layer, Tone tone) noexcept { return lower_bow(slot, layer, tone, read_hand()); }
+    bool lower_bow(std::size_t slot, std::size_t layer, Tone tone, const BowPoint& at) noexcept;
+    void lift_bow() noexcept { lift_bow(hand_.peak.load(std::memory_order_relaxed)); }
+    void lift_bow(float peak) noexcept; // Lo más que se ha apretado: solo importa en las gotas sueltas
     BowHand& bow_hand() noexcept { return hand_; }
+
+    // --- Gotas sueltas (pluck.h): las mismas órdenes, en una capa de arpa o celesta (pluck_layer). El lápiz pulsa en lugar de
+    // frotar, y levantarlo no corta la nota: se apaga sola, o cuando entra un acorde que no es el suyo. Lo grabado vuelve en
+    // su beat; a mitad de un trazo solo suenan las cuerdas que falten por cruzar.
+
+    void set_pluck_feel(const PluckFeel& feel) noexcept { feel_ = limit_feel(feel); } // Solo para ajustarlo
 
     void set_playing(bool playing) noexcept { playing_.store(playing, std::memory_order_relaxed); }
     // Nivel del instrumento en todas sus capas (modulation.h).
@@ -190,6 +200,10 @@ private:
         int asked = 0;                               // La nota a la que apunta su altura
         std::uint32_t dwell = 0;                     // Pasos de control que le faltan para llegar a ella
         std::array<OnePoleSmoother, 2> toward_side;  // En una capa de arco, cada voz tiene su sitio
+        bool plucked = false;                        // Es de una gota suelta
+        float shine = 0.0f;                          // Y este es su timbre, que no depende de la capa
+        double settled = 0.0;                        // Beat de la escena desde el que la apaga un acorde ajeno
+        Tone tone = Tone::Natural;
     };
 
     // Un trazo de arco. Se toca una vez por cada vuelta de su sección: `pass` dice cuál fue la última.
@@ -201,6 +215,19 @@ private:
         std::uint64_t pass = kNoPass;
         double start = 0.0;       // Beat de la escena en el que empezó esa vuelta
         std::uint64_t next = 0;   // Muestra en la que hay que volver a mirarlo
+        double touched = 0.0;     // Beat del reloj en el que se apoyó el lápiz
+        double rate = 2.0;        // Beats por segundo al empezar la vuelta: si cambia el tempo a mitad, un barrido no se atropella
+    };
+    // El lápiz que pulsa cuerdas. Al levantarlo aún puede quedarle la nota del toque o un final de barrido.
+    struct PluckingHand {
+        PluckHand hand;
+        bool active = false, struck = false, lifted = false;
+        std::size_t layer = 0;
+        Tone tone = Tone::Natural;
+        BowPoint at;
+        float peak = 0.0f;
+        double beat = 0.0;       // De la escena, al apoyarlo
+        std::uint32_t steps = 0; // De control, desde entonces: en pausa el reloj no avanza y ella sí
     };
     static constexpr std::size_t kNoBow = ~std::size_t{0};
     static constexpr std::uint64_t kNoPass = ~std::uint64_t{0};
@@ -251,6 +278,12 @@ private:
     void steer_bows() noexcept;
     void release_bow(std::size_t slot) noexcept;
     void rewind_bows(std::size_t layer_index, bool replay) noexcept;
+    PluckRun::Score run_score(const Bow& bow) const noexcept;
+    void start_run(std::size_t slot, std::int64_t late) noexcept;
+    void follow_runs() noexcept;
+    void follow_hands() noexcept;
+    void start_pluck(std::size_t layer_index, const Pluck& pluck, Tone tone, double beat) noexcept;
+    void damp_plucks() noexcept;
     BowPoint read_hand() const noexcept;
     void start_mirror(std::size_t layer_index, const BreathNote& note) noexcept;
     std::uint64_t follow_mask(std::size_t layer_index) noexcept;
@@ -279,6 +312,11 @@ private:
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
     std::array<Bow, kMaxBowStrokes> bows_{};
+    std::array<std::uint64_t, kMaxLayers> bows_change_{}; // El menor de los Bow::next de cada capa: hasta entonces no hay que mirarlos
+    std::array<PluckRun, kMaxBowStrokes> runs_{};         // Los de gotas sueltas que están sonando
+    std::array<bool, kMaxBowStrokes> running_{};          // Cuáles, sin recorrerlos
+    std::array<PluckingHand, 2> hands_{};                 // La del lápiz y la que acaba de levantarse
+    PluckFeel feel_;
     BowHand hand_;
     std::size_t live_ = kNoBow;    // El trazo que se está dibujando
     std::size_t live_layer_ = 0;

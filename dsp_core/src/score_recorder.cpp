@@ -36,6 +36,7 @@ bool ScoreRecorder::add_layer(std::size_t layer, const LayerConfig& config, floa
     if (layer >= used_.size() || used_[layer] || !is_playable(config)) return false;
     used_[layer] = true;
     bowed_[layer] = config.bowed;
+    plucked_[layer] = plucks(config);
     ModulationValues{}.write_to(modulation_[layer]);
     modulation_[layer].pan = pan;
     written_[layer] = ModulationValues(modulation_[layer]);
@@ -95,7 +96,7 @@ bool ScoreRecorder::lower_bow(std::size_t slot, std::size_t layer) {
 bool ScoreRecorder::set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke) {
     if (slot >= kMaxBowStrokes || !modulation(layer) || !bowed_[layer]) return false;
     BowStroke limited = stroke;
-    if (!limit_bow(limited)) return false;
+    if (!limit_bow(limited, plucked_[layer])) return false;
     const std::size_t index = score_.bows.size();
     score_.bows.push_back(limited);
     bow_layers_[slot] = layer;

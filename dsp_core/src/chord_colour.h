@@ -57,6 +57,20 @@ inline int rung(const Chord& chord, const Colour& colour, int floor, int rank) n
     return midi;
 }
 
+// Entre qué notas elige lo que se toca a mano (bow.h, pluck.h). Las luces, sobre una tríada, ganan la séptima y la novena de
+// su escala.
+inline Colour bow_colour(const Chord& chord, Tone tone, Instrument instrument) noexcept {
+    const Tone asked = tone == Tone::Natural ? home_tone(instrument) : tone;
+    if (asked != Tone::Light) return colour_of(chord, asked);
+    Colour colour = colour_of(chord, Tone::Natural);
+    if (chord.tone_count == 3 && (has_interval(chord, 3) || has_interval(chord, 4))) {
+        for (const int interval : chord.scale) { // La novena menor chocaría
+            if (interval == 2 || interval >= 10) colour.notes |= 1u << interval;
+        }
+    }
+    return colour;
+}
+
 struct ChordStack {
     static constexpr int kMaxVoices = 4;
     std::array<int, kMaxVoices> notes{}; // De grave a agudo

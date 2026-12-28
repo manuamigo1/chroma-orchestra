@@ -373,7 +373,7 @@ void test_bows() {
     const float played = pump(audio, 24000);
     check(played > 0.01f, "  y entonces suena desde su principio");
 
-    // Abrir una obra llena: se quita todo y llegan de golpe doce capas, 64 arcos y sus máscaras.
+    // Abrir una obra llena: se quita todo y llegan de golpe doce capas, 128 arcos y sus máscaras.
     bool sent = true;
     for (int turn = 0; turn < 3; ++turn) {
         sent &= audio.clear_strokes() && audio.set_scene(scene);
@@ -383,7 +383,7 @@ void test_bows() {
         for (int i = 0; i < kSlots; ++i) sent &= audio.set_bow_mask(i, 0x0FFFFFFFu);
         pump(audio, 480);
     }
-    check(sent, "Arco: 64 gestos con sus mascaras y doce capas caben en un solo bloque");
+    check(sent, "Arco: 128 gestos con sus mascaras y doce capas caben en un solo bloque");
     bool steady = true;
     for (int i = 0; i < 600; ++i) { // La goma y Deshacer, sin parar
         steady &= audio.set_bow_mask(i % kSlots, 0xFFFFu << (i % 15)) && audio.set_bow((i + 7) % kSlots, 5, bow_of(0.1 * (i % 40), 0.5f));
@@ -418,6 +418,83 @@ void test_bows() {
     audio.remove_stroke(5);
     check(!audio.set_bow_mask(1, 1u) && audio.snapshot(scene).bows.empty() && audio.add_stroke(5, bow_layer(0)) && audio.snapshot(scene).bows.empty(), "  y se van con su capa, tambien si vuelve otra a su sitio");
     check(g_memory_ops == 0, "Memoria: cero asignaciones con arcos en render()");
+}
+
+// Gotas sueltas: las órdenes de los arcos en una capa que se pulsa.
+BowStroke drop_of(double start, float height, float pressure = 0.6f) {
+    BowStroke stroke;
+    stroke.start_beat = start;
+    stroke.add({0.0f, height, pressure, 0.0f});
+    return stroke;
+}
+
+void test_plucks() {
+    constexpr int kSlots = static_cast<int>(kMaxBowStrokes);
+    const Scene scene = *own_scene(1);
+    AudioDevice audio;
+    audio.set_variation(true, 7);
+    check(!audio.add_stroke(0, pluck_layer(0)) && !audio.add_stroke(0, pluck_layer(3)) && audio.add_stroke(2, pluck_layer(2)) && audio.add_stroke(4, pluck_layer(4)) &&
+              audio.add_stroke(3, bow_layer(0)) && audio.set_bow(0, 2, drop_of(0.0, 0.5f)) && !audio.set_bow(1, 3, drop_of(0.0, 0.5f)),
+          "Gotas: solo arpa y celesta, y un toque sin duracion vale ahi y no en un arco");
+    audio.clear_bow(0);
+    pump(audio, 4800);
+
+    // El toque más corto: apoyar y levantar antes de que el motor pida un bloque. Suena, con su presión, y se apaga solo.
+    const auto tap = [&](float pressure) {
+        audio.lower_bow(9, 2, Tone::Natural, 0.5f, 0.1f, 0.0f);
+        audio.move_bow(0.5f, pressure, 0.0f); // El pico se conserva aunque el lápiz ya se esté yendo
+        audio.move_bow(0.5f, 0.0f, 0.0f);
+        audio.lift_bow();
+        const float loud = pump(audio, 9600);
+        for (int i = 0; i < 8; ++i) pump(audio, 48000);
+        return loud;
+    };
+    const float soft = tap(0.15f), strong = tap(0.9f);
+    check(soft > 0.003f && strong > 1.5f * soft && pump(audio, 4800) < 0.001f && beat(audio) == 0.0, "Gotas: en pausa suena hasta el toque mas corto, y mas fuerte cuanto mas se aprieta");
+    check(audio.set_bow(9, 2, drop_of(0.0, 0.5f)) && pump(audio, 9600) < 0.001f, "  el gesto grabado espera a Play");
+    audio.set_playing(true);
+    check(pump(audio, 9600) > 0.01f, "  y entonces suena en su beat");
+
+    // El tacto: con una espera más larga, la misma nota llega más tarde.
+    audio.set_playing(false);
+    audio.clear_bow(9);
+    const auto silence_before = [&] {
+        for (int i = 0; i < 8; ++i) pump(audio, 48000);
+        audio.lower_bow(9, 2, Tone::Natural, 0.5f, 0.8f, 0.0f);
+        int blocks = 0;
+        while (blocks < 200 && pump(audio, 48) < 0.002f) ++blocks;
+        audio.lift_bow();
+        return blocks; // Milisegundos
+    };
+    const int usual = silence_before();
+    PluckFeel slow;
+    slow.wait_s = 0.080;
+    const bool eased = audio.set_pluck_feel(slow);
+    const int later = silence_before();
+    check(eased && usual >= 15 && usual <= 30 && later - usual >= 55 && later - usual <= 65, "Gotas: la espera a la fuerza se puede ajustar");
+    std::printf("[INFO] Del toque al sonido, %d ms; con 80 de espera, %d\n", usual, later);
+    audio.set_pluck_feel({});
+
+    bool sent = true;
+    for (int turn = 0; turn < 3; ++turn) {
+        sent &= audio.clear_strokes() && audio.set_scene(scene);
+        for (int i = 0; i < 12; ++i) sent &= audio.add_stroke(i, i == 5 ? pluck_layer(2) : i == 6 ? pluck_layer(4) : role_layer(i % 5));
+        for (int i = 0; i < 12; ++i) sent &= audio.set_layer_gesture(i, {}) && audio.touch_layer(i);
+        for (int i = 0; i < kSlots; ++i) sent &= audio.set_bow(i, 5 + i % 2, drop_of(0.1 * i, static_cast<float>(i) / 128.0f));
+        for (int i = 0; i < kSlots; ++i) sent &= audio.set_bow_mask(i, 0x0FFFFFFFu);
+        pump(audio, 480);
+    }
+    audio.set_playing(true);
+    check(sent && pump(audio, 24000) > 0.01f, "Gotas: 128 con sus mascaras y doce capas caben en un solo bloque");
+
+    for (int i = 1; i < kSlots; ++i) sent &= audio.clear_bow(i);
+    const Score score = audio.snapshot(scene);
+    bool found = false;
+    for (const ScoreEvent& event : score.events) {
+        if (const auto* bow = std::get_if<ScoreEvent::SetBow>(&event.action)) found = bow->slot == 0 && bow->layer == 5;
+    }
+    check(sent && found && score.bows.size() == 1 && score.bows[0].count == 1 && score.bows[0].phase_mask == 0x0FFFFFFFu, "Foto: las gotas vivas, con lo borrado");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones con gotas en render()");
 }
 
 void test_mute() {
@@ -771,6 +848,7 @@ int main(int argc, char** argv) {
     test_gesture();
     test_mask();
     test_bows();
+    test_plucks();
     test_mute();
     test_snapshot();
     test_export();

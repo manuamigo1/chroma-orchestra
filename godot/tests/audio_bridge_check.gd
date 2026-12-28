@@ -77,6 +77,7 @@ func _check_bridge() -> void:
 	await _check_replay()
 	await _check_bows()
 	await _check_painted_bow()
+	await _check_plucks()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -541,6 +542,104 @@ func _check_bows() -> void:
 	for i in 64: # Abrir una obra llena, en un solo fotograma
 		set_it = set_it and audio.set_bow(i, 0, i % 2, 0.05 * i, i % 4, points)
 	_check(set_it and await peak.call(0.5) > 0.01, "64 arcos de golpe")
+	audio.free()
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## Gotas sueltas: un toque y un barrido, a mano y en su beat; lo que se dibuja de cada uno, la foto y la partitura.
+func _check_plucks() -> void:
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var suite: Dictionary = audio.load_scene("chroma-scene 1\nname Dos\nmode AMinor\nbpm 120\nsection A\nchord 4 9 9 9 0 4\nsection B\nchord 4 5 5 5 9 0\nform A B")
+	audio.set_scene(suite.id)
+	await create_timer(0.1).timeout
+	_check(audio.add_pluck_layer(0, 2) and audio.add_pluck_layer(1, 4), "add_pluck_layer: arpa y celesta")
+	var peak := func(layer: int, seconds: float) -> float:
+			var most := 0.0
+			var until := Time.get_ticks_usec() + int(1e6 * seconds)
+			while Time.get_ticks_usec() < until:
+				await process_frame
+				most = maxf(most, audio.get_layer_levels()[layer])
+			return most
+
+	# Un barrido de medio segundo hacia arriba, apretando más al apoyar que después.
+	var feel: Dictionary = audio.get_pluck_feel()
+	var take: RefCounted = ClassDB.instantiate("BowTake")
+	take.begin(120.0, 0.0, 0.2, 0.1, 0.0, 0.0, feel.wait)
+	for i in range(1, 61):
+		take.add(i / 120.0, 0.2 + 0.6 * i / 60.0, 0.9 if i == 2 else 0.4, 0.0, 5.0 * i)
+	var sweep: PackedFloat32Array = take.finish()
+	_check(is_equal_approx(feel.wait, 0.02) and is_equal_approx(sweep[2], 0.9), "BowTake: el primer punto guarda la fuerza del toque (%.2f)" % sweep[2])
+	var notes: PackedFloat32Array = audio.list_plucks(suite.id, 2, 0, 0.0, 0, sweep)
+	var fine := notes.size() >= 4 * 6 and notes[0] == 0.0 and notes[1] == 0.0
+	for i in range(4, notes.size(), 4): # En orden, cada vez más aguda y en su sitio: 300 puntos en un beat
+		fine = fine and notes[i] > notes[i - 4] and notes[i + 1] > notes[i - 3] and notes[i + 3] > notes[i - 1]
+		fine = fine and absf(notes[i + 1] - 300.0 * notes[i]) < 25.0 and notes[i + 2] < notes[2]
+	_check(fine, "list_plucks: cada cuerda del barrido, con su beat, su sitio y su fuerza (%d)" % (notes.size() / 4))
+	var in_a := {}
+	for i in range(3, notes.size(), 4):
+		in_a[int(notes[i]) % 12] = true
+	var in_b := {}
+	var notes_b: PackedFloat32Array = audio.list_plucks(suite.id, 2, 1, 0.0, 0, sweep)
+	for i in range(3, notes_b.size(), 4):
+		in_b[int(notes_b[i]) % 12] = true
+	_check(in_a.has(4) and not in_a.has(5) and in_b.has(5) and not in_b.has(4), "  con el acorde de su seccion")
+	var erased: PackedFloat32Array = audio.list_plucks(suite.id, 2, 0, 0.0, 0, sweep, 0x0000FFFF)
+	_check(erased.size() > 0 and erased == notes.slice(0, erased.size()) and erased.size() < notes.size(), "  y sin las borradas; las demas no se mueven")
+	_check(is_equal_approx(audio.settle_pluck(1.1), 1.025) and audio.settle_pluck(2.25) == 2.25, "settle_pluck: tres cuartos hacia su semicorchea")
+
+	# A mano y en pausa: suena, y el gesto espera a Play.
+	audio.lower_bow(100, 0, 0, 0.5, 0.7, 0.0)
+	audio.lift_bow()
+	var live: float = await peak.call(0, 0.3)
+	await create_timer(3.0).timeout
+	var tap := PackedFloat32Array([0.0, 0.5, 0.7, 0.0, 0.0])
+	var set_it: bool = audio.set_bow(100, 0, 0, 0.0, 0, tap) and audio.set_bow(101, 1, 0, 1.0, 3, sweep)
+	var waiting: float = await peak.call(0, 0.2)
+	_check(live > 0.005 and set_it and waiting < 0.1 * live, "En pausa, el toque suena y su gesto espera (%.3f y %.4f)" % [live, waiting])
+	audio.set_playing(true)
+	var harp: float = await peak.call(0, 0.4)
+	var celesta: float = await peak.call(1, 0.6)
+	_check(harp > 0.005 and celesta > 0.003, "Al dar a Play, cada uno en su beat (%.3f y %.3f)" % [harp, celesta])
+	audio.set_playing(false)
+
+	audio.set_pluck_feel({"wait": 0.05, "pulse": 0.0})
+	_check(is_equal_approx(audio.get_pluck_feel().wait, 0.05) and audio.get_pluck_feel().gap == feel.gap and audio.settle_pluck(1.1) == 1.1, "set_pluck_feel cambia solo lo que se le da")
+	audio.set_pluck_feel(feel)
+
+	var folder := OS.get_temp_dir().path_join("chroma_gotas_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("gotas.wav")
+	var save := func(start: Callable) -> PackedByteArray:
+			if not start.call():
+				return PackedByteArray()
+			while audio.get_export_state() == 1:
+				await process_frame
+			return FileAccess.get_file_as_bytes(path)
+	var second := func(bytes: PackedByteArray, from: float, to: float) -> int:
+			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
+	var photo: PackedByteArray = await save.call(func() -> bool: return audio.start_export(path))
+	_check(second.call(photo, 0.0, 0.4) > 300 and second.call(photo, 0.5, 1.0) > 300, "Al exportar, las gotas estan en su beat")
+
+	# En la partitura, a mano en el beat 5 y después en el suyo, el 1 de la B.
+	var score: Node = audio.new_score()
+	score.set_scene(suite.id)
+	_check(score.add_pluck_layer(0, 2), "La partitura tambien las admite")
+	while score.get_clock_beat() < 5.0:
+		score.advance(1.0 / 30.0)
+	score.lower_bow(7, 0, 0, 0.5, 0.0, 0.0)
+	score.advance(1.0 / 30.0)
+	score.lift_bow()
+	score.set_bow(7, 0, 1, 1.0, 0, tap)
+	while score.get_clock_beat() < 15.99:
+		score.advance(1.0 / 30.0)
+	score.finish(16.0)
+	var tape: PackedByteArray = await save.call(func() -> bool: return audio.start_score_export(score, path))
+	var spots := [second.call(tape, 0.0, 2.45), second.call(tape, 2.5, 2.9), second.call(tape, 5.9, 6.4), second.call(tape, 6.5, 6.9)]
+	_check(spots[0] == 0 and spots[1] > 300 and spots[2] < spots[1] / 4 and spots[3] > 300, "  suenan al pintarse y vuelven en su sitio %s" % [spots])
+	score.free()
 	audio.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)

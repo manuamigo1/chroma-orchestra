@@ -146,6 +146,46 @@ void AudioBridge::set_bow_mask(int slot, std::int64_t mask) { ERR_FAIL_COND_MSG(
 
 void AudioBridge::clear_bow(int slot) { ERR_FAIL_COND_MSG(!audio_->clear_bow(slot), kNoBow); }
 
+bool AudioBridge::add_pluck_layer(int layer_id, int role) {
+    ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, false, "El instrumento no existe.");
+    ERR_FAIL_COND_V_MSG(!audio_->add_stroke(layer_id, chroma::pluck_layer(role)), false,
+                        "El instrumento no se pulsa, la capa no existe o esta ocupada, o la cola de audio esta llena.");
+    return true;
+}
+
+double AudioBridge::settle_pluck(double beat) const { return chroma::settle_pluck(beat, feel_.pulse); }
+
+PackedFloat32Array AudioBridge::list_plucks(int scene_id, int role, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask) const {
+    ERR_FAIL_INDEX_V_MSG(scene_id, static_cast<int>(scenes_->size()), {}, "La escena no existe.");
+    ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, {}, "El instrumento no existe.");
+    ERR_FAIL_INDEX_V_MSG(tone, 4, {}, "El color no existe.");
+    return make_plucks((*scenes_)[static_cast<std::size_t>(scene_id)].scene, role, make_bow(section, beat, tone, points, mask), points, feel_);
+}
+
+Dictionary AudioBridge::get_pluck_feel() const {
+    Dictionary feel;
+    feel["wait"] = feel_.wait_s;
+    feel["gap"] = feel_.gap_s;
+    feel["late"] = feel_.late_s;
+    feel["rebound"] = feel_.rebound_s;
+    feel["curve"] = feel_.curve;
+    feel["pulse"] = feel_.pulse;
+    return feel;
+}
+
+void AudioBridge::set_pluck_feel(const Dictionary& feel) {
+    chroma::PluckFeel wanted;
+    wanted.wait_s = feel.get("wait", feel_.wait_s);
+    wanted.gap_s = feel.get("gap", feel_.gap_s);
+    wanted.late_s = feel.get("late", feel_.late_s);
+    wanted.rebound_s = feel.get("rebound", feel_.rebound_s);
+    wanted.curve = feel.get("curve", feel_.curve);
+    wanted.pulse = feel.get("pulse", feel_.pulse);
+    wanted = chroma::limit_feel(wanted);
+    ERR_FAIL_COND_MSG(!audio_->set_pluck_feel(wanted), "Cola de audio llena: orden descartada.");
+    feel_ = wanted;
+}
+
 void AudioBridge::clear_strokes() {
     ERR_FAIL_COND_MSG(!audio_->clear_strokes(), "Cola de audio llena: orden descartada.");
 }
@@ -404,6 +444,11 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask"), &AudioBridge::set_bow, DEFVAL(0xFFFFFFFFll));
     ClassDB::bind_method(D_METHOD("set_bow_mask", "slot", "mask"), &AudioBridge::set_bow_mask);
     ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &AudioBridge::clear_bow);
+    ClassDB::bind_method(D_METHOD("add_pluck_layer", "layer_id", "role"), &AudioBridge::add_pluck_layer);
+    ClassDB::bind_method(D_METHOD("settle_pluck", "beat"), &AudioBridge::settle_pluck);
+    ClassDB::bind_method(D_METHOD("list_plucks", "scene_id", "role", "section", "beat", "tone", "points", "mask"), &AudioBridge::list_plucks, DEFVAL(0xFFFFFFFFll));
+    ClassDB::bind_method(D_METHOD("get_pluck_feel"), &AudioBridge::get_pluck_feel);
+    ClassDB::bind_method(D_METHOD("set_pluck_feel", "feel"), &AudioBridge::set_pluck_feel);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &AudioBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("set_instrument_level", "role", "level"), &AudioBridge::set_instrument_level);

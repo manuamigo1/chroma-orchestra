@@ -3,6 +3,7 @@ add_library(dsp_core STATIC
     src/engine.cpp
     src/bow.cpp
     src/bow_take.cpp
+    src/pluck.cpp
     src/breath.cpp
     src/mirror_voice.cpp
     src/room.cpp
@@ -45,7 +46,8 @@ if(BUILD_TESTING)
                   secciones costuras suite slice13
                   sala mono ataque arco
                   niveles exportar partitura pieza
-                  frotar arcos mano slice19a)
+                  frotar arcos mano slice19a
+                  pulsar pulso slice20a)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()

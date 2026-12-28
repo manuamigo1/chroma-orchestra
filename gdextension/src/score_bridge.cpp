@@ -59,6 +59,13 @@ bool ScoreBridge::add_bow_layer(int layer_id, int role) {
     return true;
 }
 
+bool ScoreBridge::add_pluck_layer(int layer_id, int role) {
+    ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, false, "El instrumento no existe.");
+    ERR_FAIL_COND_V_MSG(layer_id < 0 || !recorder_->add_layer(static_cast<std::size_t>(layer_id), chroma::pluck_layer(role), 0.0f), false,
+                        "El instrumento no se pulsa, o la capa no existe o esta ocupada.");
+    return true;
+}
+
 void ScoreBridge::lower_bow(int slot, int layer_id, int, float, float, float) {
     ERR_FAIL_COND_MSG(!recorder_->lower_bow(static_cast<std::size_t>(slot), static_cast<std::size_t>(layer_id)), kNoBow);
 }
@@ -152,6 +159,7 @@ void ScoreBridge::_bind_methods() {
                          &ScoreBridge::set_layer_gesture, DEFVAL(false), DEFVAL(0.0f), DEFVAL(0), DEFVAL(0), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_layer_mask", "layer_id", "mask"), &ScoreBridge::set_layer_mask);
     ClassDB::bind_method(D_METHOD("add_bow_layer", "layer_id", "role"), &ScoreBridge::add_bow_layer);
+    ClassDB::bind_method(D_METHOD("add_pluck_layer", "layer_id", "role"), &ScoreBridge::add_pluck_layer);
     ClassDB::bind_method(D_METHOD("lower_bow", "slot", "layer_id", "tone", "height", "pressure", "pan"), &ScoreBridge::lower_bow);
     ClassDB::bind_method(D_METHOD("move_bow", "height", "pressure", "pan"), &ScoreBridge::move_bow);
     ClassDB::bind_method(D_METHOD("lift_bow"), &ScoreBridge::lift_bow);

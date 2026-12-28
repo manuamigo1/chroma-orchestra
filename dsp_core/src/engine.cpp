@@ -23,6 +23,11 @@ constexpr double kBowTailSeconds = 1.0;   // En una capa de arco, también los m
 // Seis trazos de arco apilados no suenan seis veces más: cada uno cede un poco. Tres, 3 dB; seis, 5 dB.
 constexpr float kStackPower = -0.30f;
 constexpr double kStackSeconds = 0.120;
+// Gotas sueltas. La fuerza va al volumen y al timbre de cada nota; hasta la más floja se oye.
+constexpr float kPluckSoftest = 0.12f;
+// Las que ya resuenan en la capa hacen que la nueva entre algo más floja: seis a la vez, 5 dB. Ninguna cambia después de pulsada.
+constexpr float kPluckStackPower = -0.35f;
+constexpr float kPluckDull = 0.18f, kPluckBright = 0.92f; // `expression` de la voz, en los dos extremos
 constexpr double kSendSmoothingSeconds = 0.060; // Un matiz entra como agua, no como un interruptor
 constexpr double kLevelSmoothingSeconds = 0.040; // Al arrastrar una mancha no se oyen escalones
 // Más lento: cambiar la profundidad mueve el retardo, y eso también desafina.
@@ -191,7 +196,9 @@ void Engine::prepare(double sample_rate, double bpm) {
         voice.bow.prepare(sample_rate);
         for (auto& side : voice.toward_side) side.prepare(sample_rate, kPanSmoothingSeconds);
         voice.stroke = kNoBow;
+        voice.plucked = false;
     }
+    hands_ = {};
     // Todas las respuestas miden lo mismo: una capa cambia de caja sin reservar memoria.
     static_assert(kViolaBodyIRLength == kInstrumentIRLength &&
                   kViolaBodyIRSampleRate == kInstrumentIRSampleRate);
@@ -337,6 +344,7 @@ void Engine::start_layer(std::size_t index, const LayerConfig& config) noexcept 
     read_modulation(index, true);
     update_filter(layer);
     configure_body(layer);
+    if (plucks(layer.config)) layer.stack.snap(1.0f); // Aquí no cede nadie: lo que pudo dejar ahí una de arco
     layer.agitation = layer.travel = 0.0f;
     layer.last_expression = layer.expression.value();
     layer.last_cutoff = layer.cutoff.value();
@@ -601,7 +609,9 @@ void Engine::clear_layer(std::size_t index) noexcept {
     for (std::size_t slot = 0; slot < bows_.size(); ++slot) { // Sus voces se apagan con ella
         if (bows_[slot].layer != index) continue;
         bows_[slot].used = bows_[slot].lifted = false;
+        running_[slot] = false;
     }
+    for (PluckingHand& hand : hands_) hand.active &= hand.layer != index;
     if (live_layer_ == index) live_ = kNoBow;
     if (layer.state != LayerState::On) return;
     layer.state = LayerState::FadingOut;
@@ -818,6 +828,7 @@ void Engine::start_note(std::size_t layer_index, int midi, float velocity,
     free_slot->layer = layer_index;
     free_slot->order = note_counter_++;
     free_slot->stroke = kNoBow;
+    free_slot->plucked = false;
     // El slot estaba libre: ninguno de sus instrumentos suena.
     if (config.instrument == Instrument::Viola) free_slot->viola.set_preset(config.preset);
     free_slot->synth = &free_slot->of(config.instrument);
@@ -840,7 +851,7 @@ Engine::Census Engine::census(std::size_t layer_index) noexcept {
     Voice* oldest = nullptr;       // Una nota pedal no vuelve en muchos compases: solo si no hay otra
     const auto is_pedal = [this](const Voice& voice) {
         const Layer& owner = layers_[voice.layer];
-        return owner.config.bowed || (owner.config.gesture.held && breathes(owner)); // Ni un trazo de arco
+        return (owner.config.bowed && !plucks(owner.config)) || (owner.config.gesture.held && breathes(owner)); // Ni un trazo de arco
     };
     for (auto& voice : voices_) {
         if (voice.synth->is_idle() || voice.synth->is_fading()) continue;
@@ -880,10 +891,11 @@ bool Engine::set_bow(std::size_t slot, std::size_t layer, const BowStroke& strok
     const Layer& home = layers_[layer];
     if (!(home.has_pending ? home.pending.bowed : is_bowed(layer))) return false;
     BowStroke limited = stroke;
-    if (!limit_bow(limited)) return false;
+    if (!limit_bow(limited, plucks(home.has_pending ? home.pending : home.config))) return false;
     if (slot == live_) lift_bow();
     Bow& bow = bows_[slot];
     if (bow.used) release_bow(slot);
+    bows_change_[layer] = 0;
     bow.stroke = limited;
     bow.layer = layer;
     bow.used = true;
@@ -910,28 +922,52 @@ void Engine::clear_bow(std::size_t slot) noexcept {
     bows_[slot].used = bows_[slot].lifted = false;
 }
 
-bool Engine::lower_bow(std::size_t slot, std::size_t layer, Tone tone) noexcept {
+bool Engine::lower_bow(std::size_t slot, std::size_t layer, Tone tone, const BowPoint& at) noexcept {
     if (slot >= bows_.size() || layer >= kMaxLayers) return false;
     const Layer& home = layers_[layer];
     if (!(home.has_pending ? home.pending.bowed : is_bowed(layer))) return false;
     lift_bow();
     clear_bow(slot);
     bows_[slot].layer = layer;
+    bows_[slot].touched = clock_.beats();
     live_ = slot;
     live_layer_ = layer;
     live_tone_ = tone;
     live_waits_ = true; // Empieza en el siguiente paso de control
+    const LayerConfig& config = home.has_pending ? home.pending : home.config;
+    if (plucks(config)) {
+        live_waits_ = false; // De esta se encarga follow_hands()
+        if (hands_[0].active) hands_[1] = hands_[0]; // Aún le queda algo por pulsar
+        PluckingHand& mine = hands_[0];
+        mine.active = true;
+        mine.struck = mine.lifted = false;
+        mine.layer = layer;
+        mine.tone = tone;
+        mine.at = {0.0f, std::clamp(at.height, 0.0f, 1.0f), std::clamp(at.pressure, 0.0f, 1.0f), std::clamp(at.pan, -1.0f, 1.0f)};
+        mine.peak = mine.at.pressure;
+        mine.beat = scene_beat();
+        mine.steps = 0;
+        mine.hand.begin(config.instrument, tone, feel_, mine.at, harmony_.chord_at(mine.beat + kPluckAhead));
+    }
     return true;
 }
 
-void Engine::lift_bow() noexcept {
+void Engine::lift_bow(float peak) noexcept {
     if (live_ == kNoBow) return;
+    if (PluckingHand& mine = hands_[0]; mine.active && !mine.lifted && mine.layer == live_layer_) {
+        const float pressure = mine.at.pressure; // Al levantarse ya no aprieta: lo que quede del barrido suena como iba
+        mine.at = read_hand();
+        mine.at.pressure = std::max(pressure, mine.at.pressure);
+        mine.peak = std::max(mine.peak, std::clamp(peak, 0.0f, 1.0f));
+        mine.lifted = true;
+    }
     release_bow(live_);
     bows_[live_].lifted = true;
     live_ = kNoBow;
 }
 
 void Engine::release_bow(std::size_t slot) noexcept {
+    running_[slot] = false; // Lo ya pulsado sigue resonando
     for (Voice& voice : voices_) {
         if (voice.stroke != slot) continue;
         voice.synth->release();
@@ -941,6 +977,7 @@ void Engine::release_bow(std::size_t slot) noexcept {
 
 // Los trazos de la capa vuelven a mirar dónde están. Con `replay`, el que esté a mitad vuelve a sonar.
 void Engine::rewind_bows(std::size_t layer_index, bool replay) noexcept {
+    bows_change_[layer_index] = 0;
     for (Bow& bow : bows_) {
         if (bow.layer != layer_index) continue;
         bow.next = 0;
@@ -951,6 +988,8 @@ void Engine::rewind_bows(std::size_t layer_index, bool replay) noexcept {
 // Empieza y suelta los trazos grabados de la capa. Devuelve la muestra en la que puede volver a cambiar.
 std::uint64_t Engine::follow_bows(std::size_t layer_index) noexcept {
     const std::uint64_t now = clock_.position();
+    if (now < bows_change_[layer_index]) return bows_change_[layer_index];
+    const bool plucked = plucks(layers_[layer_index].config);
     std::uint64_t change = ~std::uint64_t{0};
     for (std::size_t slot = 0; slot < bows_.size(); ++slot) {
         Bow& bow = bows_[slot];
@@ -973,12 +1012,13 @@ std::uint64_t Engine::follow_bows(std::size_t layer_index) noexcept {
             const HarmonyEngine::Span span = harmony_.span(static_cast<std::uint64_t>(index));
             return span.section == section ? span.start + std::fmod(bow.stroke.start_beat, span.length) : -1.0;
         };
-        std::int64_t latest = -1;
+        std::int64_t latest = -1, coming = -1;
         double latest_start = 0.0, next_start = 0.0;
         for (std::int64_t index = here - around; index <= here + 2 * around; ++index) {
             const double start = start_in(index);
             if (start < 0.0) continue;
             next_start = start;
+            coming = index;
             if (sample_of(start) > position) break;
             latest = index;
             latest_start = start;
@@ -993,19 +1033,26 @@ std::uint64_t Engine::follow_bows(std::size_t layer_index) noexcept {
                 bow.pass = pass;
                 bow.start = latest_start;
                 const auto shortest = static_cast<std::int64_t>(kMinJoinSeconds * sample_rate_);
-                if (!bow.lifted && (position == begin || end > position + shortest)) {
+                if (plucked) {
+                    if (!bow.lifted) start_run(slot, position - begin);
+                } else if (!bow.lifted && (position == begin || end > position + shortest)) {
                     start_bow(slot, layer_index, played(bow.stroke, scene_beat() - latest_start), bow.stroke.tone, position == begin ? 0.0f : kReentrySeconds);
                 }
             }
             if (position >= end) {
-                release_bow(slot);
+                if (!plucked) release_bow(slot); // Una gota acaba sola
             } else {
                 bow.next = static_cast<std::uint64_t>(std::min(next, end));
             }
         }
+        // Ajustado al pulso, un toque puede caer un poco después de haberse levantado: esa vuelta también ha sonado ya.
+        if (plucked && bow.lifted && sample_of(next_start) > position && std::abs(origin_ + next_start - bow.touched) <= kPluckAhead) {
+            bow.pass = static_cast<std::uint64_t>(coming);
+        }
         bow.lifted = false;
         change = std::min(change, bow.next);
     }
+    bows_change_[layer_index] = change;
     return change;
 }
 
@@ -1030,6 +1077,7 @@ void Engine::start_bow(std::size_t slot, std::size_t layer_index, const BowPoint
     voice.mirror = false;
     voice.order = note_counter_++;
     voice.stroke = slot;
+    voice.plucked = false;
     voice.synth = &voice.bow;
     voice.midi = voice.asked = bow_note(harmony_.chord_at(scene_beat()), tone, layer.config.instrument, at.height, -1);
     voice.dwell = 0;
@@ -1080,6 +1128,117 @@ void Engine::steer_bows() noexcept {
             const Bow& bow = bows_[voice.stroke];
             steer(voice, played(bow.stroke, scene_beat() - bow.start), bow.stroke.tone, false);
         }
+    }
+}
+
+// --- Gotas sueltas ----------------------------------------------------------------------
+
+PluckRun::Score Engine::run_score(const Bow& bow) const noexcept {
+    return {bow.stroke, harmony_, layers_[bow.layer].config.instrument, feel_, bow.start, bow.rate};
+}
+
+// `late`, las muestras que hace que ha empezado su vuelta.
+void Engine::start_run(std::size_t slot, std::int64_t late) noexcept {
+    Bow& bow = bows_[slot];
+    bow.rate = sample_rate_ / clock_.samples_per_beat();
+    const PluckRun::Score score = run_score(bow);
+    if (late <= kControlInterval) { // El redondeo de un toque en pausa puede dejarlo una muestra atrás
+        running_[slot] = true;
+        if (const auto pluck = runs_[slot].begin(score)) start_pluck(bow.layer, *pluck, bow.stroke.tone, bow.start);
+    } else if (scene_beat() - bow.start < bow.stroke.length()) {
+        running_[slot] = true;
+        runs_[slot].join(score, (scene_beat() - bow.start) / score.rate);
+    }
+}
+
+// En la rejilla de control: el resultado no depende del tamaño de bloque.
+void Engine::follow_runs() noexcept {
+    for (std::size_t slot = 0; slot < running_.size(); ++slot) {
+        if (!running_[slot]) continue;
+        const Bow& bow = bows_[slot];
+        const PluckRun::Score score = run_score(bow);
+        const double now = (scene_beat() - bow.start) / score.rate;
+        std::optional<Pluck> pluck;
+        while (runs_[slot].advance(score, now, pluck)) {
+            if (pluck) start_pluck(bow.layer, *pluck, bow.stroke.tone, bow.start + pluck->at * score.rate);
+        }
+        running_[slot] = runs_[slot].is_running();
+    }
+}
+
+void Engine::follow_hands() noexcept {
+    for (std::size_t i = hands_.size(); i-- > 0;) { // Antes la que se fue
+        PluckingHand& mine = hands_[i];
+        if (!mine.active) continue;
+        if (!is_bowed(mine.layer)) { // Su capa aún espera a que se apague la anterior
+            mine.active = layers_[mine.layer].has_pending;
+            continue;
+        }
+        const double t = static_cast<double>(mine.steps++) * kControlInterval / sample_rate_;
+        if (!mine.lifted) {
+            mine.at = read_hand();
+            if (!mine.struck) mine.peak = std::max({mine.peak, mine.at.pressure, read_unit(hand_.peak)});
+        }
+        if (!mine.struck) {
+            if (!mine.lifted && t < feel_.wait_s) continue;
+            mine.struck = true;
+            mine.active = !mine.lifted;
+            start_pluck(mine.layer, mine.hand.strike(t, mine.peak), mine.tone, std::min(mine.beat, scene_beat())); // Menos, si acaba de entrar otra escena
+            continue;
+        }
+        const double beat = scene_beat();
+        if (const auto pluck = mine.hand.step(t, mine.at, harmony_.chord_at(beat + kPluckAhead))) start_pluck(mine.layer, *pluck, mine.tone, beat);
+        if (mine.lifted) mine.active = mine.hand.has_pending();
+    }
+}
+
+void Engine::start_pluck(std::size_t layer_index, const Pluck& pluck, Tone tone, double beat) noexcept {
+    Layer& layer = layers_[layer_index];
+    float ringing = 0.0f;
+    for (Voice& voice : voices_) {
+        if (!voice.plucked || voice.layer != layer_index || !voice.synth->is_held()) continue;
+        if (voice.midi == pluck.midi) {
+            voice.synth->release(); // La misma cuerda: el dedo la para antes de volver a pulsarla
+        } else {
+            ringing += voice.synth->envelope() * voice.synth->envelope();
+        }
+    }
+    const float strength = (kPluckSoftest + (1.0f - kPluckSoftest) * pluck.strength) * std::pow(1.0f + ringing, kPluckStackPower);
+    const Census now = census(layer_index);
+    const auto free_slot = std::find_if(voices_.begin(), voices_.end(), [](const Voice& voice) { return voice.synth->is_idle(); });
+    if (free_slot == voices_.end()) return;
+    if (now.sounding >= kMaxVoices && !now.silenced && layer.gain.is_silent()) return;
+    if (now.held >= layer.config.max_polyphony && now.oldest_in_layer) now.oldest_in_layer->synth->release();
+    if (now.sounding >= kMaxVoices && now.victim) now.victim->synth->steal();
+
+    Voice& voice = *free_slot;
+    voice.layer = layer_index;
+    voice.side = 0;
+    voice.mirror = false;
+    voice.order = note_counter_++;
+    voice.stroke = kNoBow;
+    voice.midi = pluck.midi;
+    voice.plucked = true;
+    voice.shine = kPluckDull + (kPluckBright - kPluckDull) * pluck.strength;
+    voice.settled = beat + kPluckAhead;
+    voice.tone = tone;
+    voice.synth = &voice.of(layer.config.instrument);
+    voice.synth->start(voice.midi, strength, ~std::uint64_t{0}, static_cast<std::uint32_t>(note_counter_));
+    voice.synth->touch(touch_amount(layer_index, true));
+    const float angle = (pluck.pan + 1.0f) * 0.25f * std::numbers::pi_v<float>;
+    voice.toward_side[0].snap(std::cos(angle));
+    voice.toward_side[1].snap(std::sin(angle));
+}
+
+// Un acorde nuevo apaga con la mano lo que no es suyo. Una nota que se adelantó ya es de él.
+void Engine::damp_plucks() noexcept {
+    const Chord* chord = nullptr;
+    for (Voice& voice : voices_) {
+        if (!voice.plucked || !voice.synth->is_held()) continue;
+        const double beat = scene_beat();
+        if (beat < voice.settled) continue;
+        if (!chord) chord = &harmony_.chord_at(beat);
+        if (!rings_on(*chord, voice.tone, layers_[voice.layer].config.instrument, voice.midi)) voice.synth->release();
     }
 }
 
@@ -1143,6 +1302,7 @@ void Engine::start_mirror(std::size_t layer_index, const BreathNote& note) noexc
     slot->midi = fold_into_range(mirrored->midi, config);
     slot->mirror = true;
     slot->stroke = kNoBow;
+    slot->plucked = false;
     if (config.instrument == Instrument::Viola) slot->viola.set_preset(config.preset);
     slot->synth = &slot->of(config.instrument);
     const std::uint64_t now = clock_.position(), end = clock_.sample_at(origin_ + mirrored->end());
@@ -1206,8 +1366,9 @@ void Engine::render(float* out, std::uint32_t frames) noexcept {
             if (layer.config.bowed) {
                 if (voice.synth->is_idle()) continue;
                 layer.tail = bow_tail_samples_;
-                std::array<float, kControlInterval> alone{};
-                voice.synth->render_add(alone.data(), expression.data(), frames);
+                std::array<float, kControlInterval> alone{}, own;
+                if (voice.plucked) own.fill(voice.shine);
+                voice.synth->render_add(alone.data(), voice.plucked ? own.data() : expression.data(), frames);
                 for (std::uint32_t n = 0; n < frames; ++n) {
                     buffer[n] += alone[n] * stack[n] * voice.toward_side[0].next();
                     far_buffer[n] += alone[n] * stack[n] * voice.toward_side[1].next();
@@ -1360,7 +1521,12 @@ void Engine::process(float* interleaved_stereo, std::uint32_t frames) noexcept {
             segment = static_cast<std::uint32_t>(std::min<std::uint64_t>(segment, until_next));
         }
 
-        if (control_phase_ == 0) steer_bows();
+        if (control_phase_ == 0) {
+            steer_bows();
+            follow_hands();
+            if (playing) follow_runs();
+            damp_plucks();
+        }
 
         render(interleaved_stereo, segment);
 

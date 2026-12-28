@@ -46,10 +46,11 @@ struct BowStroke {
     bool is_open(double beat) const noexcept;   // ¿Sigue pintado ese tramo?
 };
 
-// Lo que el motor puede tocar de `stroke`: valores en su rango y puntos en orden. false si no queda nada.
-bool limit_bow(BowStroke& stroke) noexcept;
+// Lo que el motor puede tocar de `stroke`: valores en su rango y puntos en orden. false si no queda nada. Un arco sin duración
+// no suena; una cuerda pulsada sí (`tap`): le basta un punto.
+bool limit_bow(BowStroke& stroke, bool tap = false) noexcept;
 
-inline constexpr std::size_t kMaxBowStrokes = 64; // Entre todas las capas
+inline constexpr std::size_t kMaxBowStrokes = 128; // Entre todas las capas, con las gotas sueltas (pluck.h)
 inline constexpr int kMaxBowsPerLayer = 6;        // Sonando a la vez; con uno más, se suelta el más antiguo
 
 // Instrumentos que saben tocar trazos de arco (bow_voice.h).
@@ -58,6 +59,7 @@ constexpr bool can_bow(Instrument instrument) noexcept { return instrument == In
 // El lápiz en vivo. La UI escribe el último valor, como en LayerModulation.
 struct BowHand {
     std::atomic<float> height{0.5f}, pressure{0.0f}, pan{0.0f};
+    std::atomic<float> peak{0.0f}; // Lo más que se ha apretado desde que se apoyó: la fuerza de una gota (pluck.h)
 };
 
 // La nota que pide una altura: la más cercana de las que da el color, siempre dentro de `gesture_range(instrument)`.

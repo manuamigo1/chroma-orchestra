@@ -28,7 +28,8 @@ public:
     void set_level(Instrument instrument, float level);
     void set_cues(int role, bool enabled);
     // Trazos de arco, como en el motor. Lo que se frota a mano se escribe cuando llega su gesto con set_bow(): entra en el
-    // instante en el que se apoyó el arco y con el pulso del gesto, no con el de estos pasos. Si no llega, no se oye.
+    // instante en el que se apoyó el arco y con el pulso del gesto, no con el de estos pasos. Si no llega, no se oye. Las gotas
+    // sueltas (pluck.h), igual, en una capa de pluck_layer().
     bool lower_bow(std::size_t slot, std::size_t layer);
     bool set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke);
     bool set_bow_mask(std::size_t slot, std::uint32_t mask); // Con 0, como clear_bow()
@@ -73,7 +74,7 @@ private:
     std::size_t waiting_ = kNone; // Escena que espera a su compás
     double now_ = 0.0;
     bool started_ = false;
-    std::array<bool, Engine::kMaxLayers> used_{}, bowed_{};
+    std::array<bool, Engine::kMaxLayers> used_{}, bowed_{}, plucked_{};
     std::array<std::size_t, kMaxBowStrokes> bow_layers_; // La capa de cada trazo de arco puesto, o kNoLayer
     struct Hand {
         std::size_t slot, layer;

@@ -79,13 +79,14 @@ public:
     bool set_cues(int role, bool enabled);
 
     // Trazos de arco (bow.h), en una capa añadida con bow_layer(). Hay kMaxBowStrokes sitios, que elige quien llama; quitar la
-    // capa los libera todos. Lo que hace cada uno está en Engine.
+    // capa los libera todos. Lo que hace cada uno está en Engine. En una capa de pluck_layer() son gotas sueltas (pluck.h).
     bool lower_bow(int slot, int layer, Tone tone, float height, float pressure, float pan);
     void move_bow(float height, float pressure, float pan); // Por atomics: solo importa el último valor
     bool lift_bow();
     bool set_bow(int slot, int layer, const BowStroke& stroke); // El gesto ya medido (bow_take.h)
     bool set_bow_mask(int slot, std::uint32_t mask); // Con 0, como clear_bow()
     bool clear_bow(int slot);
+    bool set_pluck_feel(const PluckFeel& feel); // El tacto de las gotas sueltas, solo para ajustarlo. No sale en la foto
 
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.
     LayerModulation* modulation(int layer); // nullptr si la capa no existe

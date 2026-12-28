@@ -45,7 +45,7 @@ public:
     // Los 32 tramos del ciclo de la capa que siguen sonando, uno por bit; con 0 queda libre.
     void set_layer_mask(int layer_id, std::int64_t mask);
     // Trazos de arco (chroma/bow.h): el lápiz frota la cuerda y el gesto vuelve en su beat. Todos los de un papel comparten una
-    // capa, que se añade con add_bow_layer(); hoy, solo el cello. `slot`, de 0 a 63, lo elige quien llama.
+    // capa, que se añade con add_bow_layer(); hoy, solo el cello. `slot`, de 0 a 127, lo elige quien llama.
     //   height    0 la nota más grave, 1 la más aguda; `pressure`, en [0, 1]; `pan`, en [-1, 1]
     //   tone      como en set_layer_gesture(); es de todo el trazo
     //   section, beat  dónde se apoyó, como los da get_section_place()
@@ -58,6 +58,17 @@ public:
     bool set_bow(int slot, int layer_id, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask);
     void set_bow_mask(int slot, std::int64_t mask); // Sin cortar la nota que suena
     void clear_bow(int slot);
+    // Gotas sueltas (chroma/pluck.h): el lápiz pulsa las cuerdas del arpa o de la celesta. En su capa valen las mismas órdenes
+    // de los trazos de arco y los mismos sitios. Un toque es un gesto de un solo punto.
+    bool add_pluck_layer(int layer_id, int role);
+    // Dónde se queda un gesto tocado en ese beat de su sección con la música en marcha; en pausa se queda donde está.
+    double settle_pluck(double beat) const;
+    // Lo que suena con ese gesto, para dibujarlo: 4 números por nota (make_plucks, en layer_orders.h).
+    godot::PackedFloat32Array list_plucks(int scene_id, int role, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask) const;
+    // El tacto: {wait, gap, late, rebound, curve, pulse}, como en PluckFeel. Cambiarlo es solo para ajustarlo con el lápiz: ni
+    // la partitura ni lo que se exporta lo siguen.
+    godot::Dictionary get_pluck_feel() const;
+    void set_pluck_feel(const godot::Dictionary& feel); // Lo que falte se queda como estaba
     void clear_strokes();
     // `spread`, en [0, 1], abre la capa alrededor de `pan`: sus notas se reparten a los dos lados.
     void set_layer_pan(int layer_id, float pan, float spread);
@@ -139,6 +150,7 @@ private:
     const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
 
     std::unique_ptr<chroma::AudioDevice> audio_;
+    chroma::PluckFeel feel_;
     chroma::MixExport export_; // Al destruirse para su hilo y borra lo que lleve a medias
     std::shared_ptr<chroma::ReplaySound> replay_;
     chroma::VideoExport video_; // Igual que export_

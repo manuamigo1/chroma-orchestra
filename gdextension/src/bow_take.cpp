@@ -6,7 +6,9 @@
 
 using namespace godot;
 
-void BowTake::begin(double bpm, double seconds, float height, float pressure, float pan, float place) { take_.begin(bpm, seconds, {height, pressure, pan, place}); }
+void BowTake::begin(double bpm, double seconds, float height, float pressure, float pan, float place, double strike) {
+    take_.begin(bpm, seconds, {height, pressure, pan, place}, strike);
+}
 
 void BowTake::add(double seconds, float height, float pressure, float pan, float place) { take_.add(seconds, {height, pressure, pan, place}); }
 
@@ -24,7 +26,7 @@ PackedFloat32Array BowTake::finish() {
 }
 
 void BowTake::_bind_methods() {
-    ClassDB::bind_method(D_METHOD("begin", "bpm", "seconds", "height", "pressure", "pan", "place"), &BowTake::begin);
+    ClassDB::bind_method(D_METHOD("begin", "bpm", "seconds", "height", "pressure", "pan", "place", "strike"), &BowTake::begin, DEFVAL(0.0));
     ClassDB::bind_method(D_METHOD("add", "seconds", "height", "pressure", "pan", "place"), &BowTake::add);
     ClassDB::bind_method(D_METHOD("finish"), &BowTake::finish);
 }

@@ -13,7 +13,8 @@ class BowTake : public godot::RefCounted {
 public:
     // Al apoyar, con el tempo de la escena. Los segundos, de cualquier reloj que no retroceda. `height`, `pressure` y `pan`,
     // como en AudioBridge::lower_bow(); `place`, el sitio en la pincelada, en la unidad que se quiera.
-    void begin(double bpm, double seconds, float height, float pressure, float pan, float place);
+    // `strike`, solo en las gotas sueltas: los segundos que se espera a la fuerza del toque (get_pluck_feel().wait).
+    void begin(double bpm, double seconds, float height, float pressure, float pan, float place, double strike);
     void add(double seconds, float height, float pressure, float pan, float place); // La última, al levantar
     godot::PackedFloat32Array finish(); // Los puntos: 5 números por cada uno (layer_orders.h)
 

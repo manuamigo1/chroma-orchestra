@@ -28,4 +28,13 @@ inline LayerConfig bow_layer(int role) noexcept {
     return layer;
 }
 
+// Igual, la de las gotas sueltas (pluck.h): arpa y celesta.
+inline LayerConfig pluck_layer(int role) noexcept {
+    LayerConfig layer = role_layer(role);
+    layer.pattern = MidiPattern();
+    layer.max_polyphony = kMaxPlucksPerLayer;
+    layer.bowed = role >= 0 && role < kStrokePatternCount && can_pluck(layer.instrument);
+    return layer;
+}
+
 } // namespace chroma

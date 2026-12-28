@@ -73,7 +73,9 @@ void OfflineRenderer::apply(const ScoreEvent& event) {
         },
         [&](const ScoreEvent::DrawBow& e) {
             finish_drawing(); // Solo hay una mano
-            if (!engine.lower_bow(e.slot, e.layer, score_.bows.at(e.stroke).tone)) return;
+            const BowPoint& first = score_.bows.at(e.stroke).points[0];
+            engine.bow_hand().peak.store(first.pressure, std::memory_order_relaxed);
+            if (!engine.lower_bow(e.slot, e.layer, score_.bows[e.stroke].tone, first)) return;
             drawing_ = e;
             drawn_from_ = event.beat;
         },

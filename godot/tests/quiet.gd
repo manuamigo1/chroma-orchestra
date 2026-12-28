@@ -19,7 +19,7 @@ static func canvas() -> Node2D:
 
 ## Los tests que podrían sonar: abren el puente por su cuenta o devuelven el sonido.
 static func loud_tests() -> PackedStringArray:
-	var opens := RegEx.create_from_string("instantiate\\(\"AudioBridge\"\\)|(?<!Fake)AudioBridge\\.new\\(|audio_smoke_test")
+	var opens := RegEx.create_from_string("instantiate\\(\"AudioBridge\"\\)|(?<!Fake)AudioBridge\\.new\\(|_smoke_test")
 	var loud := PackedStringArray()
 	for file in DirAccess.get_files_at("res://tests"):
 		if file.get_extension() != "gd" or file == "quiet.gd":

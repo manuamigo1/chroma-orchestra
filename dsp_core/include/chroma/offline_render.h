@@ -43,7 +43,7 @@ struct ScoreEvent {
     struct SetLevel { Instrument instrument; float level; };
     struct SetCues { int role; bool enabled; }; // Engine::set_cues()
     // Trazos de arco (bow.h). `stroke`, en Score::bows. SetBow lo pone en su beat; DrawBow lo toca antes a mano, desde este
-    // instante y con el pulso del gesto, y al acabar lo deja puesto.
+    // instante y con el pulso del gesto, y al acabar lo deja puesto. Valen también para las gotas sueltas (pluck.h).
     struct SetBow { std::size_t slot, layer, stroke; };
     struct DrawBow { std::size_t slot, layer, stroke; };
     struct SetBowMask { std::size_t slot; std::uint32_t mask; };
