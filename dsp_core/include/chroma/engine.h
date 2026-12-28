@@ -8,6 +8,8 @@
 
 #include "chroma/arc.h"
 #include "chroma/body_filter.h"
+#include "chroma/bow.h"
+#include "chroma/bow_voice.h"
 #include "chroma/bowed_string_voice.h"
 #include "chroma/breath.h"
 #include "chroma/celesta_voice.h"
@@ -35,9 +37,9 @@ namespace chroma {
 //
 // Con el audio detenido: prepare(), harmony() y set_variation().
 // Hilo de audio:         process() y, entre bloques, set_layer(), clear_layer(),
-//                        touch_layer(), set_gesture(), set_phase_mask(), set_bpm() y set_scene().
+//                        touch_layer(), set_gesture(), set_phase_mask(), set_bpm(), set_scene() y los trazos de arco.
 //                        También valen con el audio detenido. Al final de un render, let_ring().
-// Desde cualquier hilo:  set_playing(), modulation(), instrument_level(), feedback().
+// Desde cualquier hilo:  set_playing(), modulation(), instrument_level(), bow_hand(), feedback().
 class Engine {
 public:
     static constexpr std::size_t kMaxLayers = kLayerCount;
@@ -78,6 +80,19 @@ public:
     // pausa, en el acto, y si trae notas escritas el reloj salta a la primera. Si ya había una escena en espera, la sustituye.
     bool set_scene(const Scene& scene) noexcept;
     HarmonyEngine& harmony() noexcept { return harmony_; }
+
+    // --- Trazos de arco (bow.h), en una capa con LayerConfig::bowed. Hay kMaxBowStrokes sitios, que elige quien llama. Quitar
+    // la capa quita también los suyos.
+
+    // Un gesto ya grabado, nuevo o en lugar del que hubiera. Si el reloj está a mitad del trazo, entra en rampa; si se acaba de
+    // tocar en vivo en ese mismo sitio, no se repite hasta la vuelta siguiente.
+    bool set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke) noexcept;
+    void clear_bow(std::size_t slot) noexcept; // Suelta la cuerda
+    // El lápiz toca la cuerda y, hasta lift_bow(), manda bow_hand(). Solo hay una mano: si ya había un trazo en vivo, se levanta.
+    // Suena también en pausa. Al levantarlo, el sitio queda en silencio hasta que llegue el gesto grabado con set_bow().
+    bool lower_bow(std::size_t slot, std::size_t layer, Tone tone) noexcept;
+    void lift_bow() noexcept;
+    BowHand& bow_hand() noexcept { return hand_; }
 
     void set_playing(bool playing) noexcept { playing_.store(playing, std::memory_order_relaxed); }
     // Nivel del instrumento en todas sus capas (modulation.h).
@@ -142,6 +157,8 @@ private:
         bool has_body = false;
         std::array<Svf, 2> low_modes;           // Resonancias que la IR no resuelve
         std::array<float, 2> low_mode_gain{};   // 0 = sin modo
+        std::array<Svf, 2> far_low_modes;       // Los del otro lado: solo en una capa de arco
+        OnePoleSmoother stack;                  // Y cuánto cede cada trazo al apilarse con otros
         Lfo tremolo_lfo, wobble_lfo;
         OnePoleSmoother cutoff, send, expression, tremolo, wobble;
         SendSmoother water, echo, breeze;    // Envíos a los buses globales (send_fx.h)
@@ -154,6 +171,7 @@ private:
         HarpVoice harp;
         ClarinetVoice clarinet;
         CelestaVoice celesta;
+        BowVoice bow;
         IInstrumentVoice* synth = &viola;
 
         Voice() = default;
@@ -165,6 +183,32 @@ private:
         int midi = 0;
         bool mirror = false; // Es el reflejo de otra
         std::uint64_t order = 0;
+        std::size_t stroke = kNoBow;                 // El trazo de arco que la mueve, mientras no se suelte
+        int asked = 0;                               // La nota a la que apunta su altura
+        std::uint32_t dwell = 0;                     // Pasos de control que le faltan para llegar a ella
+        std::array<OnePoleSmoother, 2> toward_side;  // En una capa de arco, cada voz tiene su sitio
+    };
+
+    // Un trazo de arco. Se toca una vez por cada vuelta de su sección: `pass` dice cuál fue la última.
+    struct Bow {
+        BowStroke stroke;
+        bool used = false;   // Tiene un gesto grabado
+        bool lifted = false; // Se acaba de tocar en vivo: esta vuelta ya ha sonado
+        std::size_t layer = 0;
+        std::uint64_t pass = kNoPass;
+        double start = 0.0;       // Beat de la escena en el que empezó esa vuelta
+        std::uint64_t next = 0;   // Muestra en la que hay que volver a mirarlo
+    };
+    static constexpr std::size_t kNoBow = ~std::size_t{0};
+    static constexpr std::uint64_t kNoPass = ~std::uint64_t{0};
+
+    // Quién suena, para decidir quién deja sitio a una nota nueva.
+    struct Census {
+        int held = 0;                  // En la capa que pregunta
+        std::size_t sounding = 0;
+        Voice* oldest_in_layer = nullptr;
+        Voice* victim = nullptr;       // La que cede si están las 24
+        bool silenced = false;         // Y nadie nota que se vaya
     };
 
     // Una vuelta del patrón de una capa sin respiración. Con dos secciones, cada una es una vuelta.
@@ -194,7 +238,17 @@ private:
     void enter_scene(double bar) noexcept;
     void trigger_due_events(std::size_t layer_index) noexcept;
     void start_note(std::size_t layer_index, int midi, float velocity, std::uint64_t gate, float ramp = 0.0f) noexcept;
+    Census census(std::size_t layer_index) noexcept;
     float touch_amount(std::size_t layer_index, bool counts) noexcept;
+    bool is_bowed(std::size_t layer_index) const noexcept { return layers_[layer_index].state == LayerState::On && layers_[layer_index].config.bowed; }
+    bool is_live(const Voice& voice) const noexcept { return voice.stroke != kNoBow && voice.stroke == live_; }
+    std::uint64_t follow_bows(std::size_t layer_index) noexcept;
+    void start_bow(std::size_t slot, std::size_t layer_index, const BowPoint& at, Tone tone, float ramp) noexcept;
+    void steer(Voice& voice, const BowPoint& at, Tone tone, bool snap) noexcept;
+    void steer_bows() noexcept;
+    void release_bow(std::size_t slot) noexcept;
+    void rewind_bows(std::size_t layer_index, bool replay) noexcept;
+    BowPoint read_hand() const noexcept;
     void start_mirror(std::size_t layer_index, const BreathNote& note) noexcept;
     std::uint64_t follow_mask(std::size_t layer_index) noexcept;
     bool in_cue(const Layer& layer, std::uint64_t& change) const noexcept;
@@ -221,6 +275,12 @@ private:
     std::array<std::vector<float>, kInstrumentCount> body_irs_;
     std::array<Layer, kMaxLayers> layers_{};
     std::array<Voice, kMaxVoices + kFadeSlots> voices_{};
+    std::array<Bow, kMaxBowStrokes> bows_{};
+    BowHand hand_;
+    std::size_t live_ = kNoBow;    // El trazo que se está dibujando
+    std::size_t live_layer_ = 0;
+    Tone live_tone_ = Tone::Natural;
+    bool live_waits_ = false;      // Aún no ha sonado
     std::uint64_t note_counter_ = 0;
     OnsetCrowd crowd_; // Entre todas las capas
     std::uint32_t mirror_counter_ = 0; // Aparte: un reflejo no cambia el azar de las demás notas
@@ -231,7 +291,8 @@ private:
     float travel_decay_ = 1.0f, agitation_decay_ = 1.0f;
     float level_decay_ = 1.0f;    // Por muestra
     std::uint32_t control_phase_ = 0;
-    std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1, side_tail_samples_ = 1;
+    std::uint32_t fade_in_samples_ = 1, fade_out_samples_ = 1, side_tail_samples_ = 1, bow_tail_samples_ = 1;
+    std::uint32_t bow_dwell_ = 0;  // Pasos de control
     float wobble_range_ = 0.0f; // Muestras
     bool was_playing_ = false;
     bool ringing_ = false; // let_ring()

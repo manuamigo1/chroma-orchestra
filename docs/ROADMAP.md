@@ -293,13 +293,38 @@ Completado (2026-12-27) y probado con la Wacom. Solo Godot. Antes el lienzo y la
 - **Archivos:** `painting.gd`, `canvas_background.gd`, `landscape.gd`, `land_shape.gd`, `musical_stroke.gd`, `mirror_guides.gd`, `main_canvas.gd`, `work.gd`, `snapshot.gd`, `work_keeper.gd`, `work_cover.gd`, `replay.gd`, `film.gd` y `notebook.gd`. No cambian `reel.gd`, `dsp_core` ni el puente.
 - **Tests:** grupo nuevo `ventana`, con ventanas mayor, menor, 4:3 y ultrapanorámica: márgenes, guardar y reabrir, goma, 8x, colinas, repetición, medidas del vídeo y redimensionado en vivo. Después, todos los grupos, con GPU los de siempre, y `video_check.gd`. En `rehacer`, la comprobación de la colina en otra ventana (`land.resize`) hay que adaptarla.
 
+### Slice 19 — Trazos de arco
+
+El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un trazo es una voz, para construir acordes nota a nota.
+
+**Decidido:**
+- **Gesto grabado:** calla al levantar el lápiz y vuelve en su mismo beat, cada vez que vuelve su sección, con su presión y su duración.
+- **Notas:** la altura (Y) elige la nota y el color, qué notas hay. Paso ligado, sin glissando libre, con histéresis en las fronteras. X sigue siendo el paneo.
+- **Excitación:** la presión sostiene y modula el sonido, sin tener que mover el lápiz. La velocidad del lápiz no entra.
+- **Forma de tocar:** se elige en la caja de la gota, para cello, viola y clarinete.
+- **Capas:** una compartida por papel, con polifonía interna.
+
+#### Slice 19a — Motor
+
+**Completado (2026-12-28) y aprobado de oído.** Solo `dsp_core` y solo cello. El resumen está en `CLAUDE.md`.
+
+#### Slice 19b — Puente, cinta, exportación y lienzo
+
+Sin empezar. El reparto en pasos se propone al arrancarlo.
+
+- **Puente y cola:** `set_bow`, `clear_bow`, `lower_bow` y `lift_bow` van por la cola SPSC; `bow_hand()`, por `std::atomic`. Un `BowStroke` ocupa unos 2 KB: por medir si cabe en la cola o si necesita slots fijos, como los trazos.
+- **Partitura:** `Score`, `OfflineRenderer`, `ScoreRecorder` y la foto (`snapshot`) tienen que conocer los trazos de arco, para «Guardar», «Volver a ver» y el vídeo.
+- **Cinta y archivo:** la forma de tocar de cada trazo y su gesto con sus beats. Las obras anteriores se abren como hasta ahora.
+- **Lienzo:** la opción en la caja de la gota; la capa compartida en `layer_pool.gd`; goma (`phase_mask`), matices, Deshacer y Rehacer. Por decidir, qué hace la simetría y cómo se ve un trazo mientras calla.
+- **Con la Wacom en la mano:** la curva de presión y el punto ligeramente nasal del registro medio-agudo a solas. Hasta entonces, el timbre no se toca.
+- **Sin fecha dentro del slice:** el timbre frotado de la viola y el soplado del clarinete.
+
 ## Futuro, a discutir
 
 Nada de esto está decidido. Se habla antes de planificarlo.
 
-- **Respuesta continua, tipo arco de cello:** el sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un trazo es una voz, para construir acordes nota a nota. Hoy un trazo pone en marcha un patrón, y los cercanos comparten capa.
-- **Dibujar con MIDI:** el eje vertical, filtrado a las notas de la tonalidad o del acorde activo (*Scale/Chord Fold*). Usaría los eventos del Slice 17.
-- **Dos modos de lienzo:** Modo Libre, de bucles y texturas, como hoy; y Modo Pieza, lineal, con MIDI.
+- **Dibujar con MIDI:** el eje vertical, filtrado a las notas de la tonalidad o del acorde activo (*Scale/Chord Fold*). Los trazos de arco del Slice 19 ya eligen así la nota. Usaría los eventos del Slice 17.
+- **Dos modos de lienzo:** Modo Libre, de bucles y texturas, como hoy; y Modo Pieza, lineal, con MIDI. Se dejó para después del Slice 19.
 
 ## Ideas sin slice asignado
 

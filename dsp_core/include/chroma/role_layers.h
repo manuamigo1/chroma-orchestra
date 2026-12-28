@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chroma/bow.h"
 #include "chroma/stroke_patterns.h"
 
 namespace chroma {
@@ -15,6 +16,15 @@ inline LayerConfig role_layer(int role) noexcept {
     layer.instrument = kByRole[role];
     layer.role = role;
     if (layer.instrument == Cello) layer.register_base -= 12;
+    return layer;
+}
+
+// La capa que comparten todos los trazos de arco de un papel; vacía si su instrumento no sabe tocarlos.
+inline LayerConfig bow_layer(int role) noexcept {
+    LayerConfig layer = role_layer(role);
+    layer.pattern = MidiPattern();
+    layer.max_polyphony = kMaxBowsPerLayer;
+    layer.bowed = role >= 0 && role < kStrokePatternCount && can_bow(layer.instrument);
     return layer;
 }
 

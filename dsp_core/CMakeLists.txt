@@ -1,6 +1,7 @@
 # dsp_core: sin Godot, sin godot-cpp y sin miniaudio (regla 1 de CLAUDE.md).
 add_library(dsp_core STATIC
     src/engine.cpp
+    src/bow.cpp
     src/breath.cpp
     src/mirror_voice.cpp
     src/room.cpp
@@ -42,7 +43,8 @@ if(BUILD_TESTING)
                   agua eco brisa matices slice12 espejo reflejo slice12b
                   secciones costuras suite slice13
                   sala mono ataque arco
-                  niveles exportar partitura pieza)
+                  niveles exportar partitura pieza
+                  frotar arcos slice19a)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})
     endforeach()
