@@ -10,13 +10,56 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
+### Slice 19c — Bucle de los arcos y orden del paisaje
+
+**Diseño aprobado (2026-12-28), sin empezar.** Va antes del 20b, en dos commits.
+
+**Bucle de 1, 2 o 4 compases, para arcos y gotas sueltas:**
+- **Ciclo:** el menor de 4, 8 o 16 beats en el que cabe el gesto; si dura más, 8, 16… compases, entero. Se deduce del beat de su último punto: `FORMAT` no sube.
+- **Margen:** en los arcos, 0,25 beats de más no pasan al ciclo siguiente, y esa cola se suelta al volver a empezar. En las gotas no hay margen: se perdería la última nota.
+- **Dónde:** en el punto del compás en el que se tocó, a su velocidad y con silencio el resto, en A y en B, con el acorde vigente. La rejilla empieza con cada vuelta de la pieza; si el ciclo no cabe en una, con las que hagan falta. En el Chopin (26 compases) se reajusta en cada vuelta.
+- **`lifted`:** calla solo la pasada en la que se tocó. Si el gesto se ha pasado un poco del ciclo, la siguiente ya ha empezado y entra en rampa.
+- **La vuelta:** `Bow.since_start()` y `Engine::follow_bows()` hacen la misma cuenta. La tinta tarda 2,6 beats en secarse, así que el shader conoce dos pasadas: la de ahora y la anterior, que sigue secándose. No cambian el contraste, la curva de presión ni el timbre.
+- **Lo ya pintado:** los arcos guardados suenan también con la regla nueva. Coinciden más a la vez, y el límite sigue siendo de 6. Sin arcos, idéntico bit a bit; `kSoundVersion` no cambia.
+
+**Orden del paisaje:** fondo → cielo → colinas → mancha, hierba, silueta y Grafito, por orden de creación → trazos.
+- La forma se inserta ya en su sitio de `Landscape.shapes`, que usan también la miniatura, «Volver a ver» y el vídeo. Mientras se dibuja se ve también en su sitio; hay que medir lo que cuesta.
+- **Obras anteriores:** conservan su orden. Una marca en las tomas nuevas distingue unas de otras al repetir la cinta: la bruma de «La gran ola» va pintada sobre el Fuji y tiene que seguir ahí. `DRAWING_VERSION` no sube.
+- **Lo que se pierde:** una colina ya no tapa una silueta, una mancha ni un boceto a Grafito.
+
+**Tests:** `arcos`, `pulso`, `vuelta`, `paisaje` y `ola`, y un render nuevo para aprobar de oído.
+
+### Slice 19d — Apagar y encender trazos
+
+**Diseño aprobado (2026-12-28), sin empezar.** Detrás del 19c y antes del 20b.
+
+- **Gesto:** un toque corto y quieto en Deformar (menos de 0,25 s y 8 px), con su botón o con Espacio, o un clic corto del botón derecho o lateral. Mantenerlo sigue deformando. La barra no crece.
+- **En el motor:** una marca propia, por la cola, aparte de la máscara de la goma: a 0, esa máscara libera la capa o el sitio. El bucle se cierra como en un hueco y vuelve en rampa; el arco suelta su voz y conserva su sitio; la gota deja de pulsar y lo que resuena se apaga solo.
+- **Un grupo de bucles se apaga y se enciende entero:** todos los trazos de la capa toman el estado contrario al del que se toca y **se atenúan, o se encienden, juntos en pantalla**. Arcos y gotas van de uno en uno.
+- **Un trazo nuevo encima de un grupo apagado:** no hereda el estado.
+  - `muted` es de cada trazo, no de la capa, y uno nuevo nace siempre encendido. La capa suena mientras le quede alguno encendido.
+  - Se une a la capa con las reglas de siempre (`JOIN_DISTANCE`), así que **no abre otra ni gasta una de las 12**. Suena desde que se apoya el lápiz; los demás siguen apagados y tenues.
+  - Solo los encendidos cuentan para la máscara, la densidad, la presencia, el paneo, los matices y la nota pedal. El registro, el motivo y el color siguen siendo los del ancla, aunque esté apagada, como al unirse a cualquier grupo.
+  - En un grupo así, tocar uno apagado los enciende todos, y tocar el encendido los apaga todos.
+- **Un grupo apagado conserva su capa,** y cuenta para las 12 y para las 3 de su papel.
+- **Aspecto:** fantasma tenue, sin actividad ni vuelta. La goma lo borra igual, y al encenderlo sigue borrado lo que se borró.
+- **Lo demás:** entra en Deshacer y Rehacer, en la cinta (un `Tape.Kind` nuevo, al final), en el `.wav` y en el vídeo. En el archivo, `muted` es opcional: si falta, está encendido.
+- **Sin nada apagado:** idéntico bit a bit.
+- **Tests:** `dsp_test`, `audio_device_test`, `audio_bridge_check.gd`, `obras`, `rehacer`, `cinta` y un grupo nuevo, `apagar`.
+
+### `FORMAT` 4, compartido por el 19d y el 20b
+
+- Sirve para los dos: `muted` en el trazo y su toma en la cinta (19d), y `drops` y el toque suelto (20b). Son campos distintos y opcionales; una obra puede llevar uno, otro o los dos, y cada uno se lee por su cuenta. Si falta, vale lo de siempre: encendido y sin gotas.
+- **Se escribe el menor que haga falta:** 4 si hay algo apagado (también si solo queda en la cinta) o gotas sueltas; 3 si solo hay arcos; 2 si no hay nada de eso. Hoy los arcos escriben `WorkFile.FORMAT`: al subirlo a 4 necesitan su propia constante.
+- **Condición:** que no se publique ninguna versión entre los dos cortes. Si se publicase con solo el 19d, no sabría leer las gotas, y el 20b tendría que ser el 5.
+
 ### Slice 20 — Dibujar la melodía
 
 **Diseño aprobado (2026-12-28).** El 20a está escrito, pendiente de aprobar de oído y con la Wacom; el 20b y el 20c, sin empezar. Cada toque del lápiz es una nota y, al arrastrar, suena cada cuerda que cruza el trazo. Es otro toque del pincel, en el lienzo de siempre, y aprovecha lo que ya hay de los trazos de arco: gesto grabado, vuelta en su beat, goma, cinta y archivo.
 
 **Decidido:**
 - **Instrumentos:** arpa y celesta, con Gotas/Puntos; con un pigmento claro, la celesta, como hasta ahora. Sus voces ya existen y no se tocan. El clarinete necesita antes un timbre soplado: queda fuera.
-- **Notas:** la altura (Y) elige la nota y el color, entre cuáles, con la regla de los arcos (`bow_note()`): tierras, fundamental y quinta; cuerpo, la tríada; luces, también la 7.ª y la 9.ª. Se guarda la altura, nunca la nota. Como el gesto vuelve en el mismo beat de su sección, encuentra el mismo acorde y la melodía se repite igual; solo cambia con la escena.
+- **Notas:** la altura (Y) elige la nota y el color, entre cuáles, con la regla de los arcos (`bow_note()`): tierras, fundamental y quinta; cuerpo, la tríada; luces, también la 7.ª y la 9.ª. Se guarda la altura, nunca la nota. El gesto vuelve cada 1, 2 o 4 compases (Slice 19c), así que la melodía **no se repite idéntica**: conserva el ritmo y el dibujo, y sus notas se adaptan al acorde vigente en cada vuelta, dentro de una sección y al cruzar de A a B. También cambia con la escena.
 - **Ritmo:** en directo, el de la mano. Al volver, el trazo entero se acerca a la semicorchea más próxima y se corrigen tres cuartas partes del desvío. Dentro del trazo no se ajusta nada: un *glissando* conserva su forma.
 - **Un solo lienzo:** convive con bucles y arcos. Los dos modos siguen en «Futuro, a discutir».
 
@@ -36,7 +79,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 **Elegirlo y verlo:**
 - **Caja de la gota:** la fila «toque» sale también con Gotas/Puntos, con dos muestras dibujadas: **bucle** (lo de siempre) y **suelto**. Cada herramienta recuerda el suyo. El aviso dice «Gotas · sueltas» o «Puntos · sueltos». Sin rejillas, líneas de altura ni nombres de notas.
 - **Dibujo:** una gota por nota tocada, más gorda cuanto más fuerte, y entre ellas un hilo fino por donde pasó el lápiz. Un toque es una sola gota. La punta cambia el tamaño, no el sonido. Las gotas se fijan al pintar: cambiar de escena no las mueve.
-- **La vuelta:** cada nota enciende el punto del trazo donde suena. De noche, un destello; en papel, la gota se moja y se seca. Si la escena es otra y la nota cae entre dos gotas, se enciende ahí el hilo. Se deduce solo del sitio de la pieza, como en los arcos, así que vale hacia atrás y en el vídeo.
+- **La vuelta:** cada nota enciende el punto del trazo donde suena. De noche, un destello; en papel, la gota se moja y se seca. Si el acorde o la escena son otros y la nota cae entre dos gotas, se enciende ahí el hilo. Se deduce solo del sitio de la pieza, como en los arcos, así que vale hacia atrás y en el vídeo.
 
 **Qué guarda el gesto:**
 - **Lo mismo que un arco:** `{section, beat, points}`, medido una vez a 30 Hz, más `drops`: el sitio y la fuerza de cada gota pintada. `beat` ya va ajustado al pulso, y el primer punto lleva la fuerza con la que sonó el toque.
@@ -58,7 +101,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 - **Simetría:** se dibujan las copias, pero es una sola nota, en el centro, sin apertura, voz espejo ni Eco mínimo.
 - **Cinta y «Volver a ver»:** el gesto y sus gotas viajan en la toma; al repetir no se vuelve a medir. La primera vez suena con el ritmo de la mano y después, con el ajustado, igual que en directo.
 - **`.wav` y vídeo:** el `.wav` lleva las notas desde el principio, cada una en su beat; el vídeo, lo que se ve en «Volver a ver».
-- **Versiones:** `FORMAT` 4 **solo en las obras con gotas sueltas**; con arcos sigue siendo 3 y, sin nada de eso, 2. `DRAWING_VERSION` y `kSoundVersion` no suben, y «La gran ola» no se rehace. `Touch` está en los archivos: el valor nuevo va al final.
+- **Versiones:** `FORMAT` 4 en las obras con gotas sueltas, el mismo del 19d (véase «`FORMAT` 4»); con solo arcos sigue siendo 3 y, sin nada de eso, 2. `DRAWING_VERSION` y `kSoundVersion` no suben, y «La gran ola» no se rehace. `Touch` está en los archivos: el valor nuevo va al final.
 - **Sin gotas sueltas:** idéntico bit a bit.
 
 **Cortes,** cada uno en su commit, con sus tests y su prueba con la Wacom:
