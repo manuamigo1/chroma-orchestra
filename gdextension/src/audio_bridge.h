@@ -95,7 +95,8 @@ public:
     int get_active_scene() const;  // La que suena
     int get_pending_scene() const; // La que espera al compás, o -1
     int get_section() const; // La sección que suena de la escena activa: 0 = A, 1 = B
-    // {section, beat}: la sección y lo que lleva, en beats. Los dos a la vez, para que no los separe un cambio.
+    // {section, beat, passes}: la sección, lo que lleva, en beats, y las últimas vueltas de cada una (make_place, en
+    // layer_orders.h). Todo a la vez, para que no lo separe un cambio.
     godot::Dictionary get_section_place() const;
 
     // Exporta a un .wav lo que hay en el lienzo: la escena activa entera, desde su principio, con las
@@ -134,7 +135,7 @@ protected:
     static void _bind_methods();
 
 private:
-    chroma::HarmonyEngine::Span current_span(double& scene_beat) const;
+    const chroma::HarmonyEngine& current_harmony(double& scene_beat) const; // La de la escena que suena, y lo que lleva
     const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
 
     std::unique_ptr<chroma::AudioDevice> audio_;

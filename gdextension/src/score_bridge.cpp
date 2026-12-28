@@ -1,6 +1,9 @@
 #include "score_bridge.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
+#include <vector>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/error_macros.hpp>
@@ -72,7 +75,34 @@ void ScoreBridge::set_bow_mask(int slot, std::int64_t mask) {
 
 void ScoreBridge::clear_bow(int slot) { ERR_FAIL_COND_MSG(!recorder_->clear_bow(static_cast<std::size_t>(slot)), kNoBow); }
 
-Dictionary ScoreBridge::section_place_at(double seconds) const { return make_place(recorder_->section_at(seconds), recorder_->section_beat_at(seconds)); }
+// Las vueltas se cuentan hacia atrás, de principio a principio, hasta dar con el de la escena.
+Dictionary ScoreBridge::section_place_at(double seconds) const {
+    constexpr double kJustBefore = 1.0e-3; // Beats
+    const int section = recorder_->section_at(seconds);
+    const double beat = recorder_->section_beat_at(seconds);
+    const std::uint32_t tag = recorder_->scene_tag_at(seconds);
+    if (tag == 0) return make_place(section, beat, nullptr, {});
+    const chroma::HarmonyEngine& harmony = (*scenes_)[tag - 1].scene.harmony;
+    const auto length_of = [&harmony](int wanted) {
+        std::size_t i = 0;
+        while (harmony.span(i).section != wanted) ++i;
+        return harmony.span(i).length;
+    };
+    std::vector<SectionPass> recent{{section, beat, length_of(section)}};
+    // En la cola la cuenta sigue, pero la pieza se ha quedado en su último beat (ScoreRecorder::section_beat_at).
+    const double end = recorder_->score().beats;
+    const double now = end > 0.0 ? std::min(recorder_->beat_at(seconds), end) : recorder_->beat_at(seconds);
+    double since = beat;
+    while (recent.size() <= harmony.order_size() && now - since > kJustBefore) {
+        const double before = recorder_->seconds_at(now - since - kJustBefore);
+        const int last = recorder_->section_at(before);
+        const double lasted = recorder_->section_beat_at(before) + kJustBefore;
+        if (recorder_->scene_tag_at(before) != tag || std::abs(lasted - length_of(last)) > 2.0 * kJustBefore) break; // Otra escena, o cortada
+        since += length_of(last);
+        recent.push_back({last, since, length_of(last)});
+    }
+    return make_place(section, beat, &harmony, recent);
+}
 
 void ScoreBridge::set_layer_pan(int layer_id, float pan, float spread) {
     chroma::LayerModulation* const modulation = recorder_->modulation(static_cast<std::size_t>(layer_id));

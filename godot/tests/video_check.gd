@@ -8,10 +8,11 @@ const Quiet := preload("res://tests/quiet.gd")
 const Replay := preload("res://scripts/replay.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Film := preload("res://scripts/film.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 
 const SIZE := Vector2i(1152, 648)
 const GRID := Vector2i(16, 9)
-# Inventada: una A en La menor y una B en Fa mayor.
+# Inventada: una A en La menor y una B en Fa mayor. Corta, para que lo que se pinta en la primera A vuelva en el vídeo.
 const SCENE := """chroma-scene 1
 name Folk - Minor Prog 1
 mode AMinor
@@ -20,13 +21,9 @@ form A B
 section A
 chord 4 9 9 0 4 9
 chord 4 5 5 5 9 0
-chord 4 0 0 0 4 7
-chord 4 7 7 7 11 2
 section B
 chord 4 5 5 5 9 0
 chord 4 7 7 7 11 2
-chord 4 4 4 4 7 11
-chord 4 9 9 9 0 4
 """
 
 var _failures := 0
@@ -82,7 +79,9 @@ func _open_app() -> void:
 
 func _paint() -> void:
 	_pick(0, 0)
+	_canvas._touch = Brushes.Touch.BOW
 	await _draw(func(t: float) -> Vector2: return Vector2(90 + 960 * t, 540 + 34 * sin(TAU * t)), 0.75, 1.5)
+	_canvas._touch = Brushes.Touch.LOOP
 	_pick(1, 6)
 	await _draw(func(t: float) -> Vector2: return Vector2(180 + 420 * t, 330 - 70 * sin(PI * t)), 0.8, 1.1)
 	_canvas._set_land(true)
@@ -130,7 +129,7 @@ func _watch() -> void:
 		slowest = maxf(slowest, (Time.get_ticks_usec() - before) * 0.001)
 		arrived += int(replay.has_arrived)
 	_check(arrived > 80 and slowest < 120.0, "Recorrerla no se atasca (%d de 120 al momento; el peor fotograma, %.0f ms)" % [arrived, slowest])
-	for part: Array in [[0.3, "tira_mitad"], [0.62, "tira_b"], [1.0, "tira_noche"]]:
+	for part: Array in [[0.3, "tira_b"], [0.45, "tira_arco"], [1.0, "tira_noche"]]:
 		replay.drag_to(replay.duration * part[0])
 		await _seconds(0.3)
 		await _shot(part[1])
@@ -153,10 +152,25 @@ func _film() -> void:
 	var worst := 0.0
 	var shots := _shots
 	var while_minimized := 0.0
+	var walked := Vector2(INF, -INF) # El recorrido del arco, en px de la pincelada, y cuántos beats se ha visto
+	var seen_at := Vector2(INF, -INF) # beats de la pieza; y el último, contado desde su A
+	var latest := 0.0
+	var pictured := false
 	while film.is_running:
 		var before := Time.get_ticks_usec()
 		await _frames(1)
 		worst = maxf(worst, (Time.get_ticks_usec() - before) * 0.001)
+		if film.is_running and not film._painting.strokes.is_empty():
+			var light: Node2D = film._painting.strokes[0]._light
+			var passing: Variant = light.get_instance_shader_parameter(&"passing")
+			if passing != null and passing.z > 0.5 and passing.x > 0.3:
+				var head: float = light.get_instance_shader_parameter(&"trail").x
+				walked = Vector2(minf(walked.x, head), maxf(walked.y, head))
+				seen_at = Vector2(minf(seen_at.x, film._deaf.beat), maxf(seen_at.y, film._deaf.beat))
+				latest = maxf(latest, fposmod(film._deaf.beat, 16.0))
+				if head > 500.0 and not pictured and not shots.is_empty():
+					pictured = true
+					Image.create_from_data(film.size.x, film.size.y, false, Image.FORMAT_RGBA8, _last).save_png(shots.path_join("fotograma_arco.png"))
 		if film.progress() > 0.5 and not _shots.is_empty():
 			await _shot("tira_guardando")
 			_shots = ""
@@ -170,6 +184,7 @@ func _film() -> void:
 		if Time.get_ticks_usec() - began > 90.0e6:
 			film.cancel()
 	_check(_audio.get_video_state() == Film.State.DONE, "  y acaba: %d fotogramas en %.1f s; la app no se para mas de %.0f ms" % [film.frames, (Time.get_ticks_usec() - began) * 1.0e-6, worst])
+	_check(walked.x < 250.0 and walked.y > 800.0 and seen_at.x > 15.9 and latest < 4.0, "  con el arco recorrido entero cada vez que vuelve la A (de %.0f a %.0f px; beats %.1f a %.1f, y nunca pasado el %.1f)" % [walked.x, walked.y, seen_at.x, seen_at.y, latest])
 	_check(while_minimized >= 0.8, "  tambien con la ventana minimizada")
 	_check(FileAccess.file_exists(_out) and not FileAccess.file_exists(_out + ".parte") and DisplayServer.window_get_vsync_mode() == vsync, "  con su archivo, sin restos y con la pantalla como estaba")
 	_write_grid(film.size, film.frames / 30.0)

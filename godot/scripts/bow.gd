@@ -9,6 +9,11 @@ const PLACE := 4
 const SPANS := 32 # En los que se reparte su duración para callar lo borrado: un bit cada uno
 const SAMPLE_TIME := 1.0 / 30.0 # s entre dos puntos. Como kPointsPerSecond, en bow_take.h
 const QUIET_TIME := 0.25 # s: un toque más largo cuenta, aunque el lápiz no se mueva
+const AT_ONCE := 6 # Los que suenan a la vez. Como kMaxBowsPerLayer, en bow.h
+# La vuelta, cuando suena solo: beats que hace de los cuatro sitios del lápiz que conoce el shader. El último es lo que tarda en
+# apagarse. Igual que en ribbon.gdshaderinc.
+const LIGHT_AGES: Array[float] = [0.0, 0.12, 0.4, 1.0]
+const INK_AGES: Array[float] = [0.0, 0.35, 1.1, 2.6]
 
 
 ## El que se está dibujando. Las muestras del lápiz entran cuando llegan; quien lo lleva da los pasos.
@@ -84,3 +89,57 @@ static func spread_over(bow: Dictionary, last: int) -> Dictionary:
 	for i in range(0, points.size(), NUMBERS):
 		points[i + PLACE] = last * points[i] / beats
 	return {section = bow.section, beat = bow.beat, points = points}
+
+
+## Beats que hace que le tocó empezar por última vez; infinito si aún no le ha tocado. `passes` son las últimas vueltas de cada
+## sección, tal como las da get_section_place(). Es la cuenta de Engine::follow_bows().
+static func since_start(bow: Dictionary, passes: Array) -> float:
+	var own: PackedFloat64Array = passes[bow.section]
+	for i in range(0, own.size(), 2):
+		var since := own[i] - fmod(bow.beat, own[i + 1])
+		if since >= 0.0:
+			return since
+	return INF
+
+
+## Lo que dura, en beats.
+static func length(bow: Dictionary) -> float:
+	return bow.points[bow.points.size() - NUMBERS]
+
+
+## Dónde estaba el lápiz a los `beat` beats de empezar, en puntos de la cinta, y cuánto apretaba.
+static func pen_at(bow: Dictionary, beat: float) -> Vector2:
+	var points: PackedFloat32Array = bow.points
+	var low := 0
+	@warning_ignore("integer_division")
+	var high := points.size() / NUMBERS - 1
+	while high - low > 1:
+		var middle := (low + high) >> 1
+		if points[NUMBERS * middle] <= beat:
+			low = middle
+		else:
+			high = middle
+	var from := points[NUMBERS * low]
+	var t := clampf((beat - from) / maxf(points[NUMBERS * high] - from, 1e-6), 0.0, 1.0)
+	return Vector2(lerpf(points[NUMBERS * low + PLACE], points[NUMBERS * high + PLACE], t), lerpf(points[NUMBERS * low + 2], points[NUMBERS * high + 2], t))
+
+
+## Si ese instante sigue pintado, con la máscara que conoce el motor. Como BowStroke::is_open().
+static func is_open(bow: Dictionary, bits: int, beat: float) -> bool:
+	return bits >> clampi(int(SPANS * beat / length(bow)), 0, SPANS - 1) & 1
+
+
+## Cuáles ha soltado el motor para dejar sitio a otros: con uno más de los que caben, calla el más antiguo hasta su próxima
+## vuelta. `voices`, cada una desde qué beat hasta cuál, en el orden en que empiezan.
+static func let_go(voices: Array[Vector2]) -> PackedInt32Array:
+	var dropped := PackedInt32Array()
+	var held := PackedInt32Array()
+	for i in voices.size():
+		for k in range(held.size() - 1, -1, -1):
+			if voices[held[k]].y <= voices[i].x:
+				held.remove_at(k)
+		if held.size() == AT_ONCE:
+			dropped.append(held[0])
+			held.remove_at(0)
+		held.append(i)
+	return dropped

@@ -173,7 +173,8 @@ func show_level(delta: float, level: float, playing: bool) -> void:
 	_shown_volume = lerpf(_shown_volume, volume, 1.0 - exp(-delta / VOLUME_TIME)) if absf(_shown_volume - volume) > 0.002 else volume
 	for stroke in strokes:
 		stroke.show_volume(_shown_volume)
-		stroke.show_activity(_activity, _spark, _strike, _calm)
+		if not is_bowed: # Un arco enseña solo lo suyo (Painting._follow_bows)
+			stroke.show_activity(_activity, _spark, _strike, _calm)
 
 
 ## Lo que se ve sonar, en [0, 1].

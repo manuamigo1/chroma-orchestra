@@ -77,6 +77,12 @@ const LIVE_EXPRESSION := Vector2(0.25, 1.0)
 const LIVE_TIME := 0.04 # Constantes de tiempo, en segundos
 const PAN_TIME := 0.08
 const SETTLE_TIME := 0.35
+const BOW_RISE_TIME := 0.03 # El recorrido de un arco que suena solo: al apretar,
+const BOW_FALL_TIME := 0.10 # al soltar
+const BOW_LEAVE_TIME := 0.16 # y al pararse la música con el rastro a la vista
+const BOW_ACTIVITY := Vector2(0.30, 0.75) # La del trazo entero mientras suena, del roce a fondo
+const BOW_ACTIVITY_TIME := Vector2(0.06, 0.45) # Al subir y al bajar
+const BOW_CALM_TIME := Vector2(0.20, 0.90)
 
 ## Cuándo se rehace la cinta mientras se dibuja: con cada muestra del lápiz, una vez por paso o, a ciegas, nunca. Entonces
 ## solo se mide, porque de su ancho depende lo que se lleve la goma. El resultado es el mismo; repetir una grabación
@@ -93,6 +99,8 @@ var is_bowed := false ## De arco (bow.gd): una sola voz, que suena lo que dura e
 var bow := {} ## Su gesto. Vacío mientras se mide
 var bow_slot := -1 ## Su sitio en el motor; -1 = ninguno
 var bow_mask := 0 ## Lo que sabe el motor de lo borrado; 0 = aún no tiene su gesto
+var bow_down := INF ## El beat del reloj en el que se apoyó, si frotó la cuerda
+var bow_up := -INF ## y en el que se levantó. La vuelta en la que se tocó ya ha sonado: espera a la siguiente
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
@@ -126,6 +134,11 @@ var _fresh := 1.0 # 1 mientras se dibuja
 var _wet := 1.0
 var _shown := Vector3(-1.0, 0.0, 0.0) # Actividad, chispa y ataque que ya conoce el shader
 var _calm := -1.0 # La actividad en papel: la misma, sin sobresaltos
+var _bow_glow := 0.0 # Un arco que suena solo: lo que aprieta ahora
+var _bow_lit := 0.0 # cuánto se ve su rastro
+var _bow_shown := false # y si el shader lo está pintando
+var _bow_activity := REST_ACTIVITY # La actividad de un arco es suya, no de su capa
+var _bow_calm := REST_ACTIVITY
 var _pigment := Color.BLACK
 var _bounds := Rect2()
 var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
@@ -363,6 +376,52 @@ func show_activity(activity: float, spark: float, strike: float, calm: float) ->
 	if now.z != _shown.z:
 		_shown.z = now.z
 		_tell(&"strike", now.z)
+
+
+## Un arco que suena solo se recorre: el lápiz que lo pintó vuelve a pasar, con su fuerza, y su rastro se apaga detrás.
+## `beat`, los que hace que le tocó empezar (Bow.since_start); `sounds`, si el motor lo está tocando o acaba de hacerlo.
+func follow_bow(delta: float, beat: float, sounds: bool, playing: bool) -> void:
+	var length := Bow.length(bow)
+	var rubbing := sounds and playing and beat < length
+	var pen := Bow.pen_at(bow, beat) if rubbing else Vector2.ZERO
+	var target := pen.y if rubbing and Bow.is_open(bow, bow_mask, beat) else 0.0
+	_bow_glow = lerpf(_bow_glow, target, 1.0 - exp(-delta / (BOW_RISE_TIME if target > _bow_glow else BOW_FALL_TIME)))
+	var trailing: bool = sounds and beat < length + Bow.INK_AGES[-1]
+	var seen := 1.0 if trailing and playing else 0.0
+	_bow_lit = lerpf(_bow_lit, seen, 1.0 - exp(-delta / (BOW_RISE_TIME if seen > 0.0 else BOW_LEAVE_TIME)))
+
+	var active := (lerpf(BOW_ACTIVITY.x, BOW_ACTIVITY.y, target) if target > 0.0 else 0.0) if playing else REST_ACTIVITY
+	_bow_activity = lerpf(_bow_activity, active, 1.0 - exp(-delta / (BOW_ACTIVITY_TIME.x if active > _bow_activity else BOW_ACTIVITY_TIME.y)))
+	_bow_calm = lerpf(_bow_calm, _bow_activity, 1.0 - exp(-delta / (BOW_CALM_TIME.x if _bow_activity > _bow_calm else BOW_CALM_TIME.y)))
+	show_activity(_bow_activity, 0.0, 0.0, _bow_calm)
+
+	if _unseen or pace == Pace.BLIND:
+		return
+	var shows := _bow_lit > 0.004 and beat < length + Bow.INK_AGES[-1]
+	if shows:
+		var light := PackedFloat32Array()
+		var ink := PackedFloat32Array()
+		for k in Bow.LIGHT_AGES.size():
+			light.append(SPACING * Bow.pen_at(bow, beat - Bow.LIGHT_AGES[k]).x)
+			ink.append(_travel_at(Bow.pen_at(bow, beat - Bow.INK_AGES[k]).x))
+		_light.set_instance_shader_parameter(&"trail", Vector4(light[0], light[1], light[2], light[3]))
+		_tell_ink(&"trail", Vector4(ink[0], ink[1], ink[2], ink[3]))
+	if shows or _bow_shown:
+		var pass_by := Vector3(_bow_glow, maxf(beat - length, 0.0), _bow_lit) if shows else Vector3.ZERO
+		_light.set_instance_shader_parameter(&"passing", pass_by)
+		_tell_ink(&"passing", pass_by)
+	_bow_shown = shows
+
+
+func _tell_ink(parameter: StringName, value: Variant) -> void:
+	_ink.set_instance_shader_parameter(parameter, value)
+	_halo.tell_ink(parameter, value)
+
+
+## La longitud recorrida en papel hasta ese sitio de la cinta, que cuenta también lo que suman los giros.
+func _travel_at(place: float) -> float:
+	var i := clampi(int(place), 0, _travel.size() - 1)
+	return lerpf(_travel[i], _travel[mini(i + 1, _travel.size() - 1)], clampf(place - i, 0.0, 1.0))
 
 
 ## Lo que se le deja oír a su instrumento (balance_sheet.gd): si calla, el trazo queda como un recuerdo.

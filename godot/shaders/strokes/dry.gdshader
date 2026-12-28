@@ -4,7 +4,7 @@ render_mode unshaded, blend_premul_alpha;
 #include "res://shaders/strokes/ink.gdshaderinc"
 
 void fragment() {
-	vec2 m = material(int(medium), UV.x, UV.y);
+	vec2 m = material(int(medium), UV.x, UV.y, wetness(UV.x, UV.y));
 	float a = max(m.x, splash(UV.x, UV.y)) * brightness;
 	COLOR = vec4(pow(tempered(), vec3(m.y)) * a, a);
 }

@@ -4,6 +4,6 @@ render_mode unshaded, blend_mul;
 #include "res://shaders/strokes/ink.gdshaderinc"
 
 void fragment() {
-	vec2 m = material(1, UV.x, UV.y);
+	vec2 m = material(1, UV.x, UV.y, 0.0);
 	COLOR = vec4(pow(tempered(), vec3(m.x * m.y * 1.02 * brightness)), 1.0);
 }

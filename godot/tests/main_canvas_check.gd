@@ -31,6 +31,7 @@ const Painting := preload("res://scripts/painting.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 const FieldGroup := preload("res://scripts/field_group.gd")
 const Replay := preload("res://scripts/replay.gd")
+const ReplayAudio := preload("res://scripts/replay_audio.gd")
 const TimelineStrip := preload("res://ui/timeline_strip.gd")
 const BalanceSheet := preload("res://ui/balance_sheet.gd")
 const WorkFile := preload("res://scripts/work_file.gd")
@@ -43,7 +44,7 @@ const GreatWave := preload("res://scripts/great_wave.gd")
 const Bow := preload("res://scripts/bow.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -225,6 +226,12 @@ func _initialize() -> void:
 		await _check_bow_work()
 		if DisplayServer.get_name() != "headless":
 			await _check_bow_look()
+	if _runs("vuelta"):
+		_check_bow_passes()
+		await _check_bow_return()
+		await _check_bow_return_replayed()
+		if DisplayServer.get_name() != "headless":
+			await _check_bow_return_look()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -7614,6 +7621,289 @@ func _check_bow_work() -> void:
 	_keeper().folder = ""
 	_remove_works()
 	await _start_blank()
+
+
+## Lo que sabe el shader de un arco que vuelve: [aprieta, beats desde que se levantó, se ve, sitio del lápiz en px].
+func _passing(stroke: MusicalStroke) -> Array:
+	var passing: Variant = stroke._light.get_instance_shader_parameter(&"passing")
+	if passing == null:
+		return [0.0, 0.0, 0.0, 0.0]
+	return [passing.x, passing.y, passing.z, stroke._light.get_instance_shader_parameter(&"trail").x if passing.z > 0.0 else 0.0]
+
+
+## Lleva la música hasta `beat`, fotograma a fotograma.
+func _play_on(beat: float, step := 0.05) -> void:
+	while _audio.beat < beat - 1e-4:
+		_audio.beat = minf(_audio.beat + step, beat)
+		await _frames(1)
+
+
+## La música casi quieta, sin llegar a pararse.
+func _dwell(seconds: float) -> void:
+	var until := Time.get_ticks_usec() + int(1e6 * seconds)
+	while Time.get_ticks_usec() < until:
+		_audio.beat += 1e-6
+		await _frames(1)
+
+
+func _lit_bows() -> Array:
+	return _painting().strokes.map(func(stroke: MusicalStroke) -> bool: return _passing(stroke)[0] > 0.05)
+
+
+## Las cuentas, sin lienzo.
+func _check_bow_passes() -> void:
+	var points := PackedFloat32Array([0.0, 0.5, 0.2, 0.0, 0.0, 1.0, 0.5, 0.8, 0.0, 10.0, 3.0, 0.5, 0.8, 0.0, 10.0, 4.0, 0.5, 0.0, 0.0, 30.0])
+	var bow := {section = 0, beat = 14.0, points = points}
+	var none := PackedFloat64Array()
+	_check(Bow.since_start(bow, [PackedFloat64Array([15.0, 16.0]), none]) == 1.0, "Un arco va por donde vaya su seccion")
+	_check(Bow.since_start(bow, [PackedFloat64Array([1.0, 16.0, 17.0, 16.0]), none]) == 3.0, "  tambien al cruzar a la vuelta siguiente")
+	_check(Bow.since_start(bow, [none, PackedFloat64Array([15.0, 16.0])]) == INF and Bow.since_start(bow, [PackedFloat64Array([3.0, 16.0]), none]) == INF, "  y si aun no le ha tocado, nada")
+	_check(Bow.since_start(bow, [PackedFloat64Array([7.0, 8.0]), none]) == 1.0, "En una seccion mas corta suena donde le toque, como en el motor")
+	_check(Bow.pen_at(bow, 0.5).is_equal_approx(Vector2(5.0, 0.5)) and Bow.pen_at(bow, 2.0).is_equal_approx(Vector2(10.0, 0.8)) and Bow.pen_at(bow, 3.5).is_equal_approx(Vector2(20.0, 0.4)), "El lapiz esta donde estuvo, tambien quieto, con su presion")
+	_check(Bow.pen_at(bow, -1.0).is_equal_approx(Vector2(0.0, 0.2)) and Bow.pen_at(bow, 9.0).is_equal_approx(Vector2(30.0, 0.0)), "  sin salirse de la pincelada")
+	_check(Bow.is_open(bow, 0xFFFF, 1.9) and not Bow.is_open(bow, 0xFFFF, 2.1) and Bow.is_open(bow, 0x80000000, 4.0), "Un tramo borrado calla en su instante")
+	var chord: Array[Vector2] = []
+	for i in 8:
+		chord.append(Vector2(0.0, 4.0))
+	_check(Bow.let_go(chord) == PackedInt32Array([0, 1]), "De ocho a la vez, los dos primeros ceden")
+	chord[2] = Vector2(0.0, 1.0)
+	chord[7] = Vector2(1.5, 4.0)
+	_check(Bow.let_go(chord) == PackedInt32Array([0]), "  y uno que ya ha acabado no ocupa sitio")
+
+
+## Cada arco se recorre solo, cuando suena, por donde fue el lápiz y con su fuerza.
+func _check_bow_return() -> void:
+	await _start_blank()
+	_audio.section = 0
+	_audio.section_beat = -1.0
+	_audio.beat = 1.0
+	_hold_bow(6)
+	await _rub(Vector2(200, 200), Vector2(800, 200), 0.8, 0.5) # Beats 1 a 2
+	_audio.beat = 1.95
+	await _frames(3)
+	_check(_lit_bows() == [false] and _passing(_painting().strokes[0])[2] < 0.05, "Recien pintado no se recorre: esa vuelta ya ha sonado")
+	_audio.beat = 5.0
+	await _rub(Vector2(200, 350), Vector2(800, 350), 0.3, 0.5) # 5 a 6
+	_hold_loop()
+	_line(Vector2(200, 560), Vector2(800, 560), 0.6)
+	var first := _painting().strokes[0]
+	var second := _painting().strokes[1]
+
+	_audio.beat = 32.0
+	await _dwell(2.0) # Lo recién pintado se apaga
+	await _play_on(33.5)
+	await _dwell(0.3)
+	var bow := first.bow
+	var pen := Bow.pen_at(bow, 33.5 - 32.0 - bow.beat)
+	var seen := _passing(first)
+	_check(_lit_bows() == [true, false, false], "En su beat se enciende el arco que suena, y solo el %s" % [_lit_bows()])
+	_check(absf(seen[3] - 8.0 * pen.x) < 0.5 and seen[3] > 100.0 and seen[3] < 550.0, "  por donde iba el lapiz (%.0f px)" % seen[3])
+	_check(seen[0] > 0.7 and seen[2] > 0.95 and first._shown.x > 0.6 and second._shown.x < 0.2, "  con su fuerza, y el otro sigue apagado (%.2f; %.2f y %.2f)" % [seen[0], first._shown.x, second._shown.x])
+	await _play_on(34.5)
+	await _dwell(0.4)
+	_check(_lit_bows() == [false, false, false] and _passing(first)[2] > 0.5, "Al acabar suelta el lapiz, y su rastro tarda un poco en irse")
+	await _play_on(37.5)
+	seen = _passing(second)
+	_check(_lit_bows() == [false, true, false] and _passing(first)[2] == 0.0 and absf(seen[0] - 0.3) < 0.05, "Despues, el otro, con la suya (%.2f)" % seen[0])
+
+	# En pausa se apaga y, al volver, sigue por donde iba.
+	_canvas.toggle_playing()
+	await _seconds(1.2)
+	_check(_passing(second)[2] == 0.0, "En pausa no se recorre nada")
+	_canvas.toggle_playing()
+	await _play_on(37.6)
+	await _dwell(0.2)
+	_check(_passing(second)[0] > 0.15 and _passing(second)[3] > seen[3], "  y al dar a Play sigue por donde iba")
+	await _seconds(1.0) # El reloj no avanza: la cola
+	_check(_passing(second)[2] < 0.01, "Con la pieza acabada tampoco, aunque siga en marcha")
+
+	# La B: los de la A callan.
+	_audio.section = 1
+	_audio.beat = 65.5
+	await _frames(4)
+	_check(_lit_bows() == [false, false, false], "En la otra seccion no se enciende ninguno")
+	_audio.section = 0
+
+	# Los huecos de la goma.
+	await _click(_ui("EraseButton"))
+	_line(Vector2(500, 140), Vector2(500, 260), 0.9, 12)
+	await _click(_ui("EraseButton"))
+	var middle := -1 # De un tramo callado con otro callado a cada lado
+	for span in range(1, 31):
+		if not first.bow_mask & (7 << (span - 1)):
+			middle = span
+	var span_beats := Bow.length(first.bow) / 32.0
+	_audio.beat = 96.0 + first.bow.beat + 3.5 * span_beats
+	await _dwell(0.3)
+	var pressed: float = _passing(first)[0]
+	_audio.beat = 96.0 + first.bow.beat + (middle + 0.5) * span_beats
+	await _dwell(0.6)
+	_check(middle > 0 and absf(pressed - Bow.pen_at(first.bow, 3.5 * span_beats).y) < 0.05 and _passing(first)[0] < 0.01 and _passing(first)[2] > 0.95, "En un tramo borrado el lapiz no aprieta (%d: %.2f y %.3f)" % [middle, pressed, _passing(first)[0]])
+	_audio.beat = 96.0 + first.bow.beat + 31.0 * span_beats
+	await _dwell(0.2)
+	_check(_passing(first)[0] > 0.5, "  y detras del hueco, si")
+
+	# Un acorde de ocho en pausa: solo suenan seis.
+	await _start_blank()
+	_canvas.toggle_playing()
+	_audio.beat = 4.0
+	_hold_bow(6)
+	for i in 8:
+		await _rub(Vector2(200, 100 + 60 * i), Vector2(700, 100 + 60 * i), 0.7, 0.1)
+	_canvas.toggle_playing()
+	await _play_on(4.12, 0.02)
+	await _frames(6)
+	_check(_lit_bows() == [false, false, true, true, true, true, true, true], "Pintado en pausa suena al dar a Play; de ocho a la vez, solo los seis que toca el motor %s" % [_lit_bows()])
+	_check(_painting().strokes.slice(2).all(func(stroke: MusicalStroke) -> bool: return is_equal_approx(_passing(stroke)[3], _passing(_painting().strokes[2])[3]) or absf(_passing(stroke)[3] - _passing(_painting().strokes[2])[3]) < 80.0), "  los seis a la par")
+	# Lo que cuestan 64, con seis sonando.
+	for i in 56:
+		_line(Vector2(200, 100 + 8 * i), Vector2(900, 104 + 8 * i), 0.6)
+	_audio.beat = 36.05
+	await _frames(3)
+	var began := Time.get_ticks_usec()
+	for i in 200:
+		_audio.beat += 0.0001
+		_painting()._follow_bows(1.0 / 60.0)
+	var cost := (Time.get_ticks_usec() - began) / 200000.0
+	print("       64 arcos: %.2f ms de CPU por fotograma" % cost)
+	_check(cost < 2.0, "Con 64 arcos apenas cuesta")
+	_hold_loop()
+
+
+## En «Volver a ver» y en el vídeo: a cada momento se ve lo mismo, se llegue como se llegue.
+func _check_bow_return_replayed() -> void:
+	await _start_blank()
+	_audio.beat = 0.0
+	await _frames(2)
+	_hold_bow(6)
+	await _rub(Vector2(200, 200), Vector2(800, 200), 0.8, 0.4)
+	_audio.beat = 3.0
+	await _rub(Vector2(200, 350), Vector2(800, 350), 0.4, 0.4)
+	_hold_loop()
+	_audio.beat = 5.0
+	await _frames(2)
+	var score: Node = _audio.new_score()
+	var deaf: Node = ReplayAudio.new()
+	root.add_child(deaf)
+	var made := Replay.new_painting(deaf, MusicalStroke.Pace.STEPS, _canvas._biomes[0], Vector2i(1152, 648), Vector2i(1152, 648))
+	root.add_child(made.get_parent())
+	made.frame(Vector2(1152, 648), Vector2.ZERO)
+	var reel: Reel = _canvas.tape.reel({0: 64.0})
+	reel.open(made)
+	made.playing = true
+	var step := func(seconds: float) -> Array:
+			deaf.move_to(seconds, score, _audio)
+			reel.go_to(made, deaf.beat)
+			made.advance(1.0 / 30.0)
+			return made.strokes.map(func(stroke: MusicalStroke) -> Array: return _passing(stroke))
+	var lit_at := {}
+	var early := 0.0
+	for i in int(35.0 * 30.0):
+		var seen: Array = step.call(i / 30.0)
+		lit_at[i] = seen
+		if i < 31 * 30:
+			for each: Array in seen:
+				early = maxf(early, each[2])
+	_check(made.strokes.size() == 2 and early == 0.0, "Al volver a ver, mientras se pinta no se recorre nada (%.2f)" % early)
+	var back := 32 * 30 + 9 # Beat 64,6: la A otra vez
+	_check(lit_at[back][0][0] > 0.7 and lit_at[back][1][0] < 0.01 and lit_at[back][0][3] > 100.0, "  y cuando vuelve la A, el primero (%s)" % [lit_at[back][0]])
+	for path: Array in [[34.9, "hacia atras"], [0.0, "de un salto"]]:
+		step.call(path[0])
+		var there: Array = []
+		for i in range(back - 12, back + 1):
+			there = step.call(i / 30.0)
+		_check(there[0][3] == lit_at[back][0][3] and absf(there[0][0] - lit_at[back][0][0]) < 0.02 and absf(there[0][2] - lit_at[back][0][2]) < 0.02, "Yendo %s se ve lo mismo (%s)" % [path[1], there[0]])
+	made.get_parent().free()
+	deaf.free()
+	score.free()
+
+
+## Con ventana: el hilo de luz y la tinta húmeda. Solo cambia por donde ha pasado el lápiz, y al secarse queda como estaba.
+func _check_bow_return_look() -> void:
+	for paper: int in [Papers.HILLS, Papers.REEF]:
+		var night: bool = Papers.at(paper).night
+		var title := "De noche" if night else "En papel"
+		await _start_blank()
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_canvas.toggle_playing()
+		_audio.section = 0
+		_audio.section_beat = -1.0
+		_audio.beat = 4.0
+		_hold_bow(6)
+		# Seis a la vez, de más flojo a más fuerte; el último, con una vuelta cerrada.
+		for i in 5:
+			var y := 90.0 + 85.0 * i
+			_audio.beat = 4.0
+			_button(Vector2(150, y), true)
+			await _rub_on(Vector2(150, y), Vector2(1000, y), 0.12 + 0.2 * i, 0.5)
+		_button(Vector2(150, 540), true)
+		var began := Time.get_ticks_usec()
+		var t := 0.0
+		while t < 1.0:
+			await process_frame
+			t = minf((Time.get_ticks_usec() - began) * 2e-6, 1.0)
+			_motion(Vector2(150, 540) + Vector2(850 * t, 0) + 45.0 * Vector2(sin(TAU * 2.0 * t), cos(TAU * 2.0 * t) - 1.0), 0.2 + 0.7 * t)
+		_button(Vector2(1000, 540), false)
+		await _click(_ui("EraseButton"))
+		_line(Vector2(700, 300), Vector2(700, 390), 0.5, 12) # Un hueco en el cuarto
+		await _click(_ui("EraseButton"))
+		_hold_loop()
+		_canvas.toggle_playing()
+		_audio.beat = 34.0 # Antes de que les toque
+		await _seconds(4.0)
+		var rest := _screen()
+		await _shot("vuelta_%s_0" % ("noche" if night else "papel"))
+		await _play_on(35.9)
+		for moment: Array in [[36.25, 1], [36.62, 2], [37.05, 3], [37.7, 4]]:
+			await _play_on(moment[0], 0.03)
+			await _shot("vuelta_%s_%d" % ["noche" if night else "papel", moment[1]])
+			if moment[1] != 2:
+				continue
+			var now := _screen()
+			var strength := []
+			for i in 5:
+				var y := 90 + 85 * i
+				var head: float = _passing(_painting().strokes[i])[3] + 150.0
+				strength.append([_change(rest, now, Rect2i(int(head) - 80, y - 5, 50, 11)), _change(rest, now, Rect2i(int(head) + 60, y - 5, 80, 11)),
+						_change(rest, now, Rect2i(int(head) - 80, y - 36, 50, 72))])
+			print("       %s, detras y delante del lapiz: %s" % [title, strength])
+			_check(strength.all(func(pair: Array) -> bool: return pair[0] > 3.0 * pair[1] and pair[0] > 0.02), "%s: cambia por donde acaba de pasar, no por delante" % title)
+			_check(strength[4][2] > 1.5 * strength[0][2], "  y mas cuanto mas se apreto")
+		# Lo que cuestan los seis, a la vez y a medio recorrer, frente a los mismos en reposo.
+		var ballast := SubViewport.new()
+		root.add_child(ballast)
+		var creep := func() -> void: _audio.beat += 1e-6
+		process_frame.connect(creep)
+		_audio.beat = 60.0
+		await _seconds(4.0)
+		var idle := (await _gpu_time(ballast)).x
+		_audio.beat = 68.4
+		await _seconds(0.3)
+		var busy := (await _gpu_time(ballast)).x
+		_check(_lit_bows().count(true) >= 5, "  y en la vuelta siguiente se recorren otra vez")
+		process_frame.disconnect(creep)
+		ballast.queue_free()
+		print("       %s, seis arcos: %.2f ms de GPU en reposo y %.2f recorriendose" % [title, idle, busy])
+		_audio.beat = 124.0
+		await _seconds(4.0)
+		var after := _change(rest, _screen(), Rect2i(150, 235, 500, 235))
+		_check(_painting().strokes.all(func(stroke: MusicalStroke) -> bool: return _passing(stroke)[2] == 0.0) and (night or after < 0.012), "  y despues queda como estaba (%.4f)" % after) # De noche, el fondo se mueve
+	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
+	await _start_blank()
+
+
+## Lo que cambia de media entre dos capturas, por canal.
+func _change(a: Image, b: Image, area: Rect2i) -> float:
+	var sum := 0.0
+	var count := 0
+	for y in range(area.position.y, area.end.y, 2):
+		for x in range(area.position.x, area.end.x, 2):
+			var p := a.get_pixel(x, y)
+			var q := b.get_pixel(x, y)
+			sum += absf(p.r - q.r) + absf(p.g - q.g) + absf(p.b - q.b)
+			count += 3
+	return sum / count
 
 
 ## Con ventana: las cerdas, de noche y en papel. Se ven hebras, la presión las junta y la música no las borra.

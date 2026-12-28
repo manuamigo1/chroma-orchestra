@@ -15,6 +15,9 @@ instance uniform float activity = 0.6; // Lo que suena su capa, en [0, 1]
 instance uniform float spark = 0.0; // Se enciende al atacar una nota y decae
 instance uniform float strike = 0.0; // Cambia en cada ataque: reparte las chispas
 instance uniform float brightness = 1.0;
+// Un arco que suena solo (MusicalStroke.follow_bow): el lápiz que lo pintó vuelve a pasar.
+instance uniform vec4 trail = vec4(-1.0); // Dónde estaba, en longitud recorrida, hace `ages` beats: el primero, ahora
+instance uniform vec3 passing = vec3(0.0); // Lo que aprieta ahora, los beats que hace que se levantó y cuánto se ve, en [0, 1]
 
 float falloff(float distance_to_field, float radius) {
 	return 1.0 - smoothstep(0.0, radius, distance_to_field);
@@ -29,6 +32,21 @@ float falloff_slope(float distance_to_field, float radius) {
 float filament(float v, float center, float width) {
 	float d = (v - center) / width;
 	return exp(-d * d);
+}
+
+// Lo que queda en `u` del paso del lápiz: 1 donde acaba de estar, 0 por delante de él y donde ya hace `ages.w` beats.
+// Va por tiempo, no por distancia: con el lápiz quieto, detrás se apaga igual. `ages` es LIGHT_AGES o INK_AGES de bow.gd.
+// `y` y `wide`, en px: distancia al eje y medio ancho. El frente es redondo, como la punta que lo empuja, y no un corte de lado a lado.
+float left_behind(float u, float y, float wide, vec4 ages) {
+	float v = y / max(wide, 1.0);
+	u += 0.75 * wide * v * v;
+	float soft = 3.0 + 0.30 * wide;
+	float age = u > trail.y ? ages.y * (trail.x - u) / max(trail.x - trail.y, 0.01)
+			: (u > trail.z ? mix(ages.y, ages.z, (trail.y - u) / max(trail.y - trail.z, 0.01))
+			: mix(ages.z, ages.w, clamp((trail.z - u) / max(trail.z - trail.w, 0.01), 0.0, 1.0)));
+	age = max(age, passing.y);
+	float gone = clamp(age / ages.w, 0.0, 1.0);
+	return exp(-3.2 * gone) * (1.0 - smoothstep(0.55, 1.0, gone)) * smoothstep(trail.x + 0.4 * soft, trail.x - soft, u) * passing.z;
 }
 
 // Las cerdas de un trazo de arco: hebras paralelas a lo largo de toda la cinta, que la presión junta y engorda. `y` y `wide`,

@@ -1,10 +1,15 @@
 #pragma once
 
+#include <vector>
+
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_float64_array.hpp>
 
 #include "chroma/bow.h"
 #include "chroma/gesture.h"
+#include "chroma/harmony_engine.h"
 #include "chroma/modulation.h"
 
 // Lo que comparten el puente en vivo (audio_bridge.h) y el que escribe la partitura (score_bridge.h): cómo se
@@ -43,10 +48,33 @@ inline chroma::BowStroke make_bow(int section, double beat, int tone, const godo
     return stroke;
 }
 
-inline godot::Dictionary make_place(int section, double beat) {
+// Una vuelta de una sección: cuál es, los beats que hace que empezó y lo que dura.
+struct SectionPass {
+    int section;
+    double since, length;
+};
+
+// Dónde se está: la sección y lo que lleva. `passes` dice además cuándo han empezado las últimas vueltas, para saber por dónde
+// va un trazo de arco: para los de la A y para los de la B, [beats que hace, duración] de cada una, de la más reciente a la
+// más antigua. Los de una sección que la escena no tiene suenan en la primera, como en Engine::follow_bows().
+inline godot::Dictionary make_place(int section, double beat, const chroma::HarmonyEngine* harmony, const std::vector<SectionPass>& recent) {
     godot::Dictionary place;
     place["section"] = section;
     place["beat"] = beat;
+    godot::Array passes;
+    for (int own = 0; own < static_cast<int>(chroma::HarmonyEngine::kMaxSections); ++own) {
+        bool known = false;
+        for (std::size_t i = 0; harmony && i < harmony->order_size(); ++i) known |= harmony->span(i).section == own;
+        const int home = known || !harmony ? own : harmony->span(0).section;
+        godot::PackedFloat64Array numbers;
+        for (const SectionPass& pass : recent) {
+            if (pass.section != home) continue;
+            numbers.push_back(pass.since);
+            numbers.push_back(pass.length);
+        }
+        passes.push_back(numbers);
+    }
+    place["passes"] = passes;
     return place;
 }
 

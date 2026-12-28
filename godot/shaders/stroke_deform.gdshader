@@ -6,6 +6,7 @@ render_mode unshaded, blend_add;
 const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde. Es LIGHT_REACH en musical_stroke.gd
 const float KEPT_APART = 0.995; // Como en musical_stroke.gd, igual que SPACING
 const float SPACING = 8.0;
+const vec4 LIGHT_AGES = vec4(0.0, 0.12, 0.4, 1.0); // Como en bow.gd
 
 uniform float seconds = 0.0; // El reloj de la obra (painting.gd), no TIME: a paso fijo sale lo mismo
 uniform float beat_pulse = 0.0; // 1 en cada beat y decae hasta el siguiente
@@ -121,9 +122,20 @@ void fragment() {
 		light = mix(flame_color, core_color, 0.10 + 0.70 * hair.y * hair.y) * hair.x * mix(0.70, 0.62, pressure) * (0.55 + 0.60 * hair.y) * (0.75 + 0.35 * vein.y)
 				+ flame_color * glow * mix(0.05, 0.20, pressure) + edge_color * glow * 0.12;
 	}
+	vec3 thread = vec3(0.0);
+	if (passing.z > 0.0) { // Un hilo de luz por donde va el arco, más grueso y vivo cuanto más aprieta
+		float wake = left_behind(u, UV.y, half_width, LIGHT_AGES);
+		float axis = UV.y - wander * 1.2 * sway * min(half_width, 8.0);
+		float thick = mix(0.9, 3.4, pressure);
+		float ahead = u - trail.x;
+		float tip = exp(-(ahead * ahead + axis * axis) / pow(mix(4.0, 15.0, passing.x), 2.0)) * smoothstep(0.0, 0.10, passing.x) * passing.z;
+		vec3 white_hot = mix(pure, vec3(1.0, 0.96, 0.90), 0.62);
+		thread = white_hot * (exp(-axis * axis / (thick * thick)) * wake * mix(0.45, 1.15, pressure) + tip * mix(0.35, 1.0, passing.x));
+		light *= 1.0 + 1.3 * wake; // y enciende las hebras que roza
+	}
 
-	// Lo que toca su capa: atenuado si calla, vivo si suena y con chispas al atacar.
-	light *= mix(0.42, 1.0, pressure) * mix(0.42, 1.0, activity)
+	// Lo que toca su capa: atenuado si calla, vivo si suena y con chispas al atacar. Un arco calla casi siempre: más atenuado.
+	light *= mix(0.42, 1.0, pressure) * mix(bristles > 0.5 ? 0.26 : 0.42, 1.0, activity)
 			* (1.0 + 0.12 * beat_pulse * activity + 0.60 * heat);
 	if (spark > 0.01) {
 		vec2 cell = vec2(floor(u / 21.0), strike);
@@ -132,6 +144,7 @@ void fragment() {
 		float star = exp(-dot(d, d) / 5.0) + 0.55 * (exp(-d.x / 1.1 - d.y / 4.5) + exp(-d.y / 1.1 - d.x / 4.5));
 		light += mix(flame_color, vec3(1.0), 0.7) * step(0.52, hash(cell + 2.0)) * star * spark * matter.z * 1.6;
 	}
+	light += thread;
 	// Las puntas se afinan hasta desaparecer, y nada llega al borde de la cinta.
 	light *= smoothstep(0.0, 2.6, half_width) * smoothstep(REACH, 1.05, abs(v));
 	COLOR = vec4(light * hdr_gain * brightness, 1.0);

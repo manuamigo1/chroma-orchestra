@@ -30,6 +30,7 @@ const Bow := preload("res://scripts/bow.gd")
 const MAX_STROKES := 128
 const MAX_RIBBONS := 256 # Contando las copias de los simétricos: 32 trazos a 8x. Largos y a fondo, más no caben en un fotograma
 const MAX_BOWS := 64 # Trazos de arco: los sitios que tiene el motor (kMaxBowStrokes)
+const STOPPED_TIME := 0.12 # s sin que avance la pieza: ya no suena, como en la cola. El reloj va a saltos de un bloque de audio
 const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
 const MAX_ERASED := 128 # Trazos y formas borrados que se guardan para Deshacer
 const ERASE_STEP := 16.0 # px entre dos toques de la goma
@@ -145,6 +146,9 @@ var _shade_pos := Vector2.ZERO
 var _sound_due := false # El trazo en curso sonará en cuanto el reloj eche a andar
 var _hand: Bow.Hand # Mide el arco que se está pintando; null si no es de arco o si ya viene medido, en una repetición
 var _bow_is_down := false # y frota la cuerda del motor
+var moment := 0.0 ## En una repetición, el beat de lo que se está repitiendo (reel.gd): el reloj ya puede ir por delante
+var _last_place := {} # Por dónde iba la pieza en el paso anterior (get_section_place)
+var _stopped := 0.0 # s que lleva sin moverse de ahí
 var _seconds := 0.0 # Lo que ha avanzado: el TIME de sus shaders
 
 @onready var background: CanvasBackground = $Background
@@ -268,6 +272,7 @@ func advance(delta: float) -> void:
 		_update_layer(layer, delta)
 		layer.volume = levels[layer.role]
 		layer.show_level(delta, heard[layer.id], playing)
+	_follow_bows(delta)
 	background.section = audio.get_section()
 
 
@@ -474,6 +479,7 @@ func finish_drawing() -> void:
 	drawing = null
 	_sound_due = false
 	var held := true # Lo que se repite ya se sabe que era un trazo
+	var rubbed := _bow_is_down
 	if _hand != null:
 		var at := stroke.bow_at(_hand.pos)
 		held = _hand.seconds >= Bow.QUIET_TIME
@@ -498,6 +504,8 @@ func finish_drawing() -> void:
 	var layer := pool.by_id(stroke.layer_id)
 	if layer != null:
 		if stroke.is_bowed:
+			if rubbed and (playing or pace != MusicalStroke.Pace.LIVE): # En pausa no: al dar a Play suena desde su principio
+				stroke.bow_up = _now()
 			_put_bow(stroke)
 		else:
 			layer.settle(stroke)
@@ -595,6 +603,7 @@ func _start_bow(stroke: MusicalStroke) -> void:
 	if stroke == drawing:
 		var at := stroke.bow_at(_hand.pos if _hand != null else stroke.points[0])
 		_bow_is_down = true
+		stroke.bow_down = _now()
 		audio.lower_bow(stroke.bow_slot, layer.id, stroke.tone(), at.x, _hand.pressure if _hand != null else stroke.pressures[0], at.y)
 	_update_layer(layer, 0.0)
 
@@ -622,6 +631,57 @@ func _let_go_of_bow() -> void:
 		audio.lift_bow()
 	_bow_is_down = false
 	_hand = null
+
+
+func _now() -> float:
+	return audio.get_clock_beat() if pace == MusicalStroke.Pace.LIVE else moment
+
+
+## Cada arco que suena solo se recorre por donde fue el lápiz. Todo sale del sitio de la pieza en este instante y no de lo que
+## pasó en los anteriores: por eso vale lo mismo en directo, saltando por la tira o en el vídeo.
+func _follow_bows(delta: float) -> void:
+	if pace == MusicalStroke.Pace.BLIND:
+		return
+	var placed := strokes.filter(func(stroke: MusicalStroke) -> bool: return stroke.is_bowed)
+	if placed.is_empty():
+		return
+	var place: Dictionary = audio.get_section_place()
+	_stopped = _stopped + delta if place == _last_place else 0.0
+	_last_place = place
+	var is_running := playing and _stopped < STOPPED_TIME
+	var now: float = audio.get_clock_beat()
+	var since := PackedFloat64Array()
+	var oldest := INF
+	for stroke: MusicalStroke in placed:
+		var beats := Bow.since_start(stroke.bow, place.passes) if stroke.bow_mask != 0 else INF
+		if now - beats < stroke.bow_up:
+			beats = INF
+		since.append(beats)
+		if beats < Bow.length(stroke.bow) + Bow.INK_AGES[-1]:
+			oldest = minf(oldest, now - beats)
+	var silenced := _let_go_by_engine(placed, since, now, oldest)
+	for i in placed.size():
+		placed[i].follow_bow(delta, since[i], since[i] < INF and placed[i] not in silenced, is_running)
+
+
+## Los que han callado porque ya no cabían (Bow.let_go). `oldest` es cuándo empezó el primero de los que se ven.
+func _let_go_by_engine(placed: Array, since: PackedFloat64Array, now: float, oldest: float) -> Array:
+	var voices := [] # [desde, sitio en el motor, hasta, trazo]
+	for i in placed.size():
+		var stroke: MusicalStroke = placed[i]
+		if since[i] < INF and now - since[i] >= oldest:
+			voices.append([now - since[i], stroke.bow_slot, now - since[i] + Bow.length(stroke.bow), stroke])
+		elif since[i] == INF and stroke.bow_up > oldest and stroke.bow_down <= now: # Lo que se tocó a mano también ocupó su voz
+			voices.append([stroke.bow_down, stroke.bow_slot, stroke.bow_up, stroke])
+	if drawing != null and _bow_is_down:
+		voices.append([drawing.bow_down, drawing.bow_slot, INF, drawing])
+	if voices.size() <= Bow.AT_ONCE:
+		return []
+	voices.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or a[0] == b[0] and a[1] < b[1])
+	var spans: Array[Vector2] = []
+	for voice: Array in voices:
+		spans.append(Vector2(voice[0], voice[2]))
+	return Array(Bow.let_go(spans)).map(func(i: int) -> MusicalStroke: return voices[i][3])
 
 
 ## Abre la capa en el motor. False si no puede.
@@ -653,6 +713,9 @@ func _silence(stroke: MusicalStroke) -> void:
 		bows[stroke.bow_slot] = null
 		stroke.bow_slot = -1
 		stroke.bow_mask = 0
+		if pace == MusicalStroke.Pace.LIVE: # Si vuelve, para el motor es nuevo. Una repetición solo lo devuelve yendo hacia atrás
+			stroke.bow_down = INF
+			stroke.bow_up = -INF
 	_send_cues()
 
 

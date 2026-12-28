@@ -475,7 +475,7 @@ func _check_bows() -> void:
 	var place: Dictionary = audio.get_section_place()
 	var set_it: bool = audio.set_bow(3, 0, place.section, place.beat, 0, points)
 	var waiting: float = await peak.call(0.2)
-	_check(live > 0.01 and set_it and place == {"section": 0, "beat": 0.0} and waiting < 0.1 * live, "En pausa, el arco suena bajo el lapiz y luego espera (%.3f y %.4f)" % [live, waiting])
+	_check(live > 0.01 and set_it and place.section == 0 and place.beat == 0.0 and waiting < 0.1 * live, "En pausa, el arco suena bajo el lapiz y luego espera (%.3f y %.4f)" % [live, waiting])
 
 	# Cada sección dura 2 s y el arco, 1: suena en la A y calla en la B.
 	audio.set_playing(true)
@@ -487,6 +487,9 @@ func _check_bows() -> void:
 		await process_frame
 		place = audio.get_section_place()
 		wrong += int(place.beat < 0.0 or place.beat >= 4.0 or (place.section == last.section and place.beat < last.beat))
+		var own: PackedFloat64Array = place.passes[place.section]
+		var other: PackedFloat64Array = place.passes[1 - place.section]
+		wrong += int(own[0] != place.beat or own[1] != 4.0 or not other.is_empty() and not is_equal_approx(other[0], place.beat + 4.0)) # Las vueltas de cada una
 		last = place
 		if place.beat > 0.3 and place.beat < 1.8:
 			heard[place.section] = maxf(heard[place.section], audio.get_layer_levels()[0])
@@ -521,6 +524,9 @@ func _check_bows() -> void:
 		score.advance(1.0 / 30.0)
 	score.lift_bow()
 	_check(score.set_bow(7, 0, 0, 0.0, 0, points), "  y escribe el arco con su gesto")
+	var passes: Array = score.get_section_place().passes
+	var here: float = score.get_clock_beat()
+	_check(absf(passes[0][0] - here) < 1e-6 and absf(passes[1][0] - (here - 4.0)) < 1e-6 and passes[0].size() == 2 and passes[1].size() == 2, "  y cuando empezo cada seccion %s" % [passes])
 	while score.get_clock_beat() < 15.99:
 		score.advance(1.0 / 30.0)
 	score.finish(16.0)
@@ -610,6 +616,31 @@ func _check_painted_bow() -> void:
 	var start: float = 0.5 * bow.beat
 	var parts := [second.call(0.0, start - 0.05), second.call(start + 0.2, start + 0.7), second.call(3.3, 3.9), second.call(4.0 + start + 0.2, 4.0 + start + 0.7)]
 	_check(began_writing and parts[0] < 30 and parts[1] > 300 and parts[2] < parts[1] / 4 and parts[3] > 300, "  y en la partitura suena al pintarse, calla en la B y vuelve en la A %s" % [parts])
+
+	# La que se ve, que es también la del vídeo: el arco se recorre en la vuelta en la que suena, y solo ahí.
+	var deaf: Node = load("res://scripts/replay_audio.gd").new()
+	root.add_child(deaf)
+	audio.open_replay(score)
+	var shown: Node = stand.call(deaf, MusicalStroke.Pace.STEPS)
+	shown.playing = true
+	var seen_reel: RefCounted = live.tape.reel({suite.id: 8.0})
+	seen_reel.open(shown)
+	var lit := [0, 0, 0] # Fotogramas en los que toca y se ve, en los que toca y no, y en los que se ve y no toca
+	for i in int(score.get_duration() * 30.0):
+		deaf.move_to(i / 30.0, score, audio)
+		seen_reel.play_to(shown, deaf.beat)
+		shown.advance(1.0 / 30.0)
+		var passing: Variant = shown.strokes[0]._light.get_instance_shader_parameter(&"passing") if not shown.strokes.is_empty() else null
+		var on: bool = passing != null and passing.x > 0.1
+		var into := fposmod(deaf.beat - bow.beat, 8.0)
+		var due: bool = deaf.beat > 8.0 and deaf.beat < reel.beats
+		lit[0] += int(on and due and into < bow.points[-5])
+		lit[1] += int(not on and due and into > 0.35 and into < bow.points[-5])
+		lit[2] += int(on and (not due or into > bow.points[-5] + 0.5))
+	_check(lit[0] > 15 and lit[1] == 0 and lit[2] == 0, "  y se recorre justo entonces, en cada vuelta de la A menos la primera %s" % [lit])
+	audio.close_replay()
+	shown.get_parent().free()
+	deaf.free()
 	writer.get_parent().free()
 	live.get_parent().free()
 	score.free()

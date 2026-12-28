@@ -279,22 +279,28 @@ int AudioBridge::get_pending_scene() const {
     return entered ? -1 : static_cast<int>(requested_tag_ & kIdMask);
 }
 
-chroma::HarmonyEngine::Span AudioBridge::current_span(double& scene_beat) const {
+const chroma::HarmonyEngine& AudioBridge::current_harmony(double& scene_beat) const {
     const chroma::EngineFeedback& feedback = audio_->feedback();
     const std::uint32_t id = feedback.scene_tag.load(std::memory_order_acquire) & kIdMask; // Antes que el beat
     scene_beat = feedback.scene_beat.load(std::memory_order_relaxed);
-    return (*scenes_)[id].scene.harmony.span_at(scene_beat);
+    return (*scenes_)[id].scene.harmony;
 }
 
 int AudioBridge::get_section() const {
     double scene_beat = 0.0;
-    return current_span(scene_beat).section;
+    return current_harmony(scene_beat).span_at(scene_beat).section;
 }
 
 Dictionary AudioBridge::get_section_place() const {
     double scene_beat = 0.0;
-    const chroma::HarmonyEngine::Span span = current_span(scene_beat);
-    return make_place(span.section, scene_beat - span.start);
+    const chroma::HarmonyEngine& harmony = current_harmony(scene_beat);
+    const chroma::HarmonyEngine::Span span = harmony.span_at(scene_beat);
+    std::vector<SectionPass> recent;
+    for (std::uint64_t back = 0; back <= std::min<std::uint64_t>(span.index, harmony.order_size()); ++back) {
+        const chroma::HarmonyEngine::Span pass = harmony.span(span.index - back);
+        recent.push_back({pass.section, scene_beat - pass.start, pass.length});
+    }
+    return make_place(span.section, scene_beat - span.start, &harmony, recent);
 }
 
 bool AudioBridge::start_export(const String& path) {

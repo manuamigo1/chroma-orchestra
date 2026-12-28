@@ -116,6 +116,7 @@ func play_to(painting: Painting, beat: float, budget := INF) -> bool:
 		if step[0] > _played: # Entre estas dos muestras hubo un fotograma
 			painting.tidy()
 		_played = step[0]
+		painting.moment = step[0]
 		_play(painting, step[3], step[2], step[4], hurry)
 	return true
 

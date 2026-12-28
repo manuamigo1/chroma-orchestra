@@ -27,7 +27,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 
 #### Slice 19b — Puente, cinta, exportación y lienzo
 
-**Diseño cerrado (2026-12-28).** Tres pasos, cada uno en su commit. El 1 y el 2 están hechos; su resumen, en `CLAUDE.md`.
+**Diseño cerrado (2026-12-28).** Tres pasos, cada uno en su commit. El 1, el 2 y la primera mitad del 3 están hechos; su resumen, en `CLAUDE.md`.
 
 **Elegirlo y verlo:**
 - **Caja de la gota:** fila «toque», debajo de «punta», con dos muestras dibujadas, **bucle** (lo de siempre) y **arco**. Solo sale con Carbón/Tiza (`can_bow()`), y la herramienta lo recuerda. Con el arco puesto, la gota de la barra lleva un hilo cruzado y el aviso dice «Carbón · arco».
@@ -70,7 +70,12 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 **Pasos:**
 1. **Motor y puente (hecho):** `set_bow_mask`, cola y slots, `Score`, `OfflineRenderer`, `ScoreRecorder`, `snapshot` y los métodos del puente, con tests. Nada visible.
 2. **Lienzo y obra (hecho):** la caja, el dibujo, la capa, la grabación, la goma, Deshacer, la cinta y el archivo.
-3. **La vuelta y el tacto:** la luz que recorre el trazo y, con la Wacom en la mano, la curva de presión y el punto ligeramente nasal del registro medio-agudo a solas. Hasta entonces, el timbre no se toca.
+3. **La vuelta y el tacto:**
+   - **La vuelta (implementada, pendiente de prueba con la Wacom):** la luz que recorre el trazo y la tinta que se moja a su paso.
+   - **Próxima sesión, con la Wacom en la mano:**
+     - El tacto de la presión: su curva.
+     - El punto ligeramente nasal del registro medio-agudo a solas. Hasta entonces, el timbre no se toca.
+     - En papel, si conviene subir un poco el contraste de la tinta húmeda en los trazos finos, vista en movimiento (`wetness()` y `pool`, en `ink.gdshaderinc`).
 
 **Fuera del 19b, sin fecha:** el timbre frotado de la viola y el soplado del clarinete.
 

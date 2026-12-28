@@ -22,6 +22,7 @@ varying float echoed; // Cuánto Eco lleva pintado; solo lo leen sus repeticione
 
 const float FAR = 1024.0; // Como en musical_stroke.gd, igual que SEAM
 const float SEAM = 2.4;
+const vec4 INK_AGES = vec4(0.0, 0.35, 1.1, 2.6); // Como en bow.gd
 
 float pad_of(int kind) { // INK_PAD de musical_stroke.gd: px de aire alrededor, por material
 	return kind == 2 || kind == 4 ? 15.0 : (kind == 0 ? 7.0 : 6.0);
@@ -81,8 +82,19 @@ vec2 dab(float u, float yy, float gap, float radius, float shift, float salt) {
 	return best;
 }
 
-// x: cuánto cubre; y: cuánto carga el color.
-vec2 material(int kind, float u, float yy) {
+// Lo húmeda que está la tinta de un arco que vuelve a sonar: se moja al paso del lápiz y se seca detrás.
+float wetness(float u, float yy) {
+	if (passing.z <= 0.0) {
+		return 0.0;
+	}
+	float ahead = u - trail.x;
+	float drop = 5.0 + 0.7 * hw;
+	float tip = exp(-(ahead * ahead + 0.5 * yy * yy) / (drop * drop)) * passing.x * passing.z;
+	return clamp(left_behind(u + 7.0 * (noise(vec2(yy * 0.13, seed * 13.0 + u * 0.02)) - 0.5), yy, hw, INK_AGES) * mix(0.55, 1.0, load) + tip, 0.0, 1.0);
+}
+
+// x: cuánto cubre; y: cuánto carga el color. `wet`, lo húmedo que está un arco (wetness).
+vec2 material(int kind, float u, float yy, float wet) {
 	float w = max(hw, 0.5);
 	float v = yy / w;
 	float s = seed * 13.0;
@@ -149,8 +161,12 @@ vec2 material(int kind, float u, float yy) {
 		vec2 hair = comb(u, yy, w, load, 1.45, s);
 		float speck = smoothstep(0.46, 0.74, t + mix(0.10, 0.36, load) + 0.10 * (hair.y - 0.5));
 		float film = mix(0.10, 0.30, load * load) * body;
-		a = max(film * (0.75 + 0.5 * b), hair.x * mix(0.50, 0.92, load) * mix(0.55, 1.0, speck));
-		rich = 1.12;
+		// Húmedo, el agua llena el grano y tiende una aguada entre las hebras, que se junta en el borde.
+		speck = mix(speck, 1.0, 0.85 * wet);
+		float pool = (1.0 - smoothstep(0.80, 1.02, r)) * (0.30 + 0.24 * b + 0.22 * smoothstep(0.55, 0.88, r)) * mix(0.75, 1.0, load);
+		a = max(film * (0.75 + 0.5 * b), hair.x * mix(mix(0.50, 0.92, load), 1.0, 0.7 * wet) * mix(0.55, 1.0, speck));
+		a += (1.0 - a) * pool * wet;
+		rich = 1.12 + 0.75 * wet;
 	} else { // Celesta: un hilo de pincel fino del que cuelgan gotas y salpicaduras, más gordas al apretar
 		vec2 m = max(max(dab(u, yy, 17.0, clamp(w * 0.48, 1.0, 15.0), 0.7, s), dab(u, yy, 29.0, clamp(w * 0.52, 0.8, 20.0), 1.5, s + 20.0)),
 				0.92 * dab(u, yy, 12.0, clamp(w * 0.18, 0.6, 5.0), 2.7, s + 40.0));

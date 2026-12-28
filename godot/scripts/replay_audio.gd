@@ -6,6 +6,7 @@ const LAYERS := 12
 
 var beat := 0.0
 var section := 0
+var place := {section = 0, beat = 0.0, passes = [PackedFloat64Array(), PackedFloat64Array()]} ## Como AudioBridge.get_section_place()
 var levels := PackedFloat32Array() ## Lo que suena cada capa
 
 
@@ -17,6 +18,7 @@ func _init() -> void:
 func move_to(seconds: float, score: Node, bridge: Node) -> void:
 	beat = score.beat_at(seconds)
 	section = score.section_at(seconds)
+	place = score.section_place_at(seconds)
 	levels = bridge.get_replay_levels(seconds)
 
 
@@ -26,6 +28,10 @@ func get_clock_beat() -> float:
 
 func get_section() -> int:
 	return section
+
+
+func get_section_place() -> Dictionary:
+	return place
 
 
 func get_layer_levels() -> PackedFloat32Array:
