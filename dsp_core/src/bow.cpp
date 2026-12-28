@@ -39,10 +39,11 @@ Colour bow_colour(const Chord& chord, Tone tone, Instrument instrument) noexcept
 
 } // namespace
 
-void BowStroke::add(const BowPoint& point) noexcept {
-    if (count > 0 && !(point.beat > points[count - 1].beat)) return;
+std::size_t BowStroke::add(const BowPoint& point) noexcept {
+    std::size_t least = kMaxPoints;
+    if (count > 0 && !(point.beat > points[count - 1].beat)) return least;
     if (count == kMaxPoints) {
-        std::size_t least = 1;
+        least = 1;
         float lowest = std::numeric_limits<float>::max();
         for (std::size_t i = 1; i + 1 < kMaxPoints; ++i) {
             const float value = worth(points[i - 1], points[i], points[i + 1]);
@@ -54,6 +55,7 @@ void BowStroke::add(const BowPoint& point) noexcept {
         --count;
     }
     points[count++] = point;
+    return least;
 }
 
 BowPoint BowStroke::at(double beat) const noexcept {

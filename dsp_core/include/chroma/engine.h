@@ -45,6 +45,9 @@ public:
     static constexpr std::size_t kMaxLayers = kLayerCount;
     static constexpr std::size_t kMaxVoices = 24;
     static constexpr double kMinBpm = 20.0, kMaxBpm = 300.0;
+    // Cada cuántas muestras se recalculan los coeficientes del SVF y se mira dónde está el arco. Se cuenta
+    // en muestras absolutas para no depender del tamaño de bloque.
+    static constexpr std::uint32_t kControlInterval = 16;
 
     // Reserva toda la memoria y vuelve al beat 0.
     void prepare(double sample_rate = 48000.0, double bpm = 120.0);
@@ -85,8 +88,11 @@ public:
     // la capa quita también los suyos.
 
     // Un gesto ya grabado, nuevo o en lugar del que hubiera. Si el reloj está a mitad del trazo, entra en rampa; si se acaba de
-    // tocar en vivo en ese mismo sitio, no se repite hasta la vuelta siguiente.
+    // tocar en vivo en ese mismo sitio, no se repite hasta la vuelta siguiente. En pausa no hay nada que repetir: al dar a Play
+    // suena desde donde esté el reloj, que en lo pintado ahí es su principio.
     bool set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke) noexcept;
+    // Lo que la goma deja de él (BowStroke::phase_mask), sin cortar la nota ni empezarla de nuevo. Con 0, como clear_bow().
+    bool set_bow_mask(std::size_t slot, std::uint32_t mask) noexcept;
     void clear_bow(std::size_t slot) noexcept; // Suelta la cuerda
     // El lápiz toca la cuerda y, hasta lift_bow(), manda bow_hand(). Solo hay una mano: si ya había un trazo en vivo, se levanta.
     // Suena también en pausa. Al levantarlo, el sitio queda en silencio hasta que llegue el gesto grabado con set_bow().
@@ -112,9 +118,6 @@ private:
     // Slots extra para que las voces robadas terminen su fundido de 5 ms. Uno por voz:
     // aunque las 12 capas ataquen a la vez, ninguna nota nueva se queda sin sitio.
     static constexpr std::size_t kFadeSlots = kMaxVoices;
-    // Cada cuántas muestras se recalculan los coeficientes del SVF. Se cuenta
-    // en muestras absolutas para no depender del tamaño de bloque.
-    static constexpr std::uint32_t kControlInterval = 16;
     static_assert(kControlInterval <= BodyFilter::kMaxFrames);
 
     enum class LayerState : std::uint8_t { Off, On, FadingOut };

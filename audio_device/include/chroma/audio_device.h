@@ -78,13 +78,22 @@ public:
     // Si un papel hace caso a los tramos de la escena (Engine::set_cues). Antes de añadir la capa que deba nacer sonando.
     bool set_cues(int role, bool enabled);
 
+    // Trazos de arco (bow.h), en una capa añadida con bow_layer(). Hay kMaxBowStrokes sitios, que elige quien llama; quitar la
+    // capa los libera todos. Lo que hace cada uno está en Engine.
+    bool lower_bow(int slot, int layer, Tone tone, float height, float pressure, float pan);
+    void move_bow(float height, float pressure, float pan); // Por atomics: solo importa el último valor
+    bool lift_bow();
+    bool set_bow(int slot, int layer, const BowStroke& stroke); // El gesto ya medido (bow_take.h)
+    bool set_bow_mask(int slot, std::uint32_t mask); // Con 0, como clear_bow()
+    bool clear_bow(int slot);
+
     // Parámetros continuos y canal de vuelta: atomics, nunca la cola.
     LayerModulation* modulation(int layer); // nullptr si la capa no existe
     void set_instrument_level(Instrument instrument, float level); // [0, kMaxLevel]; 1 = natural
     const EngineFeedback& feedback() const;
 
     // Foto fija de lo que hay ahora, para exportarla: `scene` entera desde su principio, con las capas, sus
-    // gestos, su máscara, su modulación y los niveles. set_muted() no cuenta. No molesta al hilo de audio: sale
+    // gestos, su máscara, sus trazos de arco, su modulación y los niveles. set_muted() no cuenta. No molesta al hilo de audio: sale
     // de lo que este objeto ya le ha enviado.
     Score snapshot(const Scene& scene) const;
 

@@ -39,8 +39,9 @@ struct BowStroke {
 
     double length() const noexcept { return count > 0 ? points[count - 1].beat : 0.0; }
     // Un punto más, posterior al último. Si ya no cabe, se olvida antes el que menos se echa en falta: un trazo largo guarda
-    // su forma, no todas sus muestras. No reserva memoria.
-    void add(const BowPoint& point) noexcept;
+    // su forma, no todas sus muestras. No reserva memoria. Devuelve el sitio que deja libre el olvidado, o kMaxPoints; los de
+    // detrás bajan uno.
+    std::size_t add(const BowPoint& point) noexcept;
     BowPoint at(double beat) const noexcept;    // Entre dos puntos, en línea recta
     bool is_open(double beat) const noexcept;   // ¿Sigue pintado ese tramo?
 };

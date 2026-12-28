@@ -30,6 +30,15 @@ public:
     void touch_layer(int layer_id);
     void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice);
     void set_layer_mask(int layer_id, std::int64_t mask);
+    // Trazos de arco. Lo que se frota a mano se escribe entero cuando llega su gesto con set_bow(), desde el instante en el que
+    // se apoyó; por eso la mano no dice nada aquí. Un trazo que se descarta no se oye.
+    bool add_bow_layer(int layer_id, int role);
+    void lower_bow(int slot, int layer_id, int tone, float height, float pressure, float pan);
+    void move_bow(float, float, float) {}
+    void lift_bow() {}
+    bool set_bow(int slot, int layer_id, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask);
+    void set_bow_mask(int slot, std::int64_t mask);
+    void clear_bow(int slot);
     void set_layer_pan(int layer_id, float pan, float spread);
     void update_layer_modulation(int layer_id, float cutoff, float reverb_send, float expression, float tremolo, float pitch_wobble);
     void set_layer_sends(int layer_id, float water, float echo, float breeze);
@@ -37,6 +46,7 @@ public:
     void set_role_cues(int role, bool enabled); // Con false, el instrumento no espera a sus tramos (`play`)
     double get_clock_beat() const { return recorder_->beat(); }
     int get_section() const { return recorder_->section_at(recorder_->seconds()); }
+    godot::Dictionary get_section_place() const { return section_place_at(recorder_->seconds()); }
     godot::PackedFloat32Array get_layer_levels() const; // Ceros: aún no suena nada
 
     void advance(double seconds);
@@ -47,6 +57,7 @@ public:
     double beat_at(double seconds) const { return recorder_->beat_at(seconds); }
     double time_at(double beat) const { return recorder_->seconds_at(beat); }
     int section_at(double seconds) const { return recorder_->section_at(seconds); }
+    godot::Dictionary section_place_at(double seconds) const; // Como AudioBridge::get_section_place()
 
     const chroma::Score& score() const { return recorder_->score(); }
 

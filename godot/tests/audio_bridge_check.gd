@@ -75,6 +75,7 @@ func _check_bridge() -> void:
 	await _check_export()
 	await _check_piece()
 	await _check_replay()
+	await _check_bows()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -436,6 +437,103 @@ func _check_piece() -> void:
 		await process_frame
 	var photo := FileAccess.get_file_as_bytes(path)
 	_check(_loudest_in(photo.slice(0, 44 + 6 * 48000 * 4)) > 300, "  que suena desde el principio")
+	audio.free()
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## Trazos de arco: medirlos, frotarlos en vivo y en pausa, la goma, la foto y la partitura. Con el altavoz en silencio.
+func _check_bows() -> void:
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var suite: Dictionary = audio.load_scene("chroma-scene 1\nname Dos\nmode AMinor\nbpm 120\nsection A\nchord 4 9 9 9 0 4\nsection B\nchord 4 5 5 5 9 0\nform A B")
+	audio.set_scene(suite.id)
+	await create_timer(0.1).timeout
+
+	var take: RefCounted = ClassDB.instantiate("BowTake")
+	take.begin(120.0, 50.0, 0.4, 0.0, 0.0, 0.0)
+	for i in range(1, 61):
+		take.add(50.0 + i / 60.0, 0.4, minf(i / 6.0, 0.8), 0.0, 3.0 * i)
+	var points: PackedFloat32Array = take.finish()
+	_check(points.size() == 5 * 31 and is_equal_approx(points[5], 1.0 / 15.0) and is_equal_approx(points[-5], 2.0) and is_equal_approx(points[-1], 180.0),
+			"BowTake: 30 puntos por segundo, en beats y con su sitio (%d)" % (points.size() / 5))
+
+	_check(audio.add_bow_layer(0, 0), "add_bow_layer")
+	var peak := func(seconds: float) -> float:
+			var most := 0.0
+			var until := Time.get_ticks_usec() + int(1e6 * seconds)
+			while Time.get_ticks_usec() < until:
+				await process_frame
+				most = maxf(most, audio.get_layer_levels()[0])
+			return most
+	audio.lower_bow(3, 0, 0, 0.4, 0.7, 0.0)
+	var live: float = await peak.call(0.3)
+	audio.lift_bow()
+	await create_timer(1.5).timeout
+	var place: Dictionary = audio.get_section_place()
+	var set_it: bool = audio.set_bow(3, 0, place.section, place.beat, 0, points)
+	var waiting: float = await peak.call(0.2)
+	_check(live > 0.01 and set_it and place == {"section": 0, "beat": 0.0} and waiting < 0.1 * live, "En pausa, el arco suena bajo el lapiz y luego espera (%.3f y %.4f)" % [live, waiting])
+
+	# Cada sección dura 2 s y el arco, 1: suena en la A y calla en la B.
+	audio.set_playing(true)
+	var heard := [0.0, 0.0]
+	var wrong := 0
+	var last := {"section": 0, "beat": 0.0}
+	var end := Time.get_ticks_usec() + 5500000
+	while Time.get_ticks_usec() < end:
+		await process_frame
+		place = audio.get_section_place()
+		wrong += int(place.beat < 0.0 or place.beat >= 4.0 or (place.section == last.section and place.beat < last.beat))
+		last = place
+		if place.beat > 0.3 and place.beat < 1.8:
+			heard[place.section] = maxf(heard[place.section], audio.get_layer_levels()[0])
+	_check(heard[0] > 0.01 and heard[1] < 0.2 * heard[0] and wrong == 0, "Al dar a Play suena en su beat y solo en su seccion (%.3f y %.4f)" % heard)
+	audio.set_bow_mask(3, 0x0000FFFF)
+	audio.set_playing(false)
+
+	var folder := OS.get_temp_dir().path_join("chroma_arcos_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("arcos.wav")
+	var save := func(start: Callable) -> PackedByteArray:
+			if not start.call():
+				return PackedByteArray()
+			while audio.get_export_state() == 1:
+				await process_frame
+			return FileAccess.get_file_as_bytes(path)
+	var second := func(bytes: PackedByteArray, from: float, to: float) -> int:
+			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
+	var photo: PackedByteArray = await save.call(func() -> bool: return audio.start_export(path))
+	_check(second.call(photo, 0.1, 0.5) > 300 and second.call(photo, 0.1, 0.5) > 4 * second.call(photo, 1.2, 1.9), "Al exportar, el arco esta en su beat y sin lo borrado")
+
+	# En la partitura, a mano en el beat 5 y después en el suyo, el 0 de la A.
+	var score: Node = audio.new_score()
+	score.set_scene(suite.id)
+	score.add_bow_layer(0, 0)
+	while score.get_clock_beat() < 5.0:
+		score.advance(1.0 / 30.0)
+	_check(score.get_section_place().section == 1 and is_equal_approx(score.get_section_place().beat, score.get_clock_beat() - 4.0), "La partitura da tambien la seccion y lo que lleva")
+	score.lower_bow(7, 0, 0, 0.4, 0.0, 0.0)
+	while score.get_clock_beat() < 7.0:
+		score.move_bow(0.4, 0.8, 0.0)
+		score.advance(1.0 / 30.0)
+	score.lift_bow()
+	_check(score.set_bow(7, 0, 0, 0.0, 0, points), "  y escribe el arco con su gesto")
+	while score.get_clock_beat() < 15.99:
+		score.advance(1.0 / 30.0)
+	score.finish(16.0)
+	var tape: PackedByteArray = await save.call(func() -> bool: return audio.start_score_export(score, path))
+	var spots := [second.call(tape, 0.0, 2.4), second.call(tape, 2.6, 3.4), second.call(tape, 4.1, 4.9), second.call(tape, 6.5, 7.9)]
+	_check(spots[0] == 0 and spots[1] > 300 and spots[2] > 300 and spots[3] < spots[2] / 4, "  que suena al pintarse y vuelve en su sitio %s" % [spots])
+	score.free()
+
+	audio.clear_bow(3)
+	audio.set_playing(true)
+	_check(await peak.call(2.2) < 0.001, "clear_bow lo quita")
+	for i in 64: # Abrir una obra llena, en un solo fotograma
+		set_it = set_it and audio.set_bow(i, 0, i % 2, 0.05 * i, i % 4, points)
+	_check(set_it and await peak.call(0.5) > 0.01, "64 arcos de golpe")
 	audio.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)

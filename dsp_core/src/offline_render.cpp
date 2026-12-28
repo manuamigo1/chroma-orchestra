@@ -50,10 +50,14 @@ void OfflineRenderer::apply(const ScoreEvent& event) {
         [&](const ScoreEvent::SetScene& e) { engine.set_scene(score_.scenes.at(e.scene)); },
         [&](const ScoreEvent::AddLayer& e) {
             if (e.layer >= Engine::kMaxLayers) return;
+            if (drawing_ && drawing_->layer == e.layer) finish_drawing();
             e.modulation.write_to(engine.modulation(e.layer)); // Antes: la capa parte de estos valores
             engine.set_layer(e.layer, score_.layers.at(e.config));
         },
-        [&](const ScoreEvent::RemoveLayer& e) { engine.clear_layer(e.layer); },
+        [&](const ScoreEvent::RemoveLayer& e) {
+            if (drawing_ && drawing_->layer == e.layer) finish_drawing();
+            engine.clear_layer(e.layer);
+        },
         [&](const ScoreEvent::TouchLayer& e) { engine.touch_layer(e.layer); },
         [&](const ScoreEvent::SetGesture& e) { engine.set_gesture(e.layer, e.gesture); },
         [&](const ScoreEvent::SetMask& e) { engine.set_phase_mask(e.layer, e.mask); },
@@ -62,7 +66,49 @@ void OfflineRenderer::apply(const ScoreEvent& event) {
         },
         [&](const ScoreEvent::SetLevel& e) { engine.instrument_level(e.instrument) = e.level; },
         [&](const ScoreEvent::SetCues& e) { engine.set_cues(e.role, e.enabled); },
+        // Lo que se dibujaba puede acabar un paso más tarde que en la grabación: antes de tocar ese sitio, se deja puesto.
+        [&](const ScoreEvent::SetBow& e) {
+            if (drawing_ && drawing_->slot == e.slot) finish_drawing();
+            engine.set_bow(e.slot, e.layer, score_.bows.at(e.stroke));
+        },
+        [&](const ScoreEvent::DrawBow& e) {
+            finish_drawing(); // Solo hay una mano
+            if (!engine.lower_bow(e.slot, e.layer, score_.bows.at(e.stroke).tone)) return;
+            drawing_ = e;
+            drawn_from_ = event.beat;
+        },
+        [&](const ScoreEvent::SetBowMask& e) {
+            if (drawing_ && drawing_->slot == e.slot) finish_drawing();
+            engine.set_bow_mask(e.slot, e.mask);
+        },
+        [&](const ScoreEvent::ClearBow& e) {
+            if (drawing_ && drawing_->slot == e.slot) finish_drawing();
+            engine.clear_bow(e.slot);
+        },
     }, event.action);
+}
+
+void OfflineRenderer::finish_drawing() noexcept {
+    if (!drawing_) return;
+    engine_->lift_bow();
+    engine_->set_bow(drawing_->slot, drawing_->layer, score_.bows[drawing_->stroke]);
+    drawing_.reset();
+}
+
+// En la rejilla en la que el motor la lee: así da igual el tamaño de bloque.
+std::uint64_t OfflineRenderer::move_hand() noexcept {
+    const BowStroke& stroke = score_.bows[drawing_->stroke];
+    const std::uint64_t until_end = engine_->samples_until(drawn_from_ + stroke.length());
+    if (until_end == 0) {
+        finish_drawing();
+        return ~std::uint64_t{0};
+    }
+    const BowPoint at = stroke.at(engine_->feedback().beat_position.load(std::memory_order_relaxed) - drawn_from_);
+    BowHand& hand = engine_->bow_hand();
+    hand.height.store(at.height, std::memory_order_relaxed);
+    hand.pressure.store(at.pressure, std::memory_order_relaxed);
+    hand.pan.store(at.pan, std::memory_order_relaxed);
+    return std::min<std::uint64_t>(until_end, Engine::kControlInterval - position_ % Engine::kControlInterval);
 }
 
 std::uint32_t OfflineRenderer::render(float* out, std::uint32_t frames) {
@@ -76,11 +122,13 @@ std::uint32_t OfflineRenderer::render(float* out, std::uint32_t frames) {
             }
             const std::uint64_t until_end = engine_->samples_until(score_.beats);
             if (until_end == 0) {
+                finish_drawing();
                 engine_->let_ring();
                 ringing_ = true;
                 continue;
             }
             segment = std::min(segment, until_end);
+            if (drawing_) segment = std::min(segment, move_hand());
             if (next_ < score_.events.size()) {
                 const std::uint64_t until_event = engine_->samples_until(score_.events[next_].beat);
                 if (until_event > 0) segment = std::min(segment, until_event);

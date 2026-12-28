@@ -310,7 +310,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 
 #### Slice 19b — Puente, cinta, exportación y lienzo
 
-**Diseño cerrado (2026-12-28), sin empezar.** Tres pasos, cada uno en su commit.
+**Diseño cerrado (2026-12-28).** Tres pasos, cada uno en su commit. El 1 está hecho; su resumen, en `CLAUDE.md`.
 
 **Elegirlo y verlo:**
 - **Caja de la gota:** fila «toque», debajo de «punta», con dos muestras dibujadas, **bucle** (lo de siempre) y **arco**. Solo sale con Carbón/Tiza (`can_bow()`), y la herramienta lo recuerda. Con el arco puesto, la gota de la barra lleva un hilo cruzado y el aviso dice «Carbón · arco».
@@ -337,7 +337,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 **El beat de un arco (`start_beat`):**
 - Es el de su sección en el instante de apoyar el lápiz, y ya no se mueve.
 - **Con el reloj parado,** es el beat en el que está detenido: en una pieza escrita, el de su primera nota. Dentro del trazo, el tiempo corre al tempo de la escena. Todos los que se pinten en la misma pausa comparten beat: así se construye un acorde nota a nota.
-- Al dar a Play suenan desde su principio, sin esperar a la vuelta siguiente. Lo de no repetir lo recién tocado (`lifted`) vale solo para lo pintado en marcha: en pausa, el puente limpia esa marca.
+- Al dar a Play suenan desde su principio, sin esperar a la vuelta siguiente. Lo de no repetir lo recién tocado (`lifted`) vale solo para lo pintado en marcha: en pausa, `Engine::set_bow()` limpia esa marca.
 - Si se da a Play o a Pausa con el lápiz apoyado, ni el beat ni la duración cambian.
 
 **Cinta, obra y sonido exportado:**
@@ -351,7 +351,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 - **Versiones:** `kSoundVersion` y `DRAWING_VERSION` no suben. `FORMAT` es 3 **solo en las obras con arcos**; las demás se siguen escribiendo en 2. Una app anterior tiene que rechazarlas, no abrirlas mal. «La gran ola» no se rehace.
 
 **Pasos:**
-1. **Motor y puente:** `set_bow_mask`, cola y slots, `Score`, `OfflineRenderer`, `ScoreRecorder`, `snapshot` y los métodos del puente, con tests. Nada visible.
+1. **Motor y puente (hecho):** `set_bow_mask`, cola y slots, `Score`, `OfflineRenderer`, `ScoreRecorder`, `snapshot` y los métodos del puente, con tests. Nada visible.
 2. **Lienzo y obra:** la caja, el dibujo, la capa, la grabación, la goma, Deshacer, la cinta y el archivo. Primera prueba con la Wacom.
 3. **La vuelta y el tacto:** la luz que recorre el trazo y, con la Wacom en la mano, la curva de presión y el punto ligeramente nasal del registro medio-agudo a solas. Hasta entonces, el timbre no se toca.
 

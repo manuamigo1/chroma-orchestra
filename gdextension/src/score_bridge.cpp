@@ -13,6 +13,7 @@ using namespace godot;
 
 namespace {
 constexpr const char* kNoLayer = "La capa no existe.";
+constexpr const char* kNoBow = "Ese trazo de arco no existe o no se puede tocar.";
 }
 
 void ScoreBridge::setup(std::shared_ptr<const std::vector<SceneEntry>> scenes, std::uint32_t seed) {
@@ -47,6 +48,31 @@ void ScoreBridge::set_layer_gesture(int layer_id, int register_shift, float gest
 void ScoreBridge::set_layer_mask(int layer_id, std::int64_t mask) {
     ERR_FAIL_COND_MSG(!recorder_->set_mask(static_cast<std::size_t>(layer_id), static_cast<std::uint32_t>(mask)), kNoLayer);
 }
+
+bool ScoreBridge::add_bow_layer(int layer_id, int role) {
+    ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, false, "El instrumento no existe.");
+    ERR_FAIL_COND_V_MSG(layer_id < 0 || !recorder_->add_layer(static_cast<std::size_t>(layer_id), chroma::bow_layer(role), 0.0f), false,
+                        "El instrumento no sabe frotar, o la capa no existe o esta ocupada.");
+    return true;
+}
+
+void ScoreBridge::lower_bow(int slot, int layer_id, int, float, float, float) {
+    ERR_FAIL_COND_MSG(!recorder_->lower_bow(static_cast<std::size_t>(slot), static_cast<std::size_t>(layer_id)), kNoBow);
+}
+
+bool ScoreBridge::set_bow(int slot, int layer_id, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask) {
+    ERR_FAIL_INDEX_V_MSG(tone, 4, false, "El color no existe.");
+    ERR_FAIL_COND_V_MSG(!recorder_->set_bow(static_cast<std::size_t>(slot), static_cast<std::size_t>(layer_id), make_bow(section, beat, tone, points, mask)), false, kNoBow);
+    return true;
+}
+
+void ScoreBridge::set_bow_mask(int slot, std::int64_t mask) {
+    ERR_FAIL_COND_MSG(!recorder_->set_bow_mask(static_cast<std::size_t>(slot), static_cast<std::uint32_t>(mask)), kNoBow);
+}
+
+void ScoreBridge::clear_bow(int slot) { ERR_FAIL_COND_MSG(!recorder_->clear_bow(static_cast<std::size_t>(slot)), kNoBow); }
+
+Dictionary ScoreBridge::section_place_at(double seconds) const { return make_place(recorder_->section_at(seconds), recorder_->section_beat_at(seconds)); }
 
 void ScoreBridge::set_layer_pan(int layer_id, float pan, float spread) {
     chroma::LayerModulation* const modulation = recorder_->modulation(static_cast<std::size_t>(layer_id));
@@ -95,6 +121,13 @@ void ScoreBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_layer_gesture", "layer_id", "register_shift", "gesture_density", "held", "cycle_beats", "tone", "voicing", "mirror_voice"),
                          &ScoreBridge::set_layer_gesture, DEFVAL(false), DEFVAL(0.0f), DEFVAL(0), DEFVAL(0), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_layer_mask", "layer_id", "mask"), &ScoreBridge::set_layer_mask);
+    ClassDB::bind_method(D_METHOD("add_bow_layer", "layer_id", "role"), &ScoreBridge::add_bow_layer);
+    ClassDB::bind_method(D_METHOD("lower_bow", "slot", "layer_id", "tone", "height", "pressure", "pan"), &ScoreBridge::lower_bow);
+    ClassDB::bind_method(D_METHOD("move_bow", "height", "pressure", "pan"), &ScoreBridge::move_bow);
+    ClassDB::bind_method(D_METHOD("lift_bow"), &ScoreBridge::lift_bow);
+    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask"), &ScoreBridge::set_bow, DEFVAL(0xFFFFFFFFll));
+    ClassDB::bind_method(D_METHOD("set_bow_mask", "slot", "mask"), &ScoreBridge::set_bow_mask);
+    ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &ScoreBridge::clear_bow);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &ScoreBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("update_layer_modulation", "layer_id", "cutoff", "reverb_send", "expression", "tremolo", "pitch_wobble"),
                          &ScoreBridge::update_layer_modulation, DEFVAL(0.0f), DEFVAL(0.0f));
@@ -110,4 +143,6 @@ void ScoreBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("beat_at", "seconds"), &ScoreBridge::beat_at);
     ClassDB::bind_method(D_METHOD("time_at", "beat"), &ScoreBridge::time_at);
     ClassDB::bind_method(D_METHOD("section_at", "seconds"), &ScoreBridge::section_at);
+    ClassDB::bind_method(D_METHOD("get_section_place"), &ScoreBridge::get_section_place);
+    ClassDB::bind_method(D_METHOD("section_place_at", "seconds"), &ScoreBridge::section_place_at);
 }

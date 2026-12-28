@@ -292,7 +292,7 @@ void Engine::prepare(double sample_rate, double bpm) {
 }
 
 bool Engine::set_layer(std::size_t index, const LayerConfig& config) noexcept {
-    if (index >= kMaxLayers || config.max_polyphony < 1 || (config.bowed ? !can_bow(config.instrument) : config.pattern.size() == 0)) return false;
+    if (index >= kMaxLayers || !is_playable(config)) return false;
     if (layers_[index].state == LayerState::Off) {
         start_layer(index, config);
     } else {
@@ -889,6 +889,17 @@ bool Engine::set_bow(std::size_t slot, std::size_t layer, const BowStroke& strok
     bow.used = true;
     bow.pass = kNoPass;
     bow.next = 0; // follow_bows() decide si está a mitad, o si `lifted` dice que ya ha sonado
+    if (!playing_.load(std::memory_order_relaxed)) bow.lifted = false;
+    return true;
+}
+
+bool Engine::set_bow_mask(std::size_t slot, std::uint32_t mask) noexcept {
+    if (slot >= bows_.size() || !bows_[slot].used) return false;
+    if (mask == 0) {
+        clear_bow(slot);
+    } else {
+        bows_[slot].stroke.phase_mask = mask; // Lo lee steer_bows() en su próximo paso
+    }
     return true;
 }
 

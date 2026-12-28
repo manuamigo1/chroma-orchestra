@@ -44,6 +44,20 @@ public:
     void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice);
     // Los 32 tramos del ciclo de la capa que siguen sonando, uno por bit; con 0 queda libre.
     void set_layer_mask(int layer_id, std::int64_t mask);
+    // Trazos de arco (chroma/bow.h): el lápiz frota la cuerda y el gesto vuelve en su beat. Todos los de un papel comparten una
+    // capa, que se añade con add_bow_layer(); hoy, solo el cello. `slot`, de 0 a 63, lo elige quien llama.
+    //   height    0 la nota más grave, 1 la más aguda; `pressure`, en [0, 1]; `pan`, en [-1, 1]
+    //   tone      como en set_layer_gesture(); es de todo el trazo
+    //   section, beat  dónde se apoyó, como los da get_section_place()
+    //   points    los de BowTake.finish()
+    //   mask      los 32 tramos de su duración que siguen pintados; con 0 queda libre
+    bool add_bow_layer(int layer_id, int role);
+    void lower_bow(int slot, int layer_id, int tone, float height, float pressure, float pan);
+    void move_bow(float height, float pressure, float pan); // Hasta lift_bow(). No pasa por la cola
+    void lift_bow();
+    bool set_bow(int slot, int layer_id, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask);
+    void set_bow_mask(int slot, std::int64_t mask); // Sin cortar la nota que suena
+    void clear_bow(int slot);
     void clear_strokes();
     // `spread`, en [0, 1], abre la capa alrededor de `pan`: sus notas se reparten a los dos lados.
     void set_layer_pan(int layer_id, float pan, float spread);
@@ -81,6 +95,8 @@ public:
     int get_active_scene() const;  // La que suena
     int get_pending_scene() const; // La que espera al compás, o -1
     int get_section() const; // La sección que suena de la escena activa: 0 = A, 1 = B
+    // {section, beat}: la sección y lo que lleva, en beats. Los dos a la vez, para que no los separe un cambio.
+    godot::Dictionary get_section_place() const;
 
     // Exporta a un .wav lo que hay en el lienzo: la escena activa entera, desde su principio, con las
     // capas y los niveles de este momento. Va en segundo plano y no toca el audio en vivo; el altavoz en
@@ -118,6 +134,7 @@ protected:
     static void _bind_methods();
 
 private:
+    chroma::HarmonyEngine::Span current_span(double& scene_beat) const;
     const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
 
     std::unique_ptr<chroma::AudioDevice> audio_;

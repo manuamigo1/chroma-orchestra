@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "chroma/bow.h"
 #include "chroma/bowed_string_voice.h"
 #include "chroma/gesture.h"
 #include "chroma/instrument_voice.h"
@@ -22,5 +23,10 @@ struct LayerConfig {
     // Capa de arco (bow.h): solo suena lo que se frota en ella. Ni patrón, ni gesto, ni máscara: eso lo lleva cada trazo.
     bool bowed = false;
 };
+
+// ¿Tiene algo que tocar? Lo que no, lo rechaza el motor.
+inline bool is_playable(const LayerConfig& config) noexcept {
+    return config.max_polyphony >= 1 && (config.bowed ? can_bow(config.instrument) : config.pattern.size() > 0);
+}
 
 } // namespace chroma

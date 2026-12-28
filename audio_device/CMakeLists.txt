@@ -30,6 +30,7 @@ if(BUILD_TESTING)
     target_link_libraries(audio_device_test PRIVATE audio_device)
     if(MSVC)
         target_compile_options(audio_device_test PRIVATE /W4 /wd4324 /permissive- /utf-8)
+        target_link_options(audio_device_test PRIVATE /STACK:8388608) # Como dsp_test: en Debug, las escenas temporales no caben
     endif()
     add_test(NAME audio_device COMMAND audio_device_test)
 endif()

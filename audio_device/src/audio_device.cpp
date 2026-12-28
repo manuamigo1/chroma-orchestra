@@ -23,12 +23,14 @@ constexpr double kFadeOutSeconds = 0.005;
 constexpr double kMuteSeconds = 0.03;
 constexpr auto kFadeOutTimeout = std::chrono::milliseconds(200);
 
-enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene, SetSeed, SetCues };
+enum class CommandType : std::uint8_t { Play, Stop, AddStroke, RemoveStroke, TouchLayer, SetGesture, SetMask, ClearStrokes, SetBpm, SetScene, SetSeed, SetCues, LowerBow, LiftBow, SetBow, SetBowMask, ClearBow };
 
 struct Command {
     CommandType type = CommandType::Stop;
     std::uint8_t layer = 0; // En SetCues, el papel
-    std::uint8_t slot = 0; // Posición en stroke_slots o, en SetScene, en scene_slots
+    std::uint8_t slot = 0; // Posición en stroke_slots, en scene_slots o en bow_slots
+    std::uint8_t bow = 0;  // Sitio del trazo de arco en el motor
+    Tone tone = Tone::Natural;
     double bpm = 0.0;
     LayerGesture gesture; // Unos pocos números: viajan en la propia cola
     std::uint32_t mask = 0;
@@ -36,7 +38,7 @@ struct Command {
     bool enabled = false;
 };
 
-// Los datos de un trazo o de una escena no viajan por la cola: el hilo de control rellena
+// Los datos de un trazo, de un gesto de arco o de una escena no viajan por la cola: el hilo de control rellena
 // un slot libre y el de audio lo marca como libre tras copiarlo.
 struct StrokeSlot {
     std::atomic<bool> busy{false};
@@ -46,6 +48,15 @@ struct SceneSlot {
     std::atomic<bool> busy{false};
     Scene scene;
 };
+struct BowSlot {
+    std::atomic<bool> busy{false};
+    BowStroke stroke;
+};
+
+// Al abrir una obra o deshacer la papelera llegan de golpe todos los arcos, más lo que ya estuviera de camino.
+constexpr std::size_t kBowSlots = kMaxBowStrokes + 16;
+constexpr std::size_t kQueueSize = 256;
+static_assert(kBowSlots <= 256); // Command::slot
 
 template <typename Slots>
 auto find_free(Slots& slots) {
@@ -74,15 +85,19 @@ struct ReplayHead {
 
 struct AudioDevice::Impl {
     Engine engine;
-    SpscQueue<Command, 64> commands;
+    SpscQueue<Command, kQueueSize> commands;
     std::array<StrokeSlot, 16> stroke_slots;
     std::array<SceneSlot, 4> scene_slots;
+    std::array<BowSlot, kBowSlots> bow_slots;
 
     // Solo del hilo de control.
     std::array<bool, Engine::kMaxLayers> layer_used{};
     std::array<LayerConfig, Engine::kMaxLayers> sent{}; // Lo que toca cada capa ocupada, con su gesto y su máscara
     std::array<std::uint32_t, Engine::kMaxLayers> birth{}; // Y su turno de llegada
     std::uint32_t births = 0;
+    static constexpr int kNoLayer = -1;
+    std::array<BowStroke, kMaxBowStrokes> bows; // Los gestos puestos, con su máscara
+    std::array<int, kMaxBowStrokes> bow_layers; // Y su capa, o kNoLayer
     std::array<bool, kRoleCount> heeds_cues{true, true, true, true, true};
     std::uint32_t seed = std::random_device{}();
     double bpm = 120.0;
@@ -116,6 +131,7 @@ struct AudioDevice::Impl {
 
     // Sin preparar, el motor no tiene líneas de retardo y no se puede procesar.
     Impl() {
+        bow_layers.fill(kNoLayer);
         engine.set_variation(true, seed);
         engine.prepare(kPreferredSampleRate, bpm);
     }
@@ -143,6 +159,16 @@ struct AudioDevice::Impl {
                 case CommandType::SetBpm: engine.set_bpm(command.bpm); break;
                 case CommandType::SetSeed: engine.set_variation(true, command.seed); break;
                 case CommandType::SetCues: engine.set_cues(command.layer, command.enabled); break;
+                case CommandType::LowerBow: engine.lower_bow(command.bow, command.layer, command.tone); break;
+                case CommandType::LiftBow: engine.lift_bow(); break;
+                case CommandType::SetBow: {
+                    BowSlot& slot = bow_slots[command.slot];
+                    engine.set_bow(command.bow, command.layer, slot.stroke);
+                    slot.busy.store(false, std::memory_order_release);
+                    break;
+                }
+                case CommandType::SetBowMask: engine.set_bow_mask(command.bow, command.mask); break;
+                case CommandType::ClearBow: engine.clear_bow(command.bow); break;
                 case CommandType::SetScene: {
                     SceneSlot& slot = scene_slots[command.slot];
                     engine.set_scene(slot.scene);
@@ -319,7 +345,7 @@ int AudioDevice::add_stroke(const LayerConfig& config) {
 
 bool AudioDevice::add_stroke(int layer, const LayerConfig& config, float pan) {
     Impl& s = *impl_;
-    if (config.pattern.size() == 0 || config.max_polyphony < 1) return false;
+    if (!is_playable(config)) return false;
     if (layer < 0 || layer >= static_cast<int>(Engine::kMaxLayers)) return false;
     const auto index = static_cast<std::size_t>(layer);
     if (s.layer_used[index]) return false;
@@ -360,6 +386,7 @@ bool AudioDevice::remove_stroke(int layer) {
         return false;
     }
     impl_->layer_used[static_cast<std::size_t>(layer)] = false;
+    std::replace(impl_->bow_layers.begin(), impl_->bow_layers.end(), layer, Impl::kNoLayer); // Se van con ella
     return true;
 }
 
@@ -390,6 +417,69 @@ bool AudioDevice::set_layer_mask(int layer, std::uint32_t mask) {
 bool AudioDevice::clear_strokes() {
     if (!impl_->send({.type = CommandType::ClearStrokes})) return false;
     impl_->layer_used.fill(false);
+    impl_->bow_layers.fill(Impl::kNoLayer);
+    return true;
+}
+
+// --- Trazos de arco -----------------------------------------------------------------------
+
+namespace {
+bool is_bow_slot(int slot) { return slot >= 0 && slot < static_cast<int>(kMaxBowStrokes); }
+} // namespace
+
+bool AudioDevice::lower_bow(int slot, int layer, Tone tone, float height, float pressure, float pan) {
+    Impl& s = *impl_;
+    if (!is_bow_slot(slot) || !modulation(layer) || !s.sent[static_cast<std::size_t>(layer)].bowed) return false;
+    move_bow(height, pressure, pan); // Antes: la nota parte de aquí
+    if (!s.send({.type = CommandType::LowerBow, .layer = static_cast<std::uint8_t>(layer), .bow = static_cast<std::uint8_t>(slot), .tone = tone})) return false;
+    s.bow_layers[static_cast<std::size_t>(slot)] = Impl::kNoLayer; // Lo que hubiera ahí, fuera
+    return true;
+}
+
+void AudioDevice::move_bow(float height, float pressure, float pan) {
+    BowHand& hand = impl_->engine.bow_hand();
+    hand.height.store(height, std::memory_order_relaxed);
+    hand.pressure.store(pressure, std::memory_order_relaxed);
+    hand.pan.store(pan, std::memory_order_relaxed);
+}
+
+bool AudioDevice::lift_bow() { return impl_->send({.type = CommandType::LiftBow}); }
+
+bool AudioDevice::set_bow(int slot, int layer, const BowStroke& stroke) {
+    Impl& s = *impl_;
+    if (!is_bow_slot(slot) || !modulation(layer) || !s.sent[static_cast<std::size_t>(layer)].bowed) return false;
+    BowStroke limited = stroke;
+    if (!limit_bow(limited)) return false;
+    const auto free = find_free(s.bow_slots);
+    if (free == s.bow_slots.end()) return false;
+    free->stroke = limited;
+    free->busy.store(true, std::memory_order_relaxed); // Lo publica el push de la cola
+    if (!s.send({.type = CommandType::SetBow,
+                 .layer = static_cast<std::uint8_t>(layer),
+                 .slot = static_cast<std::uint8_t>(free - s.bow_slots.begin()),
+                 .bow = static_cast<std::uint8_t>(slot)})) {
+        free->busy.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    s.bows[static_cast<std::size_t>(slot)] = limited;
+    s.bow_layers[static_cast<std::size_t>(slot)] = layer;
+    return true;
+}
+
+bool AudioDevice::set_bow_mask(int slot, std::uint32_t mask) {
+    if (mask == 0) return clear_bow(slot);
+    Impl& s = *impl_;
+    if (!is_bow_slot(slot) || s.bow_layers[static_cast<std::size_t>(slot)] == Impl::kNoLayer) return false;
+    if (!s.send({.type = CommandType::SetBowMask, .bow = static_cast<std::uint8_t>(slot), .mask = mask})) return false;
+    s.bows[static_cast<std::size_t>(slot)].phase_mask = mask;
+    return true;
+}
+
+bool AudioDevice::clear_bow(int slot) {
+    Impl& s = *impl_;
+    if (!is_bow_slot(slot) || s.bow_layers[static_cast<std::size_t>(slot)] == Impl::kNoLayer) return false;
+    if (!s.send({.type = CommandType::ClearBow, .bow = static_cast<std::uint8_t>(slot)})) return false;
+    s.bow_layers[static_cast<std::size_t>(slot)] = Impl::kNoLayer;
     return true;
 }
 
@@ -433,6 +523,11 @@ Score AudioDevice::snapshot(const Scene& scene) const {
     for (const std::size_t i : order) {
         score.events.push_back({0.0, ScoreEvent::AddLayer{i, score.layers.size(), ModulationValues(s.engine.modulation(i))}});
         score.layers.push_back(s.sent[i]);
+    }
+    for (std::size_t slot = 0; slot < s.bows.size(); ++slot) {
+        if (s.bow_layers[slot] == Impl::kNoLayer) continue;
+        score.events.push_back({0.0, ScoreEvent::SetBow{slot, static_cast<std::size_t>(s.bow_layers[slot]), score.bows.size()}});
+        score.bows.push_back(s.bows[slot]);
     }
     return score;
 }

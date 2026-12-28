@@ -116,6 +116,36 @@ void AudioBridge::set_layer_mask(int layer_id, std::int64_t mask) {
                       "La capa no existe o la cola de audio esta llena.");
 }
 
+bool AudioBridge::add_bow_layer(int layer_id, int role) {
+    ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, false, "El instrumento no existe.");
+    ERR_FAIL_COND_V_MSG(!audio_->add_stroke(layer_id, chroma::bow_layer(role)), false,
+                        "El instrumento no sabe frotar, la capa no existe o esta ocupada, o la cola de audio esta llena.");
+    return true;
+}
+
+namespace {
+constexpr const char* kNoBow = "Ese trazo de arco no se puede tocar, o la cola de audio esta llena.";
+}
+
+void AudioBridge::lower_bow(int slot, int layer_id, int tone, float height, float pressure, float pan) {
+    ERR_FAIL_INDEX_MSG(tone, 4, "El color no existe.");
+    ERR_FAIL_COND_MSG(!audio_->lower_bow(slot, layer_id, static_cast<chroma::Tone>(tone), height, pressure, pan), kNoBow);
+}
+
+void AudioBridge::move_bow(float height, float pressure, float pan) { audio_->move_bow(height, pressure, pan); }
+
+void AudioBridge::lift_bow() { ERR_FAIL_COND_MSG(!audio_->lift_bow(), "Cola de audio llena: orden descartada."); }
+
+bool AudioBridge::set_bow(int slot, int layer_id, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask) {
+    ERR_FAIL_INDEX_V_MSG(tone, 4, false, "El color no existe.");
+    ERR_FAIL_COND_V_MSG(!audio_->set_bow(slot, layer_id, make_bow(section, beat, tone, points, mask)), false, kNoBow);
+    return true;
+}
+
+void AudioBridge::set_bow_mask(int slot, std::int64_t mask) { ERR_FAIL_COND_MSG(!audio_->set_bow_mask(slot, static_cast<std::uint32_t>(mask)), kNoBow); }
+
+void AudioBridge::clear_bow(int slot) { ERR_FAIL_COND_MSG(!audio_->clear_bow(slot), kNoBow); }
+
 void AudioBridge::clear_strokes() {
     ERR_FAIL_COND_MSG(!audio_->clear_strokes(), "Cola de audio llena: orden descartada.");
 }
@@ -249,10 +279,22 @@ int AudioBridge::get_pending_scene() const {
     return entered ? -1 : static_cast<int>(requested_tag_ & kIdMask);
 }
 
-int AudioBridge::get_section() const {
+chroma::HarmonyEngine::Span AudioBridge::current_span(double& scene_beat) const {
     const chroma::EngineFeedback& feedback = audio_->feedback();
     const std::uint32_t id = feedback.scene_tag.load(std::memory_order_acquire) & kIdMask; // Antes que el beat
-    return (*scenes_)[id].scene.harmony.span_at(feedback.scene_beat.load(std::memory_order_relaxed)).section;
+    scene_beat = feedback.scene_beat.load(std::memory_order_relaxed);
+    return (*scenes_)[id].scene.harmony.span_at(scene_beat);
+}
+
+int AudioBridge::get_section() const {
+    double scene_beat = 0.0;
+    return current_span(scene_beat).section;
+}
+
+Dictionary AudioBridge::get_section_place() const {
+    double scene_beat = 0.0;
+    const chroma::HarmonyEngine::Span span = current_span(scene_beat);
+    return make_place(span.section, scene_beat - span.start);
 }
 
 bool AudioBridge::start_export(const String& path) {
@@ -349,6 +391,13 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_layer_gesture", "layer_id", "register_shift", "gesture_density", "held", "cycle_beats", "tone", "voicing", "mirror_voice"),
                          &AudioBridge::set_layer_gesture, DEFVAL(false), DEFVAL(0.0f), DEFVAL(0), DEFVAL(0), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_layer_mask", "layer_id", "mask"), &AudioBridge::set_layer_mask);
+    ClassDB::bind_method(D_METHOD("add_bow_layer", "layer_id", "role"), &AudioBridge::add_bow_layer);
+    ClassDB::bind_method(D_METHOD("lower_bow", "slot", "layer_id", "tone", "height", "pressure", "pan"), &AudioBridge::lower_bow);
+    ClassDB::bind_method(D_METHOD("move_bow", "height", "pressure", "pan"), &AudioBridge::move_bow);
+    ClassDB::bind_method(D_METHOD("lift_bow"), &AudioBridge::lift_bow);
+    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask"), &AudioBridge::set_bow, DEFVAL(0xFFFFFFFFll));
+    ClassDB::bind_method(D_METHOD("set_bow_mask", "slot", "mask"), &AudioBridge::set_bow_mask);
+    ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &AudioBridge::clear_bow);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
     ClassDB::bind_method(D_METHOD("set_layer_pan", "layer_id", "pan", "spread"), &AudioBridge::set_layer_pan, DEFVAL(0.0f));
     ClassDB::bind_method(D_METHOD("set_instrument_level", "role", "level"), &AudioBridge::set_instrument_level);
@@ -387,4 +436,5 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_active_scene"), &AudioBridge::get_active_scene);
     ClassDB::bind_method(D_METHOD("get_pending_scene"), &AudioBridge::get_pending_scene);
     ClassDB::bind_method(D_METHOD("get_section"), &AudioBridge::get_section);
+    ClassDB::bind_method(D_METHOD("get_section_place"), &AudioBridge::get_section_place);
 }

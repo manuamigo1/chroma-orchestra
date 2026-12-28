@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -41,9 +42,15 @@ struct ScoreEvent {
     struct Modulate { std::size_t layer; ModulationValues modulation; };
     struct SetLevel { Instrument instrument; float level; };
     struct SetCues { int role; bool enabled; }; // Engine::set_cues()
+    // Trazos de arco (bow.h). `stroke`, en Score::bows. SetBow lo pone en su beat; DrawBow lo toca antes a mano, desde este
+    // instante y con el pulso del gesto, y al acabar lo deja puesto.
+    struct SetBow { std::size_t slot, layer, stroke; };
+    struct DrawBow { std::size_t slot, layer, stroke; };
+    struct SetBowMask { std::size_t slot; std::uint32_t mask; };
+    struct ClearBow { std::size_t slot; };
 
     double beat = 0.0; // Del reloj maestro, desde el principio de la partitura
-    std::variant<SetScene, AddLayer, RemoveLayer, TouchLayer, SetGesture, SetMask, Modulate, SetLevel, SetCues> action;
+    std::variant<SetScene, AddLayer, RemoveLayer, TouchLayer, SetGesture, SetMask, Modulate, SetLevel, SetCues, SetBow, DrawBow, SetBowMask, ClearBow> action;
 };
 
 struct Score {
@@ -53,6 +60,7 @@ struct Score {
     // Aparte de los eventos, que así pesan poco: en una grabación hay miles de modulaciones.
     std::vector<Scene> scenes;
     std::vector<LayerConfig> layers;
+    std::vector<BowStroke> bows;
     std::vector<ScoreEvent> events; // Los del mismo beat, en el orden en que se aplican
 };
 
@@ -73,6 +81,8 @@ public:
 
 private:
     void apply(const ScoreEvent& event);
+    std::uint64_t move_hand() noexcept; // Muestras hasta que haya que volver a moverla
+    void finish_drawing() noexcept;
 
     Score score_;
     std::unique_ptr<Engine> engine_;
@@ -80,6 +90,8 @@ private:
     std::uint64_t position_ = 0;
     std::uint32_t fade_in_, fade_out_, tail_, tail_left_;
     bool ringing_ = false;
+    std::optional<ScoreEvent::DrawBow> drawing_; // Lo que se está frotando a mano
+    double drawn_from_ = 0.0;                    // Desde qué beat
 };
 
 } // namespace chroma

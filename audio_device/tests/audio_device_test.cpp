@@ -332,6 +332,94 @@ void test_mask() {
     check(g_memory_ops == 0, "Memoria: cero asignaciones al aplicar mascaras en render()");
 }
 
+// Trazos de arco: a mano por atomics, y los gestos por la cola con sus slots.
+BowStroke bow_of(double start, float height) {
+    BowStroke stroke;
+    stroke.start_beat = start;
+    stroke.add({0.0f, height, 0.0f, 0.0f});
+    stroke.add({0.05f, height, 0.6f, 0.0f});
+    stroke.add({2.0f, height, 0.6f, 0.0f});
+    return stroke;
+}
+
+void test_bows() {
+    constexpr int kSlots = static_cast<int>(kMaxBowStrokes);
+    const Scene scene = *own_scene(1);
+    AudioDevice audio;
+    audio.set_variation(true, 7);
+    audio.add_stroke(0, role_layer(0));
+    check(!audio.lower_bow(0, 0, Tone::Natural, 0.5f, 0.5f, 0.0f) && !audio.set_bow(0, 0, bow_of(0.0, 0.5f)) && !audio.set_bow(0, 3, bow_of(0.0, 0.5f)) && !audio.add_stroke(1, bow_layer(1)) &&
+              audio.add_stroke(3, bow_layer(0)) && !audio.set_bow(-1, 3, bow_of(0.0, 0.5f)) && !audio.set_bow(kSlots, 3, bow_of(0.0, 0.5f)) && !audio.set_bow(0, 3, {}) && !audio.set_bow_mask(0, 1u) &&
+              !audio.clear_bow(0),
+          "Arco: solo en su capa, en un sitio que exista y con un gesto que diga algo");
+    audio.remove_stroke(0);
+
+    // En pausa, a mano: suena al apoyar, sigue a la mano y calla al levantar.
+    pump(audio, 4800);
+    const bool lowered = audio.lower_bow(9, 3, Tone::Natural, 0.4f, 0.7f, 0.0f);
+    pump(audio, 9600);
+    const float loud = pump(audio, 9600);
+    audio.move_bow(0.4f, 0.0f, 0.0f);
+    pump(audio, 24000);
+    const float apart = pump(audio, 4800);
+    audio.move_bow(0.4f, 0.7f, 0.0f);
+    const float back = pump(audio, 14400);
+    const bool lifted = audio.lift_bow();
+    for (int i = 0; i < 5; ++i) pump(audio, 48000);
+    const float hush = pump(audio, 4800);
+    check(lowered && lifted && loud > 0.01f && apart < 0.1f * loud && back > 0.5f * loud && hush < 0.001f && beat(audio) == 0.0, "Arco: en pausa suena bajo el lapiz, sigue a la presion y calla al levantarlo");
+    check(audio.set_bow(9, 3, bow_of(0.0, 0.4f)) && pump(audio, 9600) < 0.001f, "  el gesto grabado espera a Play");
+    audio.set_playing(true);
+    const float played = pump(audio, 24000);
+    check(played > 0.01f, "  y entonces suena desde su principio");
+
+    // Abrir una obra llena: se quita todo y llegan de golpe doce capas, 64 arcos y sus máscaras.
+    bool sent = true;
+    for (int turn = 0; turn < 3; ++turn) {
+        sent &= audio.clear_strokes() && audio.set_scene(scene);
+        for (int i = 0; i < 12; ++i) sent &= audio.add_stroke(i, i == 5 ? bow_layer(0) : role_layer(i % 5));
+        for (int i = 0; i < 12; ++i) sent &= audio.set_layer_gesture(i, {}) && audio.touch_layer(i);
+        for (int i = 0; i < kSlots; ++i) sent &= audio.set_bow(i, 5, bow_of(0.2 * i, static_cast<float>(i) / 64.0f));
+        for (int i = 0; i < kSlots; ++i) sent &= audio.set_bow_mask(i, 0x0FFFFFFFu);
+        pump(audio, 480);
+    }
+    check(sent, "Arco: 64 gestos con sus mascaras y doce capas caben en un solo bloque");
+    bool steady = true;
+    for (int i = 0; i < 600; ++i) { // La goma y Deshacer, sin parar
+        steady &= audio.set_bow_mask(i % kSlots, 0xFFFFu << (i % 15)) && audio.set_bow((i + 7) % kSlots, 5, bow_of(0.1 * (i % 40), 0.5f));
+        pump(audio, 800);
+    }
+    check(steady, "  y 600 cambios seguidos, sin quedarse sin slots");
+
+    // La foto: los que hay, con su capa, su sitio y su máscara.
+    for (int i = 3; i < kSlots; ++i) steady &= audio.clear_bow(i);
+    audio.set_bow(0, 5, bow_of(1.0, 0.3f));
+    audio.set_bow(1, 5, bow_of(2.0, 0.5f));
+    audio.set_bow_mask(1, 0x0000FFFFu);
+    steady &= audio.set_bow_mask(2, 0u) && !audio.clear_bow(2);
+    const auto placed = [&](const Score& score) {
+        std::vector<ScoreEvent::SetBow> found;
+        bool after = false;
+        for (const ScoreEvent& event : score.events) {
+            const auto* add = std::get_if<ScoreEvent::AddLayer>(&event.action);
+            after |= add && add->layer == 5 && score.layers[add->config].bowed;
+            if (const auto* bow = std::get_if<ScoreEvent::SetBow>(&event.action); bow && after) found.push_back(*bow);
+        }
+        return found;
+    };
+    const Score score = audio.snapshot(scene);
+    const auto bows = placed(score);
+    check(steady && bows.size() == 2 && score.bows.size() == 2 && bows[0].slot == 0 && bows[1].slot == 1 && bows[1].layer == 5 && score.bows[bows[0].stroke].start_beat == 1.0 &&
+              score.bows[bows[1].stroke].phase_mask == 0x0000FFFFu,
+          "Foto: los arcos vivos, despues de su capa y con lo borrado");
+    audio.lower_bow(0, 5, Tone::Light, 0.5f, 0.5f, 0.0f); // El que se está dibujando encima aún no tiene gesto
+    check(placed(audio.snapshot(scene)).size() == 1, "  sin el que se esta dibujando");
+    audio.lift_bow();
+    audio.remove_stroke(5);
+    check(!audio.set_bow_mask(1, 1u) && audio.snapshot(scene).bows.empty() && audio.add_stroke(5, bow_layer(0)) && audio.snapshot(scene).bows.empty(), "  y se van con su capa, tambien si vuelve otra a su sitio");
+    check(g_memory_ops == 0, "Memoria: cero asignaciones con arcos en render()");
+}
+
 void test_mute() {
     AudioDevice audio, twin; // Iguales; solo uno se calla
     for (AudioDevice* each : {&audio, &twin}) {
@@ -682,6 +770,7 @@ int main(int argc, char** argv) {
     test_seed();
     test_gesture();
     test_mask();
+    test_bows();
     test_mute();
     test_snapshot();
     test_export();

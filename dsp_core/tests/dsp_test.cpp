@@ -36,6 +36,7 @@
 
 #include "chroma/breath.h"
 #include "chroma/demo_layers.h"
+#include "chroma/bow_take.h"
 #include "chroma/engine.h"
 #include "chroma/mirror_voice.h"
 #include "chroma/offline_render.h"
@@ -6353,6 +6354,257 @@ void test_bow_layer() {
     }
 }
 
+// --- El lápiz, la cinta y la partitura (Slice 19b) ---------------------------------------------
+
+using Pencil = std::function<BowTake::Sample(double)>; // Dónde está a cada segundo desde que se apoya
+
+// El gesto medido, con un lápiz que avisa `rate` veces por segundo.
+BowTake take_of(const Pencil& pencil, double seconds, double rate, double bpm = 60.0) {
+    BowTake take;
+    take.begin(bpm, 100.0, pencil(0.0)); // El reloj del lápiz no empieza en cero
+    for (int i = 1; i / rate < seconds; ++i) take.add(100.0 + i / rate, pencil(i / rate));
+    take.add(100.0 + seconds, pencil(seconds));
+    take.finish();
+    return take;
+}
+
+// Lo mismo, frotado a mano: la muestra más reciente del lápiz, como llega de la interfaz.
+std::vector<float> rub(const Pencil& pencil, double seconds, double rate, double lasts) {
+    auto engine = make_bow_engine();
+    std::vector<float> out(2 * static_cast<std::size_t>(lasts * kSampleRate));
+    const auto up = static_cast<std::uint32_t>(seconds * kSampleRate);
+    for (std::uint32_t frame = 0; 2 * frame < out.size(); frame += 48) {
+        if (frame <= up) {
+            const BowTake::Sample at = pencil(std::floor(frame / kSampleRate * rate) / rate);
+            engine->bow_hand().height = at.height;
+            engine->bow_hand().pressure = at.pressure;
+            engine->bow_hand().pan = at.pan;
+        }
+        if (frame == 0) engine->lower_bow(0, 0, Tone::Natural);
+        if (frame == up) engine->lift_bow();
+        engine->process(out.data() + 2 * static_cast<std::size_t>(frame), 48);
+    }
+    return channel(out, 0);
+}
+
+void test_bow_take() {
+    const Pencil wander = [](double t) {
+        return BowTake::Sample{0.5f + 0.3f * static_cast<float>(std::sin(1.3 * t)), 0.5f + 0.4f * static_cast<float>(std::sin(2.1 * t + 1.0)), static_cast<float>(std::cos(0.7 * t)), static_cast<float>(40.0 * t)};
+    };
+    const BowTake at60 = take_of(wander, 2.51, 60.0, 90.0), at144 = take_of(wander, 2.51, 144.0, 90.0), at240 = take_of(wander, 2.51, 240.0, 90.0);
+    const auto apart = [](const BowTake& a, const BowTake& b) { // Infinito si no son los mismos instantes
+        float most = a.stroke().count == b.stroke().count ? 0.0f : 1.0e9f;
+        for (std::size_t i = 0; i < std::min(a.stroke().count, b.stroke().count); ++i) {
+            const BowPoint &p = a.stroke().points[i], &q = b.stroke().points[i];
+            if (p.beat != q.beat) return 1.0e9f;
+            most = std::max({most, std::abs(p.height - q.height), std::abs(p.pressure - q.pressure), std::abs(p.pan - q.pan), 0.025f * std::abs(a.place(i) - b.place(i))});
+        }
+        return most;
+    };
+    check(at60.stroke().count == 77 && std::abs(at60.stroke().points[1].beat - 0.05f) < 1.0e-6f && std::abs(at60.stroke().length() - 2.51 * 1.5) < 1.0e-5,
+          "Toma: un punto cada 1/30 s, mas el de apoyar y el de levantar", text("%u puntos en 2.51 s", at60.stroke().count));
+    check(apart(at60, at240) < 1.0e-3f && apart(at144, at240) < 1.0e-3f, "  los mismos a 60, 144 y 240 Hz", text("%.1e y %.1e", apart(at60, at240), apart(at144, at240)));
+
+    BowTake still; // Quieto: el lápiz solo avisa al apoyar y al levantar
+    still.begin(60.0, 5.0, {0.4f, 0.6f, 0.2f, 7.0f});
+    still.add(6.0, {0.4f, 0.6f, 0.2f, 7.0f});
+    still.add(5.5, {0.9f, 0.9f, 0.9f, 9.0f}); // Un reloj que retrocede no cuenta
+    still.finish();
+    still.finish();
+    still.add(7.0, {});
+    check(still.stroke().count == 31 && still.stroke().length() == 1.0 && still.stroke().at(0.5).pressure == 0.6f, "  tambien con el lapiz quieto");
+
+    const BowTake lengthy = take_of(wander, 20.0, 200.0);
+    double strayed = 0.0;
+    for (std::size_t i = 0; i < lengthy.stroke().count; ++i) strayed = std::max(strayed, std::abs(lengthy.place(i) - 40.0 * lengthy.stroke().points[i].beat));
+    check(lengthy.stroke().count == BowStroke::kMaxPoints && lengthy.stroke().length() == 20.0 && strayed < 1.0e-3 && take_of(wander, 4.2, 200.0).stroke().count == 127,
+          "  4.2 s caben sin perder ninguno; en 20 s, cada punto conserva su sitio en la pincelada", text("%.1e", strayed));
+
+    // Apretar en `rise` segundos, a partir de `from`. El mordiente no puede perderse entre dos puntos.
+    const auto press = [](double rise, double from, float before) {
+        return [=](double t) { return BowTake::Sample{height_of(50), before + (0.85f - before) * static_cast<float>(std::sin(0.5 * std::numbers::pi * std::clamp((t - from) / rise, 0.0, 1.0))), 0.0f, 0.0f}; };
+    };
+    const auto compare = [&](double rise, double from, float before, double& softer, double& later) {
+        const auto live = rub(press(rise, from, before), 1.0, 200.0, 1.2);
+        const auto taped = play_bow(take_of(press(rise, from, before), 1.0, 200.0).stroke(), 1.2);
+        const auto bite = [&](const std::vector<float>& x) { double most = 0.0; const auto high = band(x, 2200.0, 1.0, kSampleRate); for (double t = from; t < from + 0.15; t += 0.005) most = std::max(most, rms(high, t, t + 0.02)); return db(most); };
+        const auto half = [&](const std::vector<float>& x) { const double full = rms(x, 0.6, 0.9); double t = from; while (rms(x, t, t + 0.01) < 0.6 * full) t += 0.001; return 1000.0 * t; };
+        softer = std::max(softer, bite(live) - bite(taped));
+        later = std::max(later, std::abs(half(taped) - half(live)));
+    };
+    double softer = 0.0, later = 0.0, accent = 0.0, accent_later = 0.0;
+    for (const double rise : {0.010, 0.020, 0.040, 0.080}) compare(rise, 0.0, 0.0f, softer, later);
+    for (const double phase : {0.0, 0.008, 0.017, 0.025}) compare(0.020, 0.2 + phase, 0.2f, accent, accent_later);
+    check(softer < 1.0 && later < 15.0, "Ataque: grabado a 30 puntos por segundo muerde como en vivo", text("%.1f dB menos y %.0f ms, como mucho", softer, later));
+    check(accent < 2.5 && accent_later < 20.0, "  y un acento a mitad de nota se ablanda poco, caiga donde caiga", text("%.1f dB menos y %.0f ms, como mucho", accent, accent_later));
+}
+
+void test_bow_editing() {
+    // La goma, en marcha: calla lo borrado sin volver a empezar la nota, y lo devuelve.
+    {
+        auto engine = make_bow_engine();
+        const auto untouched = [&] { auto e = make_bow_engine(); e->set_bow(0, 0, steady_bow(0.0, 4.0, 0.5f, 0.6f)); return channel(render(*e, 6 * 48000, {512}), 0); }();
+        const bool early = engine->set_bow_mask(0, 1u);
+        engine->set_bow(0, 0, steady_bow(0.0, 4.0, 0.5f, 0.6f));
+        bool sent = true;
+        const auto both = render(*engine, 6 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            if (frame == 47 * kGrid) sent &= e.set_bow_mask(0, 0x000FFFFFu); // En 0,5 s: falta del 2,5 en adelante
+            if (frame == 140 * kGrid) sent &= e.set_bow_mask(0, 0xF00FFFFFu);  // En 1,5 s: vuelve en el 3,5
+        });
+        const auto out = channel(both, 0);
+        const auto spans = heard_spans(out);
+        double same = 0.0;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(2.4 * kSampleRate); ++i) same = std::max(same, static_cast<double>(std::abs(out[i] - untouched[i])));
+        check(!early && sent && same == 0.0 && spans.size() == 2 && std::abs(spans[0][1] - 2.5) < 0.4 && std::abs(spans[1][0] - 3.5) < 0.08, "Goma: cambiar la mascara no toca la nota que suena; solo calla lo borrado", spans_text(spans));
+        check_no_clicks(both, "  sin clicks");
+        const bool cleared = engine->set_bow_mask(0, 0u);
+        check(cleared && !engine->set_bow_mask(0, 1u) && !engine->set_bow_mask(kMaxBowStrokes, 1u), "  y borrado entero deja libre su sitio");
+    }
+    // Pintado en pausa: tres notas en el mismo beat, a las que Play da la entrada con su ataque.
+    for (const double pause : {1.0, 1.23456}) { // A 60 BPM, en segundos y en beats
+        auto engine = make_bow_engine(8.0);
+        std::vector<float> block(2 * 480);
+        const auto run = [&](double seconds) {
+            std::vector<float> all(2 * static_cast<std::size_t>(std::lround(seconds * kSampleRate)));
+            engine->process(all.data(), static_cast<std::uint32_t>(all.size() / 2));
+            return channel(all, 0);
+        };
+        run(pause);
+        engine->set_playing(false);
+        run(0.1);
+        const double at = engine->feedback().scene_beat;
+        for (std::size_t i = 0; i < 3; ++i) {
+            engine->bow_hand().height = height_of(45) + 0.25f * static_cast<float>(i);
+            engine->bow_hand().pressure = 0.7f;
+            engine->lower_bow(i, 0, Tone::Natural);
+            run(0.5);
+            engine->lift_bow();
+            engine->set_bow(i, 0, steady_bow(at, 1.0, height_of(45) + 0.25f * static_cast<float>(i), 0.7f, 0.03f));
+        }
+        const double held = rms(run(2.0), 1.5, 2.0);
+        engine->set_playing(true);
+        const auto out = run(3.0);
+        auto fresh = make_bow_engine(8.0);
+        for (std::size_t i = 0; i < 3; ++i) fresh->set_bow(i, 0, steady_bow(0.0, 1.0, height_of(45) + 0.25f * static_cast<float>(i), 0.7f, 0.03f));
+        const auto model = channel(render(*fresh, 48000, {512}), 0);
+        const auto spans = heard_spans(out);
+        const double attack = db(rms(out, 0.02, 0.10) / rms(model, 0.02, 0.10));
+        check(engine->feedback().scene_beat > at + 2.9 && held < 1.0e-4 && spans.size() == 1 && spans[0][0] < 0.06 && std::abs(spans[0][1] - 1.1) < 0.4 && std::abs(attack) < 1.5,
+              "Pausa: lo pintado en el mismo beat suena entero al dar a Play", spans_text(spans) + text("ataque a %+.1f dB", attack));
+    }
+}
+
+void test_bow_score(const std::string& folder) {
+    // La foto: los trazos, cada uno en su beat, junto a toda la orquesta.
+    Score photo = canvas_score(*own_scene(0), 32.0);
+    LayerModulation rest;
+    rest.expression = 0.6f;
+    photo.layers.push_back(bow_layer(0));
+    photo.events.push_back({0.0, ScoreEvent::AddLayer{7, photo.layers.size() - 1, ModulationValues(rest)}});
+    for (std::size_t i = 0; i < 4; ++i) {
+        photo.bows.push_back(steady_bow(2.0 * static_cast<double>(i), 5.0, 0.2f + 0.2f * static_cast<float>(i), 0.5f, 0.1f, 0.3f * static_cast<float>(i) - 0.4f, kTones[i]));
+        photo.events.push_back({0.0, ScoreEvent::SetBow{i, 7, i}});
+    }
+    const auto picture = play_score(photo, {512});
+    check(all_finite(picture) && peak(picture) < 0.98f && picture == play_score(photo, {1, 37, 211, 480, 7, 128}), "Foto: con arcos, identica bit a bit con bloques irregulares", text("pico %.1f dBFS", db(peak(picture))));
+
+    // La cinta: se frota a mano y vuelve en su beat. Los pasos de quien repite no se notan.
+    const Pencil swell = [](double t) { return BowTake::Sample{height_of(45) + 0.12f * static_cast<float>(t), 0.75f * static_cast<float>(std::sin(std::numbers::pi * std::min(1.0, t / 1.4))), 0.0f, 0.0f}; };
+    const Scene scene = *own_scene(1); // 96 BPM, 16 beats
+    BowStroke gesture = take_of(swell, 1.4, 200.0, scene.bpm).stroke();
+    const double length = gesture.length(), turn = scene.harmony.length_beats();
+    ScoreRecorder recorder(3);
+    recorder.set_scene(scene);
+    const bool refused = !recorder.lower_bow(0, 0) && !recorder.set_bow(0, 0, gesture) && recorder.add_layer(1, role_layer(0), 0.0f) && !recorder.set_bow(0, 1, gesture) && recorder.remove_layer(1) &&
+                         !recorder.set_bow_mask(0, 1u) && !recorder.clear_bow(0) && !recorder.add_layer(0, bow_layer(1), 0.0f);
+    check(refused, "Partitura: solo admite arcos en su capa, y de un instrumento que sepa frotar");
+    recorder.add_layer(0, bow_layer(0), 0.0f);
+    recorder.modulation(0)->reverb_send = 0.0f;
+    const double beats = 4.0 * turn, step = 1.0 / 30.0;
+    double down = -1.0;
+    bool lifted = false, masked = false, abandoned = false, ordered = true;
+    while (recorder.beat() < beats) {
+        if (down < 0.0 && recorder.beat() >= 1.0) {
+            down = recorder.beat();
+            ordered &= recorder.lower_bow(5, 0);
+        }
+        if (!lifted && down >= 0.0 && recorder.beat() >= down + length) {
+            gesture.start_beat = 6.0; // En directo se pintó en otro compás: la cinta ha quitado un rato
+            ordered &= recorder.set_bow(5, 0, gesture);
+            lifted = true;
+        }
+        if (!abandoned && recorder.beat() >= turn - 3.0) { // Un roce que se descarta: no queda nada
+            ordered &= recorder.lower_bow(6, 0);
+            abandoned = true;
+        }
+        if (!masked && recorder.beat() >= 2.5 * turn) {
+            ordered &= recorder.set_bow_mask(5, 0x0000FFFFu);
+            masked = true;
+        }
+        recorder.advance(step);
+    }
+    recorder.finish(beats);
+    const auto tape = play_score(recorder.score(), {512});
+    check(ordered && tape == play_score(recorder.score(), {64}) && tape == play_score(recorder.score(), {1, 37, 211, 480, 7, 128}), "Partitura: identica bit a bit con bloques de 64, 512 e irregulares");
+    const double beat = 60.0 / scene.bpm;
+    const auto spans = heard_spans(channel(tape, 0));
+    const double expected[] = {down, 6.0, turn + 6.0, 2.0 * turn + 6.0, 3.0 * turn + 6.0};
+    bool placed = spans.size() == std::size(expected);
+    for (std::size_t i = 0; placed && i < spans.size(); ++i) placed = std::abs(spans[i][0] - expected[i] * beat) < 0.1;
+    check(placed && spans.back()[1] - spans.back()[0] < 0.75 * (spans[1][1] - spans[1][0]), "Partitura: suena al pintarse, vuelve en su beat y la goma lo recorta", spans_text(spans));
+
+    // A mano o en su sitio, la misma presión: el pulso es el del gesto y no el de 30 pasos por segundo.
+    Score twice; // En el mismo beat las dos veces: los mismos acordes
+    twice.beats = 6.0 * turn;
+    twice.scenes.push_back(scene);
+    twice.layers = {bow_layer(0)};
+    twice.bows = {gesture};
+    twice.bows[0].start_beat = 1.0;
+    LayerModulation dry;
+    dry.reverb_send = 0.0f;
+    twice.events = {{0.0, ScoreEvent::SetScene{0}}, {0.0, ScoreEvent::AddLayer{0, 0, ModulationValues(dry)}}, {1.0, ScoreEvent::DrawBow{0, 0, 0}}};
+    const auto left = channel(play_score(twice, {512}), 0);
+    // Dos vueltas seguidas tampoco son iguales: cada nota nace con otra fase entre sus cuerdas.
+    const auto differ = [&](int a, int b) {
+        double most = 0.0;
+        for (double t = 0.1; t < 1.3; t += 0.1) most = std::max(most, std::abs(db(rms(left, (a * turn + 1.0) * beat + t, (a * turn + 1.0) * beat + t + 0.1) / rms(left, (b * turn + 1.0) * beat + t, (b * turn + 1.0) * beat + t + 0.1))));
+        return most;
+    };
+    double apart = 0.0, usual = 0.0;
+    for (int a = 1; a < 6; ++a) {
+        apart = std::max(apart, differ(0, a));
+        for (int b = a + 1; b < 6; ++b) usual = std::max(usual, differ(a, b));
+    }
+    check(apart < usual + 1.0, "  con el mismo dibujo de presion las dos veces", text("%.1f dB de diferencia como mucho; entre dos vueltas, %.1f", apart, usual));
+
+    // El mapa: qué sección suena y cuánto lleva.
+    std::string error;
+    ScoreRecorder map;
+    const Scene suite = *arrange_scene(suite_spec({}), error);
+    map.set_scene(suite);
+    for (int i = 0; i < 1800; ++i) map.advance(step);
+    const double section = suite.harmony.section_length(0);
+    const auto place = [&](double at) { return map.section_beat_at(map.seconds_at(at)); };
+    check(std::abs(place(3.25) - 3.25) < 1.0e-6 && std::abs(place(section + 2.0) - 2.0) < 1.0e-6 && std::abs(place(2.0 * section + 1.5) - 1.5) < 1.0e-6 && ScoreRecorder().section_beat_at(1.0) == 0.0,
+          "Partitura: sabe cuanto lleva la seccion que suena");
+
+    // Todo lo que puede cruzarse con un arco a medias: otro, su goma, su capa y el final.
+    Score crossed;
+    crossed.beats = 16.0;
+    crossed.scenes.push_back(scene);
+    crossed.layers = {bow_layer(0)};
+    crossed.bows = {steady_bow(0.0, 6.0, 0.4f, 0.6f), steady_bow(0.0, 3.0, 0.7f, 0.6f)};
+    crossed.events = {{0.0, ScoreEvent::SetScene{0}}, {0.0, ScoreEvent::AddLayer{0, 0, ModulationValues(rest)}}, {1.0, ScoreEvent::DrawBow{0, 0, 0}}, {2.0, ScoreEvent::DrawBow{1, 0, 1}},
+                      {3.0, ScoreEvent::SetBowMask{1, 0xFFu}}, {4.0, ScoreEvent::DrawBow{2, 0, 0}}, {5.0, ScoreEvent::ClearBow{2}}, {6.0, ScoreEvent::DrawBow{3, 0, 0}}, {7.0, ScoreEvent::RemoveLayer{0}},
+                      {9.0, ScoreEvent::AddLayer{0, 0, ModulationValues(rest)}}, {14.0, ScoreEvent::DrawBow{0, 0, 0}}};
+    const auto mixed = play_score(crossed, {512});
+    check(all_finite(mixed) && mixed == play_score(crossed, {1, 37, 211, 480}) && loudest_db(mixed, 7.5 * beat, 9.0 * beat) < loudest_db(mixed, 6.2 * beat, 7.0 * beat) - 20.0 && mixed.back() == 0.0f &&
+              loudest_db(mixed, 16.0 * beat + 2.0, 16.0 * beat + 4.0) < -60.0,
+          "Partitura: otro arco, la goma, la capa o el final cortan bien el que estaba a medias");
+    check_no_clicks(mixed, "  sin clicks");
+    check(write_wav(folder + "test_slice19b_cinta.wav", tape), "WAV: un arco frotado a mano que vuelve en su beat", folder + "test_slice19b_cinta.wav");
+}
+
 // Para escuchar: 1) un matiz largo, 2) una frase ligada, 3) ataques flojos y fuertes, 4) un acorde que se apila vuelta a vuelta.
 void render_bows(const std::string& wav_path) {
     std::vector<float> out;
@@ -6489,7 +6741,7 @@ int main(int argc, char** argv) {
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
         !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
         !runs("niveles") && !runs("exportar") && !runs("partitura") && !runs("pieza") &&
-        !runs("frotar") && !runs("arcos") && !runs("slice19a")) {
+        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -6632,6 +6884,11 @@ int main(int argc, char** argv) {
     if (runs("arcos")) {
         test_bow_passes();
         test_bow_layer();
+    }
+    if (runs("mano")) {
+        test_bow_take();
+        test_bow_editing();
+        test_bow_score(folder);
     }
     if (runs("slice19a")) render_bows(folder + "test_slice19a_arco.wav");
     if (runs("borrar")) test_gesture_audio();
