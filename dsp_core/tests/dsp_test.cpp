@@ -6073,16 +6073,26 @@ void test_bow_voice() {
             finite = finite && all_finite(out);
             const std::vector<float> body(out.begin() + 72000, out.begin() + 168000);
             loud.push_back(fast_max(body));
-            // El octavo armónico respecto a la fundamental: con un pedal de volumen, siempre lo mismo.
+            // El octavo armónico respecto a la fundamental: con un pedal de volumen, siempre lo mismo. Con el arco casi en el
+            // aire (las dos primeras presiones) lo tapa el soplo, así que se compara desde la tercera.
             bright.push_back(band_db(out, 8.0 * midi_hz(midi), 8.0, 1.5, 3.5) - band_db(out, midi_hz(midi), 3.0, 1.5, 3.5));
             drift = std::max(drift, std::abs(db(rms(out, 5.0, 6.9) / rms(out, 1.0, 2.9))));
             detuned = std::max(detuned, std::abs(cents(measure_hz(body, kSampleRate, 0.2), midi_hz(midi))));
         }
-        const bool grows = std::is_sorted(loud.begin(), loud.end()), opens = std::is_sorted(bright.begin() + 1, bright.end());
-        const double range = loud.back() - loud.front(), opened = bright.back() - bright[1];
+        const bool grows = std::is_sorted(loud.begin(), loud.end()), opens = std::is_sorted(bright.begin() + 2, bright.end());
+        const double range = loud.back() - loud.front(), opened = bright.back() - bright[2];
         check(finite && grows && range > 22.0 && range < 40.0, "Presion: del hilo al fuerte, siempre a mas", text("nota %d: %.0f dB(A) de recorrido", midi, range));
         check(opens && opened > 9.0, "  y no es un pedal de volumen: el octavo armonico crece mucho mas que la fundamental", text("%+.1f dB de mas", opened));
         check(drift < 1.5 && detuned < 9.0, "  una nota quieta no se apaga ni se va de tono", text("%.1f dB y %.1f cents", drift, detuned));
+    }
+    // El fuerte está al final del recorrido: a media presión queda mucho por subir, y en el último cuarto, todavía algo.
+    for (const int midi : {45, 57}) {
+        const auto level = [midi](float pressure) {
+            const auto out = play_bow(steady_bow(0.0, 3.5, height_of(midi), pressure), 3.5);
+            return fast_max(std::vector<float>(out.begin() + 72000, out.begin() + 168000));
+        };
+        const double full = level(1.0f), quarter = level(0.25f) - full, half = level(0.5f) - full, most = level(0.75f) - full;
+        check(half < -9.0 && most < -3.2 && quarter > -23.0, "Presion: el fuerte se guarda para el final", text("nota %d: a un cuarto, %.1f dB(A); a la mitad, %.1f; a tres cuartos, %.1f", midi, quarter, half, most));
     }
     // Ese detector, sobre el cello de siempre, solo ve volumen al mover el volumen.
     {

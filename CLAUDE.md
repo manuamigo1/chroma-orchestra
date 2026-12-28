@@ -440,9 +440,11 @@ El lápiz frota la cuerda: suena mientras se dibuja, calla al levantarlo y vuelv
 - **Sin capas de arco:** idéntico bit a bit; `kSoundVersion` no cambia.
 - **Coste en el PC:** 28 ms de CPU por segundo con 6 trazos a la vez.
 - **Tests:** grupos `frotar`, `arcos` y `slice19a` de `dsp_test` (el último escribe el render).
-- **No tocar sin pedirlo:** el timbre está aprobado de oído. El punto algo nasal del registro medio-agudo a solas y la curva de presión se juzgarán con la Wacom, en el 19b.
+- **No tocar sin pedirlo:** el timbre está aprobado de oído y con la Wacom, también el del registro medio-agudo a solas.
 
-## Slice 19b, en curso («Trazos de arco en el lienzo»)
+## Slice 19b, completado («Trazos de arco en el lienzo»), probado con la Wacom
+Dos reglas fijas: el gesto se graba a 30 Hz, nunca por fotograma, y un arco pintado en pausa queda en el beat en el que está parado el reloj.
+
 **Paso 1, motor y puente, hecho.**
 - **Capa y sitios:** `add_bow_layer(capa, papel)` y 64 sitios, que elige quien llama. Quitar la capa los libera.
 - **A mano:** `lower_bow()`, `move_bow()` (por `std::atomic`) y `lift_bow()`. Después, `set_bow()` deja el gesto en su beat.
@@ -468,7 +470,8 @@ El lápiz frota la cuerda: suena mientras se dibuja, calla al levantarlo y vuelv
 - **Archivo:** `FORMAT` 3 solo si algún trazo o alguna toma lleva arco; si no, `PLAIN` (2).
 - **Tests:** grupo `arco`, con ventana también el dibujo, y `_check_painted_bow()` en `audio_bridge_check.gd`. `pen_check.gd` se usa a mano: con la Wacom, Godot avisa de la presión unas 130 veces por segundo aunque el lápiz no se mueva.
 
-**Paso 3, primera mitad: la vuelta. Implementada, pendiente de prueba con la Wacom.** Godot y puente; `dsp_core` no cambia. La segunda, el tacto y el timbre, en el roadmap.
+**Paso 3, la vuelta y el tacto, hecho y probado con la Wacom.** La vuelta es de Godot y del puente; la curva, de `dsp_core`.
+- **Curva de presión (`weight()` en `bow_voice.h`):** del lápiz al arco, a la entrada de la voz, para que el fuerte se guarde para el final. Con el lápiz a la mitad quedan unos 10 dB(A) por subir (antes, 6 o 7) y a tres cuartos, 4 (antes, menos de 3). El fuerte no se mueve; lo flojo suena algo más flojo (a un cuarto, unos 5 dB menos). Volumen, timbre y mordida van juntos, y vale igual en directo que grabado: el gesto guarda la presión del lápiz, así que el dibujo no cambia, y los arcos ya pintados suenan también con ella. `kSoundVersion` no cambia. Lo vigila `frotar`.
 - **Qué se ve:** el arco que suena se recorre solo por donde fue el lápiz, con su presión. De noche, un hilo de luz; en papel, la tinta se moja y se seca detrás. Los demás arcos quedan apagados: su actividad es suya, no de la capa.
 - **De dónde sale (`_follow_bows()` en `painting.gd`):** solo del sitio de la pieza en ese instante, sin memoria de los anteriores. Por eso vale igual en directo, hacia atrás en la tira y en el vídeo.
 - **`passes` en `get_section_place()`:** cuándo empezaron las últimas vueltas de cada sección y lo que duran. `Bow.since_start()` hace con ello la cuenta de `Engine::follow_bows()`: si cambia una, cambian las dos.
@@ -478,9 +481,9 @@ El lápiz frota la cuerda: suena mientras se dibuja, calla al levantarlo y vuelv
 - **Al secarse,** el papel queda idéntico: el agua solo añade, y su grano no depende del tiempo.
 - **Coste en el PC:** 64 arcos, 0,25 ms de CPU por fotograma; seis recorriéndose, menos de 0,1 ms de GPU.
 - **Tests:** grupo `vuelta`, con ventana también el dibujo, `audio_bridge_check.gd` y `video_check.gd`, cuya pieza lleva un arco.
+- **No tocar sin pedirlo:** la vuelta, el contraste de la tinta húmeda y la curva de presión están validados con la Wacom.
 
 ## Próximos slices (planificados, sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 19b, en curso:** queda la segunda mitad del paso 3. En la próxima sesión, con la Wacom: el tacto de la presión, el punto nasal del registro medio-agudo y si en papel conviene subir un poco el contraste de la tinta húmeda en los trazos finos, en movimiento. Diseño cerrado en el roadmap. Dos reglas fijas: el gesto se graba a 30 Hz, nunca por fotograma, y un arco pintado en pausa queda en el beat en el que está parado el reloj.
 - **A discutir, sin decidir:** dibujo con MIDI y dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

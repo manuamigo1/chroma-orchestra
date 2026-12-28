@@ -71,7 +71,7 @@ public:
     // La mano: dónde está el dedo y cuánto aprieta el arco. Con presión 0 el arco se separa de la cuerda, sin soltar la nota.
     void follow(float pressure, int midi) noexcept {
         if (stage_ != Stage::Bowed) return;
-        target_ = pressure;
+        target_ = weight(pressure);
         if (midi == note_) return;
         const float leap = std::abs(static_cast<float>(midi - note_));
         note_ = midi;
@@ -129,7 +129,8 @@ private:
     // Los laterales, muy por debajo de los de la sección: baten con el central y moverían el nivel, que aquí es de la mano.
     static constexpr std::array<float, 3> kCents{0.0f, -4.5f, 5.1f};
     static constexpr std::array<float, 3> kGains{1.0f, 0.16f, 0.16f};
-    static constexpr float kLevel = 0.29f;    // Con 0,75 de presión, casi como el cello que toca solo
+    static constexpr float kLevel = 0.29f;    // Con 0,83 de presión, casi como el cello que toca solo
+    static constexpr float kEasy = 0.4f;      // Lo que pesa la mano al rozar; con 1, lo mismo que el lápiz
     static constexpr float kFloor = 0.05f;    // Un roce ya suena, 26 dB por debajo de apretar a fondo
     static constexpr float kRosin = 0.10f;    // Como en kCello
     static constexpr float kBite = 15.0f;     // Resina de más mientras se aprieta de golpe
@@ -154,6 +155,9 @@ private:
 
     float noise() noexcept { return white_noise(rng_); }
     static double cents(double value) noexcept { return std::exp2(value / 1200.0); }
+    // Del lápiz al arco. El lápiz llega arriba con poca fuerza: así el fuerte se guarda para el final, y volumen, timbre y
+    // mordida van juntos. Abajo es casi una recta, para que un roce siga sonando. 0 y 1 no se mueven.
+    static float weight(float pen) noexcept { return pen * (kEasy + (1.0f - kEasy) * pen); }
     static float loudness(float pressure) noexcept {
         return pressure > 0.0f ? kFloor + (1.0f - kFloor) * std::pow(pressure, 0.95f) : 0.0f;
     }
