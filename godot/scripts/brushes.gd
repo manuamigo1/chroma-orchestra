@@ -13,8 +13,11 @@ const Palette := preload("res://scripts/stroke_palette.gd")
 const TITLES: Array[String] = ["Carbón", "Acuarela", "Lápiz", "Gotas"]
 const NIGHT_TITLES: Array[String] = ["Tiza", "Spray", "Lápiz", "Puntos"]
 const MEDIUM: Array[int] = [0, 1, 3, 4] ## El de shaders/strokes/ y el de su dibujo en la barra
-const BRISTLES := 5 ## El material de los trazos de arco, sean de la herramienta que sean
-const LOOSE := 6 ## Y el de las gotas sueltas
+## Los de lo que se toca a mano. Están en los archivos: lo nuevo, al final.
+const BRISTLES := 5 ## El arco del cello: cerdas
+const LOOSE := 6 ## Las gotas sueltas
+const SILK := 7 ## El arco de la viola: un velo
+const BY_HAND: Dictionary[int, int] = {CHARCOAL: BRISTLES, WATERCOLOR: SILK, DROPS: LOOSE}
 ## Con el que empieza cada una: el que suena a ella misma.
 const HOME_PIGMENT: Array[int] = [0, 6, 8, 7]
 
@@ -31,9 +34,14 @@ static func role_of(brush: int, pigment: int) -> int:
 
 
 ## El toque que tiene cada una además del bucle; LOOP si ninguno. Es lo que dicen can_bow(), en bow.h, y can_pluck(), en pluck.h: hoy
-## solo frota el cello, y pulsan el arpa y la celesta.
+## frotan el cello y la viola, y pulsan el arpa y la celesta.
 static func hand_of(brush: int) -> Touch:
-	return Touch.BOW if brush == CHARCOAL else (Touch.PLUCK if brush == DROPS else Touch.LOOP)
+	return Touch.BOW if brush in [CHARCOAL, WATERCOLOR] else (Touch.PLUCK if brush == DROPS else Touch.LOOP)
+
+
+## Si en papel es una aguada: multiplica lo que tiene debajo en lugar de taparlo.
+static func is_wash(medium: int) -> bool:
+	return medium in [MEDIUM[WATERCOLOR], SILK]
 
 
 ## Si lo que se toca a mano con ese papel son gotas sueltas; si no, es un arco.

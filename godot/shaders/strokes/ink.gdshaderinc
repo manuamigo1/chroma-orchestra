@@ -1,5 +1,5 @@
 // Los trazos en papel: carboncillo (cello), acuarela (viola), plumilla (arpa), lápiz (clarinete), gotas de
-// gouache (celesta) y, en los que se tocan a mano, carbón peinado y gotas sueltas, una por nota, que se erizan al sonar.
+// gouache (celesta) y, en los que se tocan a mano, carbón peinado, gotas sueltas, una por nota, que se erizan al sonar, y seda.
 //
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
 // trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
@@ -11,7 +11,7 @@ uniform float swell = 0.0; // Onda suave que da una vuelta por beat, en [0, 1]
 uniform float softness = 0.5; // Borde de la acuarela en este bioma (Biome.matter.x)
 
 instance uniform vec3 pigment : source_color = vec3(0.17, 0.30, 0.44);
-instance uniform float medium = 0.0; // De 0 a 6, en ese orden
+instance uniform float medium = 0.0; // De 0 a 7, en ese orden
 instance uniform float fresh = 0.0; // 1 mientras está húmeda
 
 varying float hw; // Medio ancho, en px
@@ -140,6 +140,11 @@ float wetness(float u, float yy) {
 	return clamp(left_behind(u + 7.0 * (noise(vec2(yy * 0.13, seed * 13.0 + u * 0.02)) - 0.5), yy, hw, INK_AGES) * mix(0.55, 1.0, load) + tip, 0.0, 1.0);
 }
 
+// Lo que cede cada brazo de una vuelta en la costura.
+float seam() {
+	return clamp(brink.x / (2.0 * SEAM), 0.0, 1.0) * clamp(brink.y / (2.0 * SEAM), 0.0, 1.0);
+}
+
 // x: cuánto cubre; y: cuánto carga el color. `wet`, lo húmedo que está un arco (wetness).
 vec2 material(int kind, float u, float yy, float wet) {
 	float w = max(hw, 0.5);
@@ -227,8 +232,43 @@ vec2 material(int kind, float u, float yy, float wet) {
 				smoothstep(thread + 0.7, thread - 0.6, abs(yy - 1.6 * thin * sin(u * 0.05 + s))) * mix(0.62, 0.80, load) * (0.85 + 0.3 * t));
 		rich = 1.05 + 1.25 * m.y;
 	}
-	float seam = clamp(brink.x / (2.0 * SEAM), 0.0, 1.0) * clamp(brink.y / (2.0 * SEAM), 0.0, 1.0);
-	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam, rich);
+	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam(), rich);
+}
+
+// Seda, el arco de la viola: una aguada con tres o cuatro vetas anchas y suaves, como pliegues, que la presión carga. Es un material
+// más, pero solo lo tienen las aguadas (water.gdshader). Húmeda, el borde se funde hacia dentro, los pliegues se corren y el pigmento
+// se junta en medio; con `wet` a 0 no queda nada de eso.
+vec2 silk(float u, float yy, float wet) {
+	float w = max(hw, 0.5);
+	float v = yy / w;
+	float s = seed * 13.0;
+	float thin = min(1.0, w / 9.0);
+	vec2 px = vec2(u, yy) + seed * vec2(977.0, 331.0);
+	float b = blot(px);
+	float side = sign(yy) * 3.0 + 8.0;
+	float calm = smoothstep(1.0, 0.45, pivot); // En un pivote se juntan muchas longitudes: ahí, ni temblor ni vetas
+	float drift = (noise(vec2(u * 0.0075 + s, 5.0)) - 0.5) * thin;
+	float r = abs(v + 0.16 * drift) + ((noise(vec2(u * 0.020 + s, side)) - 0.5) * 0.24 + (noise(vec2(u * 0.10 + s, side)) - 0.5) * 0.07) * thin * calm;
+	r *= 1.0 - 0.5 * smoothstep(0.55, 0.95, gather);
+	float damp = max(wet, 0.8 * fresh);
+	float inside = 1.0 - smoothstep(mix(0.86, 0.34, damp) - 0.6 / w, 1.03 + 0.6 / w, r);
+	float rim = smoothstep(0.66, 0.93, r) * inside * (1.0 - damp);
+	float lane = v * 1.55 + 1.1 * drift + s;
+	float k = floor(lane);
+	float fold = 0.5 - 0.5 * cos(TAU * (lane - k));
+	// Cada una va y viene, y en las puntas, donde la cinta se cierra, no se juntan en un haz.
+	fold *= smoothstep(0.15, 0.75, noise(vec2(u * 0.011 + k * 7.3, s))) * smoothstep(3.0, 11.0, w) * calm * mix(1.0, 0.40, damp);
+	float a = inside * max(0.12, mix(0.17, 0.46, load) + 0.24 * (b - 0.45) + 0.10 * (tooth(px) - 0.5) + fold * mix(0.18, 0.36, load))
+			+ rim * 0.20 + damp * inside * (0.10 + 0.24 * max(1.0 - r * r, 0.0)) * mix(0.7, 1.0, load);
+	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 7.0, hw) * seam(), 1.12 + 0.55 * rim + 0.25 * fold + 0.35 * wet);
+}
+
+// La acuarela de los bucles o la seda. `other`, px que se corre el grano.
+vec2 watercolour(float u, float yy, float other) {
+	if (medium > 6.5) {
+		return silk(u + other, yy, wetness(u, yy));
+	}
+	return material(1, u + other, yy, 0.0);
 }
 
 // Lo que suena, en la tinta: un poco más cálida y saturada. Nunca más pálida.

@@ -12,7 +12,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 21 — Toque continuo para la Acuarela/Spray y el Lápiz
 
-**Diseño cerrado (2026-12-28). Hecho, el 21a; el siguiente es el 21b.** En el lienzo, hoy solo el Carbón, con el cello, tiene un toque continuo. Los otros dos pinceles se tocan como él, con lo que ya hay de los Slices 19a a 19d: una voz por trazo, la presión sostiene, y el gesto vuelve cada 1, 2 o 4 compases y se puede borrar, apagar, guardar y volver a ver.
+**Diseño cerrado (2026-12-28). Completados, el 21a y el 21b; el siguiente es el 21c.** El Lápiz es el único pincel sin toque a mano. Los dos se tocan como el Carbón, con lo que ya hay de los Slices 19a a 19d: una voz por trazo, la presión sostiene, y el gesto vuelve cada 1, 2 o 4 compases y se puede borrar, apagar, guardar y volver a ver.
 
 | Pincel | Instrumento | Toque | Registro | Voces a la vez |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 | Lápiz | clarinete | soplo | 55–89 | 2 |
 
 **Decidido para los dos:**
-- **Límites:** 6 + 4 + 2, la mitad de las 24 voces. Lo continuo es lo último que se roba, así que el resto queda para bucles y gotas. `Bow.let_go()` pasa a contar por instrumento, como el motor.
+- **Límites:** 6 + 4 + 2, la mitad de las 24 voces. Lo continuo es lo último que se roba, así que el resto queda para bucles y gotas. `Bow.let_go()` cuenta por instrumento, como el motor.
 - **Capas:** una por instrumento y toque, aparte de sus bucles y dentro de las 12.
 - **Sus bucles no se tocan,** ni el timbre ni el dibujo.
 - **Versiones:** `kSoundVersion` y `DRAWING_VERSION` no suben. `FORMAT` es 5 solo en las obras con estos trazos, también si solo quedan en la cinta: una versión anterior tiene que rechazarlas, no abrirlas mal.
@@ -35,8 +35,8 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
    - `BowVoice` saca sus constantes a un `BowPreset`: el del cello, idéntico bit a bit (lo vigilan dos huellas nuevas en `dsp_test`), y el de la viola, con su propia tabla para igualar las notas.
    - **Timbre:** cálido y algo amaderado y nasal, de viola. Al abrir el corte respecto al cello, sin irse al brillo de un violín.
    - `test_slice21a_viola.wav`: notas sueltas, crescendo, frase, acorde de 4 y conjunto con el cello.
-2. **21b, viola en el lienzo.** La fila «toque» sale también con Acuarela/Spray. El motor y el puente ya la admiten; en Godot faltan `Brushes.hand_of()`, el límite por instrumento de `Bow.let_go()` y el puente falso de los tests, que solo acepta el cello.
-   - **En reposo:** en papel, una aguada con 3 o 4 vetas anchas y suaves; de noche, un velo con pocos hilos anchos. Hoy el shader de noche no distingue una herramienta de otra: hace falta un aspecto propio.
+2. **21b, viola en el lienzo: completado.** Cómo ha quedado, en `CLAUDE.md`. Por mirar con la Wacom, sin bloquear nada: el velo de noche. La fila «toque» sale también con Acuarela/Spray.
+   - **En reposo:** en papel, una aguada con 3 o 4 vetas anchas y suaves; de noche, un velo con pocos hilos anchos. El shader de noche no distinguía una herramienta de otra: tiene un aspecto propio.
    - **La vuelta:** en papel, la aguada se rehumedece: el borde se funde hacia dentro y vuelve al secar, con lo que ya hace una acuarela recién pintada (`fresh`). De noche, una onda de luz a todo lo ancho, más lenta que el hilo del cello.
    - Basta con capturas, sin boceto.
 3. **21c, clarinete soplado (`dsp_core`).** Voz nueva (`blown_voice.h`), con la caña, el tubo y el soplo de `ClarinetVoice` movidos por la presión, que es el aire.

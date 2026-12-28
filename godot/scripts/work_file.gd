@@ -29,10 +29,13 @@ extends RefCounted
 ## apagado. La toma que lo hizo es una Tape.Kind.MUTE. O si hay gotas sueltas, también si ya están borradas: su `bow` lleva `drops`, y
 ## su toma, el `touch` de pulsar. Son cosas aparte: una obra puede llevar una, otra o las dos. Cada obra se escribe en el menor que le
 ## vale.
+##
+## Formato 5: solo si algún arco es de viola, también si ya está borrado. Es como el del cello, con su propio material (Brushes.SILK).
 
 const EXTENSION := "chroma-obra"
-const FORMAT := 4 ## El último que se sabe leer, y el de una obra con algo apagado o con gotas sueltas
-const BOWED := 3 ## Con arcos y nada de lo anterior
+const FORMAT := 5 ## El último que se sabe leer, y el de una obra con arcos de viola
+const MUTED := 4 ## Con algo apagado o con gotas sueltas, y nada de lo anterior
+const BOWED := 3 ## Con arcos de cello y nada de lo anterior
 const PLAIN := 2 ## Sin nada de eso
 const MAGIC := "CHROBRA\n"
 const HEADER := 20 # Bytes delante de cada bloque

@@ -16,10 +16,11 @@ const SAMPLE_TIME := 1.0 / 30.0 # s entre dos puntos. Como kPointsPerSecond, en 
 const QUIET_TIME := 0.25 # s: un toque más largo cuenta, aunque el lápiz no se mueva
 const PLUCK_CYCLE := 16.0 # Beats: el menor ciclo de un gesto de gotas sueltas. Como kPluckCycle, en bow.h
 const OVERRUN := 0.25 # Beats que puede pasarse de su ciclo sin ir al siguiente. Como kBowOverrun, en bow.h
-const AT_ONCE := 6 # Los que suenan a la vez. Como bows_at_once(), en bow.h
+const AT_ONCE: Dictionary[int, int] = {0: 6, 1: 4} # Los que suenan a la vez, por papel: cello y viola. Como bows_at_once(), en bow.h
 # La vuelta, cuando suena solo: beats que hace de los cuatro sitios del lápiz que conoce el shader. El último es lo que tarda en
 # apagarse. Igual que en ribbon.gdshaderinc.
 const LIGHT_AGES: Array[float] = [0.0, 0.12, 0.4, 1.0]
+const SILK_AGES: Array[float] = [0.0, 0.3, 0.9, 2.0] # De noche, la onda de la viola: más lenta que el hilo del cello
 const INK_AGES: Array[float] = [0.0, 0.35, 1.1, 2.6]
 
 
@@ -215,16 +216,16 @@ static func is_open(bow: Dictionary, bits: int, beat: float) -> bool:
 	return bits >> _span_at(bow, beat) & 1
 
 
-## Cuáles ha soltado el motor para dejar sitio a otros: con uno más de los que caben, calla el más antiguo hasta su próxima
-## vuelta. `voices`, cada una desde qué beat hasta cuál, en el orden en que empiezan.
-static func let_go(voices: Array[Vector2]) -> PackedInt32Array:
+## Cuáles ha soltado el motor para dejar sitio a otros: con uno más de los que caben (`room`), calla el más antiguo
+## hasta su próxima vuelta. `voices`, los de un instrumento: cada una desde qué beat hasta cuál, en el orden en que empiezan.
+static func let_go(voices: Array[Vector2], room: int) -> PackedInt32Array:
 	var dropped := PackedInt32Array()
 	var held := PackedInt32Array()
 	for i in voices.size():
 		for k in range(held.size() - 1, -1, -1):
 			if voices[held[k]].y <= voices[i].x:
 				held.remove_at(k)
-		if held.size() == AT_ONCE:
+		if held.size() == room:
 			dropped.append(held[0])
 			held.remove_at(0)
 		held.append(i)

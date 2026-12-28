@@ -44,7 +44,7 @@ const GreatWave := preload("res://scripts/great_wave.gd")
 const Bow := preload("res://scripts/bow.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "apagar", "gotas", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "vuelta", "apagar", "gotas", "seda", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -118,6 +118,8 @@ func _initialize() -> void:
 	if "coste" in _only: # Solo si se pide: es una medida, no una comprobación
 		if "gotas" in _only:
 			await _measure_loose()
+		elif "seda" in _only:
+			await _measure_silk()
 		else:
 			await _measure_land()
 			await _measure_mirror()
@@ -261,6 +263,13 @@ func _initialize() -> void:
 		if DisplayServer.get_name() != "headless":
 			await _check_loose_look()
 			await _check_loose_ring_look()
+	if _runs("seda") and "coste" not in _only:
+		await _check_silk_button()
+		await _check_silk_room()
+		await _check_silk_works()
+		if DisplayServer.get_name() != "headless":
+			await _check_silk_look()
+			await _check_silk_return_look()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -5416,6 +5425,10 @@ func _paint_a_piece() -> void:
 	await _frames(1)
 	_button(Vector2(980, 420), false)
 	_canvas._touches[Brushes.DROPS] = Brushes.Touch.LOOP
+	_canvas._touches[Brushes.WATERCOLOR] = Brushes.Touch.BOW # Un arco de viola, que la goma también corta
+	await _pick(1)
+	await draw.call(Vector2(440, 590), Vector2(760, 500), 0.6)
+	_canvas._touches[Brushes.WATERCOLOR] = Brushes.Touch.LOOP
 	_canvas._set_land(true)
 	await draw.call(Vector2(100, 400), Vector2(1000, 420), 0.7)
 	_canvas._tool = LandShape.Tool.GRAPHITE
@@ -7426,9 +7439,10 @@ func _check_bow_button() -> void:
 	await _shot("arco_caja")
 	await _pick(1)
 	_check(not drop.is_strung and "arco" not in label.text, "Las demas herramientas no lo llevan")
+	await _pick(3)
 	await _click(drop)
 	await _seconds(0.3)
-	_check(not paints.get_node("%Touches").visible, "  ni se les ofrece")
+	_check(not paints.get_node("%Touches").visible, "  y al lapiz ni se le ofrece")
 	await _click(drop)
 	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
 	_check(not _painting().strokes[0].is_bowed and _audio.bows.is_empty(), "  ni pintan con el")
@@ -7915,10 +7929,10 @@ func _check_bow_passes() -> void:
 	var chord: Array[Vector2] = []
 	for i in 8:
 		chord.append(Vector2(0.0, 4.0))
-	_check(Bow.let_go(chord) == PackedInt32Array([0, 1]), "De ocho a la vez, los dos primeros ceden")
+	_check(Bow.let_go(chord, 6) == PackedInt32Array([0, 1]), "De ocho a la vez, los dos primeros ceden")
 	chord[2] = Vector2(0.0, 1.0)
 	chord[7] = Vector2(1.5, 4.0)
-	_check(Bow.let_go(chord) == PackedInt32Array([0]), "  y uno que ya ha acabado no ocupa sitio")
+	_check(Bow.let_go(chord, 6) == PackedInt32Array([0]), "  y uno que ya ha acabado no ocupa sitio")
 
 
 ## Cada arco se recorre solo, cuando suena, por donde fue el lápiz y con su fuerza.
@@ -8249,6 +8263,412 @@ func _check_bow_look() -> void:
 	await _start_blank()
 
 
+# --- Seda: el arco de la viola --------------------------------------------------------------
+
+
+func _hold_silk(pigment := 6) -> void:
+	_canvas._brush = Brushes.WATERCOLOR
+	_canvas._pigments[Brushes.WATERCOLOR] = pigment
+	_canvas._touches[Brushes.WATERCOLOR] = Brushes.Touch.BOW
+	_canvas._show_brush()
+
+
+func _let_silk_go() -> void:
+	_canvas._touches[Brushes.WATERCOLOR] = Brushes.Touch.LOOP
+	_canvas._show_brush()
+
+
+func _check_silk_button() -> void:
+	await _start_blank()
+	_hold_loop()
+	_let_silk_go()
+	var paints: PaintBox = _canvas.get_node("%PaintBox")
+	var drop: IconButton = _ui("PigmentButton")
+	var label: Label = _ui("InstrumentLabel")
+	await _pick(1)
+	await _click(drop)
+	await _seconds(0.4)
+	_check(paints.get_node("%Touches").visible and range(3).filter(func(i: int) -> bool: return paints.touch_of(i).visible) == [0, 1] and paints._touch == Brushes.Touch.LOOP and not drop.is_strung,
+			"Con la acuarela, la caja enseña el bucle y el arco, con el bucle marcado")
+	await _click(paints.touch_of(Brushes.Touch.BOW))
+	await _seconds(0.1)
+	_check(paints._touch == Brushes.Touch.BOW and drop.is_strung and label.text in ["Acuarela · arco", "Spray · arco"], "Con el arco, un hilo cruza la gota y la barra lo nombra (%s)" % label.text)
+	_check(Rect2(Vector2.ZERO, SIZE).grow_individual(-8, 0, -8, 0).encloses(_ui("Sheet").get_global_rect()), "  y sigue cabiendo (%.0f px)" % _ui("Sheet").size.x)
+	await _shot("seda_caja")
+	await _click(drop)
+	await _pick(0)
+	_check(not drop.is_strung and paints._touch == Brushes.Touch.LOOP, "El carbon sigue en bucle: cada herramienta recuerda el suyo")
+	await _pick(1)
+	_check(drop.is_strung, "  y la acuarela, el arco")
+
+	# Una capa propia, aparte de sus bucles y de los arcos del cello.
+	_button(Vector2(300, 162), true)
+	_check(_audio.hand.size() == 6 and is_equal_approx(_audio.hand[3], 0.75), "Frota la cuerda en el mismo evento de apoyar")
+	await _rub_on(Vector2(300, 162), Vector2(700, 162), 0.6, 0.4)
+	var stroke := _painting().strokes[0]
+	var layer: FakeAudioBridge.Layer = _audio.layers[stroke.layer_id]
+	await _frames(2)
+	_check(stroke.is_bowed and not stroke.is_plucked and stroke.role == 1 and stroke.medium == Brushes.SILK and stroke.bow.points == _audio.bows.values()[0][4], "Es un arco de viola, con su material y su gesto")
+	_check(layer.is_bowed and layer.pattern == 1 and is_equal_approx(layer.cutoff, RoleSound.BOW_CUTOFF) and is_equal_approx(layer.reverb, RoleSound.BOW_REVERB) and is_equal_approx(layer.expression, RoleSound.BOW_EXPRESSION), "  en una capa que suena como se aprobo")
+	_check(stroke._ink.material == stroke._materials[2] and stroke._light.get_instance_shader_parameter(&"bristles") == 3.0, "  y se pinta como seda: en papel, una aguada")
+	_hold_bow()
+	_line(Vector2(300, 300), Vector2(700, 300), 0.6)
+	_hold_loop()
+	_let_silk_go()
+	_hold(1)
+	_line(Vector2(300, 170), Vector2(700, 190), 0.6)
+	_check(_audio.layers.size() == 3 and _audio.bows.size() == 2 and _painting().strokes[2].medium == 1 and not _painting().strokes[2].is_bowed, "Los arcos de los dos y un bucle de viola encima son tres capas (%d)" % _audio.layers.size())
+	_canvas.clear()
+
+
+## Cada instrumento tiene su límite: seis cellos y cuatro violas, sin quitarse el sitio.
+func _check_silk_room() -> void:
+	var chord: Array[Vector2] = []
+	for i in 6:
+		chord.append(Vector2(0.0, 4.0))
+	_check(Bow.let_go(chord, Bow.AT_ONCE[1]) == PackedInt32Array([0, 1]) and Bow.let_go(chord, Bow.AT_ONCE[0]).is_empty(), "De seis violas a la vez ceden las dos primeras; de seis cellos, ninguno")
+	await _start_blank()
+	_canvas.toggle_playing()
+	_audio.section = 0
+	_audio.section_beat = -1.0
+	_audio.beat = 4.0
+	for i in 13: # Siete cellos y seis violas, alternados
+		if i % 2:
+			_hold_silk()
+		else:
+			_hold_bow(6)
+		await _rub(Vector2(200, 60 + 42 * i), Vector2(700, 60 + 42 * i), 0.7, 0.1)
+	_canvas.toggle_playing()
+	await _play_on(4.12, 0.02)
+	await _frames(6)
+	var lit := _lit_bows()
+	var of := func(first: int) -> Array: return range(first, 13, 2).map(func(i: int) -> bool: return lit[i])
+	_check(of.call(0) == [false, true, true, true, true, true, true], "De siete cellos se recorren seis %s" % [of.call(0)])
+	_check(of.call(1) == [false, false, true, true, true, true], "  y de seis violas, cuatro %s" % [of.call(1)])
+
+	# Frotar una más a mano calla a la más antigua de las suyas, y a ningún cello.
+	await _start_blank()
+	_canvas.toggle_playing()
+	_audio.beat = 4.0
+	for i in 8:
+		if i < 4:
+			_hold_silk()
+		else:
+			_hold_bow(6)
+		await _rub(Vector2(200, 60 + 50 * i), Vector2(700, 60 + 50 * i), 0.7, 0.4)
+	_canvas.toggle_playing()
+	await _play_on(4.12, 0.02)
+	await _frames(6)
+	_check(not _lit_bows().has(false), "Con cuatro y cuatro suenan todos")
+	_hold_silk()
+	_button(Vector2(200, 560), true)
+	_motion(Vector2(240, 560), 0.7)
+	await _dwell(0.4)
+	_check(_lit_bows() == [false, true, true, true, true, true, true, true], "  y al frotar otra viola calla la primera, y ningun cello %s" % [_lit_bows()])
+	_button(Vector2(260, 560), false)
+
+	# Su onda de noche deja un rastro más largo que el hilo del cello; en papel secan igual.
+	var viola := _painting().strokes[1]
+	var cello := _painting().strokes[5]
+	_audio.beat = 8.0 + 0.6
+	await _frames(2)
+	var place := func(stroke: MusicalStroke, ago: float) -> float: return MusicalStroke.SPACING * Bow.pen_at(stroke.bow, 0.6 - ago).x
+	var tail := func(stroke: MusicalStroke) -> Vector4: return stroke._light.get_instance_shader_parameter(&"trail")
+	_check(absf(tail.call(viola).y - place.call(viola, 0.3)) < 0.5 and absf(tail.call(cello).y - place.call(cello, 0.12)) < 0.5, "La onda de la viola va mas despacio que el hilo del cello (%.0f y %.0f px)" % [tail.call(viola).x - tail.call(viola).y, tail.call(cello).x - tail.call(cello).y])
+	_hold_loop()
+	_let_silk_go()
+
+
+## Una pieza con arcos de los dos: en marcha, quietos, cortados, borrados, con copias, con matices y apagados.
+func _paint_silk() -> void:
+	_hold_silk(6)
+	await _rub(Vector2(200, 500), Vector2(700, 460), 0.7, 0.5)
+	_audio.beat += 2.0
+	_hold_silk(11)
+	await _rub(Vector2(500, 200), Vector2(503, 200), 0.6, 0.4) # Quieto
+	_hold_bow(0)
+	await _rub(Vector2(150, 560), Vector2(900, 550), 0.6, 0.3)
+	_hold_silk(1)
+	_canvas._fold = 2
+	await _rub(Vector2(700, 100), Vector2(900, 150), 0.5, 0.3)
+	_canvas._fold = 1
+	_audio.beat += 1.5
+	await _frames(1)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(400, 420), Vector2(400, 520), 0.4, 12)
+	_line(Vector2(460, 200), Vector2(550, 200), 0.95, 12) # Entero, el quieto
+	await _click(_ui("EraseButton"))
+	_canvas._set_shades(true)
+	_line(Vector2(500, 480), Vector2(680, 465), 0.8, 20)
+	_canvas._set_shades(false)
+	_hold_silk(12)
+	await _rub(Vector2(300, 300), Vector2(600, 260), 0.9, 0.3)
+	_audio.beat += 1.0
+	await _frames(1)
+	_tap_stroke(_painting().strokes[-1])
+	_audio.beat += 1.0
+	await _frames(3)
+	_hold_loop()
+	_let_silk_go()
+
+
+## Deshacer, la cinta, «Volver a ver» y el archivo.
+func _check_silk_works() -> void:
+	await _start_blank()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	_audio.section_beat = -1.0
+	_audio.beat = 0.0
+	await _frames(2)
+	await _paint_silk()
+	var painting := _painting()
+	_check(painting.strokes.size() == 4 and _audio.bows.size() == 4 and painting.strokes.filter(func(stroke: MusicalStroke) -> bool: return stroke.medium == Brushes.SILK).size() == 3 and _muted() == [false, false, false, true],
+			"Una pieza con cuatro violas, una borrada y otra apagada, y un cello (%d)" % _audio.bows.size())
+	_check(painting.strokes[0].gone.has(1) and painting.strokes[0].bow_mask != AudioLayer.WHOLE, "  y la goma calla solo el trozo que se ha llevado")
+	await _down_and_up("Las violas")
+	var made := _final_look()
+	var asked := _asked_of_engine()
+	var first := _replay(_canvas.tape.reel({0: 64.0}))
+	_check(_same_look(_look_of(painting, false), first[-1]) and first == _replay(_canvas.tape.reel({0: 64.0})), "Repetida, la pieza es la misma, siempre igual")
+	_check(_go_back(_canvas.tape.reel({0: 64.0}), _muted()), "  tambien hacia atras")
+
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var file := WorkFile.read(path) as WorkFile
+	_check(file != null and file.head.format == 5 and WorkFile.FORMAT == 5, "Se guarda en formato 5, que una version anterior sabe que no sabe leer")
+	_canvas.wipe()
+	_check(_canvas.open_work(path) and _same_look(made, _final_look()) and _asked_of_engine() == asked, "Se abre igual, tambien para el motor")
+	await _frames(20)
+	_check(painting.strokes.all(func(stroke: MusicalStroke) -> bool: return stroke._mesh.get_surface_count() == 1) and painting.strokes[0]._ink.material == painting.strokes[0]._materials[2], "  y se dibuja")
+	await _click(_ui("ReplayButton"))
+	var replay := _replayer()
+	await _wait_until(func() -> bool: return replay.is_ready, 12.0)
+	_check(replay.is_ready and not replay.has_diverged and replay._score.errors == 0 and replay._score.lowered == 5, "Volver a ver las escribe en su partitura (%d a mano)" % replay._score.lowered)
+	_key(KEY_ESCAPE, true)
+	_key(KEY_ESCAPE, false)
+	await _wait_until(func() -> bool: return not replay.is_open, 3.0)
+
+	# El formato: solo sube con una viola, y mientras quede en la cinta.
+	var capture := func() -> int:
+			var work: WorkFile = Work.capture(painting, _canvas.tape, _audio, _canvas._biomes, _canvas._scene, _balance().levels)
+			work.to_bytes()
+			return work.head.format
+	await _start_blank()
+	_keeper().turn_over()
+	_hold(1)
+	_line(Vector2(300, 560), Vector2(700, 560), 0.6)
+	_check(capture.call() == WorkFile.PLAIN, "Un bucle de viola, en el 2")
+	_hold_bow()
+	_line(Vector2(300, 450), Vector2(700, 450), 0.6)
+	_hold_loop()
+	_check(capture.call() == WorkFile.BOWED, "  con un arco de cello, en el 3")
+	_tap_stroke(painting.strokes[0])
+	_check(capture.call() == WorkFile.MUTED, "  con algo apagado, en el 4")
+	_hold_silk()
+	_line(Vector2(300, 100), Vector2(500, 100), 0.6)
+	_let_silk_go()
+	_check(capture.call() == WorkFile.FORMAT, "  y con uno de viola, en el 5")
+	await _click(_ui("EraseButton"))
+	_line(Vector2(250, 100), Vector2(550, 100), 0.95, 20)
+	await _click(_ui("EraseButton"))
+	_check(painting.strokes.size() == 2 and capture.call() == WorkFile.FORMAT, "Borrado, su cinta aun lo lleva")
+	_canvas.undo()
+	_canvas.undo()
+	_check(painting.strokes.size() == 2 and capture.call() == WorkFile.MUTED, "  y deshecho, ya no")
+	_keeper().folder = ""
+	_remove_works()
+	await _start_blank()
+
+
+## Con ventana: el velo y sus pliegues, en reposo. La presión lo ensancha y lo carga.
+func _check_silk_look() -> void:
+	for paper: int in [Papers.HILLS, Papers.REEF]:
+		var night: bool = Papers.at(paper).night
+		await _start_blank()
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_canvas._playing = false
+		_audio.playing = false
+		await _seconds(0.5)
+		var before := _screen()
+		_hold_silk(6)
+		_line(Vector2(150, 110), Vector2(1000, 110), 0.12, 60)
+		_line(Vector2(150, 220), Vector2(1000, 220), 0.45, 60)
+		_line(Vector2(150, 350), Vector2(1000, 350), 0.95, 60)
+		_button(Vector2(150, 510), true)
+		for i in range(1, 101): # De nada a todo, con una vuelta cerrada
+			var t := i / 100.0
+			_motion(Vector2(150, 510) + Vector2(750 * t, 0) + 50.0 * Vector2(sin(TAU * 2.0 * t), cos(TAU * 2.0 * t) - 1.0), t)
+		_button(Vector2(900, 510), false)
+		_button(Vector2(1060, 510), true)
+		_motion(Vector2(1060, 510), 0.8)
+		await _seconds(0.6)
+		_button(Vector2(1060, 510), false)
+		await _shot("seda_%s_fresca" % ("noche" if night else "papel"))
+		await _seconds(6.0)
+		await _shot("seda_noche" if night else "seda_papel")
+		var after := _screen()
+		var folds := []
+		var cover := []
+		var width := []
+		for y: int in [110, 220, 350]:
+			var crossings := 0
+			var covered := 0.0
+			var wide := 0
+			for x in range(300, 900, 40):
+				var profile := PackedFloat32Array()
+				for dy in range(-54, 55): # Promediado a lo largo: el grano del papel no cuenta como veta
+					var sum := 0.0
+					for dx in range(0, 24, 3):
+						var a := before.get_pixel(x + dx, y + dy)
+						var b := after.get_pixel(x + dx, y + dy)
+						sum += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+					profile.append(sum / 8.0)
+				var top: float = Array(profile).max()
+				var low := 0.0
+				var high := 0.0
+				var rising := true
+				for value in profile: # Picos que destacan de su valle
+					if rising:
+						high = maxf(high, value)
+						if value < high - 0.10 * top:
+							crossings += int(high > 0.3 * top)
+							rising = false
+							low = value
+					else:
+						low = minf(low, value)
+						if value > low + 0.10 * top:
+							rising = true
+							high = value
+					covered += value
+					wide += int(value > 0.35 * top)
+			folds.append(crossings / 15.0)
+			cover.append(covered / 15.0)
+			width.append(wide / 15.0)
+		var title := "De noche" if night else "En papel"
+		_check(folds[1] >= 1.8 and folds[2] >= 2.0 and folds[2] <= 6.0, "%s: pocas vetas, y anchas (%.1f, %.1f y %.1f)" % [title, folds[0], folds[1], folds[2]])
+		_check(cover[1] > 1.5 * cover[0] and cover[2] > 1.5 * cover[1] and width[1] > 1.4 * width[0] and width[2] > 1.4 * width[1], "  y la presion lo carga (%.1f, %.1f y %.1f) y lo ensancha (%.0f, %.0f y %.0f px)" % (cover + width))
+		# Con los tres matices, uno por trazo, y un hueco de la goma: para mirarlo.
+		for kind in 3:
+			for x in range(200, 640, 16):
+				_painting().strokes[kind].paint_shade(kind, Vector2(x, [110, 220, 350][kind]), 40.0, 0.8, not night)
+		await _click(_ui("EraseButton"))
+		_line(Vector2(800, 160), Vector2(800, 400), 0.4, 20)
+		await _click(_ui("EraseButton"))
+		await _seconds(0.5)
+		await _shot("seda_%s_matices" % ("noche" if night else "papel"))
+		_canvas._playing = true
+		_audio.playing = true
+	_let_silk_go()
+
+
+## Con ventana: la onda de luz y la aguada que se rehumedece. Va a todo lo ancho y, al secarse, el papel queda idéntico.
+func _check_silk_return_look() -> void:
+	for paper: int in [Papers.SHEET, Papers.REEF]: # En blanco: ahí no se mueve nada más
+		var night: bool = Papers.at(paper).night
+		var title := "De noche" if night else "En papel"
+		var name := "noche" if night else "papel"
+		await _start_blank()
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_canvas.toggle_playing()
+		_audio.section = 0
+		_audio.section_beat = -1.0
+		_hold_silk(6)
+		for i in 4: # De más floja a más fuerte
+			var y := 90.0 + 100.0 * i
+			_audio.beat = 4.0
+			_button(Vector2(150, y), true)
+			await _rub_on(Vector2(150, y), Vector2(1000, y), 0.2 + 0.25 * i, 0.5)
+		_hold_bow(6) # Y un cello, para compararlos
+		_audio.beat = 4.0
+		await _rub(Vector2(150, 510), Vector2(1000, 510), 0.7, 0.5)
+		_hold_loop()
+		_let_silk_go()
+		_canvas.toggle_playing()
+		_audio.beat = 34.0
+		await _seconds(3.0)
+		var still := _screen()
+		_audio.beat = 35.7
+		await _dwell(5.0)
+		var rest := _screen()
+		await _shot("seda_vuelta_%s_0" % name)
+		await _play_on(35.9)
+		for moment: Array in [[36.25, 1], [36.62, 2], [37.05, 3], [37.7, 4]]:
+			await _play_on(moment[0], 0.03)
+			await _shot("seda_vuelta_%s_%d" % [name, moment[1]])
+			if moment[1] != 2:
+				continue
+			var now := _screen()
+			var strength := []
+			for i in 4:
+				var y := 90 + 100 * i
+				var stroke := _painting().strokes[i]
+				var head: int = 150 + int(_passing(stroke)[3])
+				var half := int((stroke._light_widths if night else stroke._ink_widths)[stroke.points.size() / 2])
+				strength.append([_change(still, now, Rect2i(head - 110, y - half / 2, 60, half)), _change(still, now, Rect2i(head + 90, y - half / 2, 80, half)),
+						_change(still, now, Rect2i(head - 110, y - int(0.75 * half), 60, half / 4))])
+			print("       %s, detras del lapiz, delante y junto al borde: %s" % [title, strength])
+			_check(strength.all(func(each: Array) -> bool: return each[0] > 3.0 * each[1] and each[0] > 0.012), "%s: cambia por donde acaba de pasar, no por delante" % title)
+			_check(strength.slice(1).all(func(each: Array) -> bool: return each[2] > 0.3 * each[0]), "  y a todo lo ancho")
+		await _play_on(39.7, 0.03) # Ya seco, un compás después: la tinta respira con el beat, y así va a la par
+		await _dwell(5.0)
+		var after := _change(rest, _screen(), Rect2i(150, 40, 850, 400))
+		_check(_painting().strokes.all(func(stroke: MusicalStroke) -> bool: return _passing(stroke)[2] == 0.0) and (night or after < 0.002), "  y despues queda como estaba (%.4f)" % after) # De noche, el fondo se mueve
+	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
+	await _start_blank()
+
+
+## Lo que cuestan 128 trazos de seda, frente a los mismos en bucle y a los del cello, con el lastre de _measure_mirror(): cortos y a
+## medias y, lo peor, largos y a fondo. Al final, con las cuatro que pueden sonar a la vez recorriéndose.
+func _measure_silk() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var ballast := _new_ballast()
+	for skin: Array in [[Papers.STARS, "noche"], [Papers.SHEET, "papel"]]:
+		for heavy: bool in [false, true]:
+			for kind: String in ["bucle de viola", "arco de cello", "seda"]:
+				await _start_blank()
+				_painting().background.show_paper(skin[0], 0, Vector2.ZERO, true)
+				_canvas.toggle_playing()
+				_audio.section = 0
+				_audio.section_beat = -1.0
+				_audio.beat = 4.0
+				_hold_loop()
+				_let_silk_go()
+				_hold(1)
+				if kind == "seda":
+					_hold_silk()
+				elif kind == "arco de cello":
+					_hold_bow(6)
+				var length := 880 if heavy else 300
+				for i in 128:
+					var from := Vector2(80 + (40 if heavy else 330) * (i % 3), 60 + 4 * i)
+					if heavy and kind == "seda" and i >= 124:
+						await _rub(from, from + Vector2(length, length / 15.0), 0.95, 0.4)
+					else:
+						_line(from, from + Vector2(length, length / 15.0), 0.95 if heavy else 0.5, 10)
+				_canvas.toggle_playing()
+				var creep := func() -> void: _audio.beat += 1e-6
+				process_frame.connect(creep)
+				_audio.beat = 15.5 # Nada suena
+				await _seconds(1.2)
+				var spent := await _gpu_time(ballast, 5)
+				print("       %s, %3d trazos%s de %s: %5.2f ms de GPU (lastre, %.2f ms)" % [skin[1], _painting().strokes.size(), " largos" if heavy else "", kind, spent.x, spent.y])
+				if heavy and kind == "seda":
+					_audio.beat = 20.5
+					await _seconds(0.3)
+					spent = await _gpu_time(ballast, 5)
+					print("       %s, con %d recorriendose: %5.2f ms (lastre, %.2f ms)" % [skin[1], _lit_bows().count(true), spent.x, spent.y])
+				process_frame.disconnect(creep)
+	ballast.queue_free()
+	_hold_loop()
+	_let_silk_go()
+	await _start_blank()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+
+
 # --- Gotas sueltas ------------------------------------------------------------------------
 
 
@@ -8305,7 +8725,7 @@ func _check_loose_button() -> void:
 	await _pick(0)
 	_check(drop.is_strung and not drop.is_loose, "  y el carbon, el arco")
 	await _pick(1)
-	_check(not drop.is_strung and not drop.is_loose, "  y la acuarela no tiene")
+	_check(not drop.is_strung and not drop.is_loose, "  y la acuarela, en bucle, nada")
 	_hold_loop()
 	_let_loose_go()
 
@@ -9344,7 +9764,7 @@ func _check_mute_works() -> void:
 	var file := WorkFile.read(path) as WorkFile
 	_check(file.head.format == 4 and file.state.strokes.map(func(data: Dictionary) -> bool: return data.has("muted")) == [true, true, false], "Se guarda en formato 4, con la marca solo en los apagados")
 	var older := FileAccess.get_file_as_bytes(path)
-	_check(older.size() > 0 and WorkFile.FORMAT == 4, "  que una version anterior sabe que no sabe leer")
+	_check(older.size() > 0 and WorkFile.MUTED == 4, "  que una version anterior sabe que no sabe leer")
 	_canvas.wipe()
 	_audio.orders.clear()
 	_check(_canvas.open_work(path) and _same_look(made, _final_look()) and _asked_of_engine() == asked, "Se abre igual, tambien para el motor")
@@ -9371,7 +9791,7 @@ func _check_mute_works() -> void:
 
 
 ## Recorre la repetición a saltos, hacia delante y hacia atrás: en cada sitio, lo mismo que la primera vez.
-func _go_back(reel: Reel) -> bool:
+func _go_back(reel: Reel, muted := [true, true, false]) -> bool:
 	var stage := SubViewport.new()
 	stage.size = SIZE
 	stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -9388,7 +9808,7 @@ func _go_back(reel: Reel) -> bool:
 	for i in 13:
 		reel.go_to(painting, last * i / 12.0)
 		seen[i] = painting.strokes.map(func(stroke: MusicalStroke) -> bool: return stroke.muted)
-	var same: bool = seen[12] == [true, true, false]
+	var same: bool = seen[12] == muted
 	for i: int in [7, 10, 3, 12, 0, 9, 8, 5, 12, 11]:
 		reel.go_to(painting, last * i / 12.0)
 		same = same and seen[i] == painting.strokes.map(func(stroke: MusicalStroke) -> bool: return stroke.muted)

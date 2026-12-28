@@ -85,7 +85,9 @@ func _paint() -> void:
 	await _draw(func(t: float) -> Vector2: return Vector2(90 + 960 * t, 540 + 34 * sin(TAU * t)), 0.75, 1.5)
 	_canvas._touches[0] = Brushes.Touch.LOOP
 	_pick(1, 6)
+	_canvas._touches[Brushes.WATERCOLOR] = Brushes.Touch.BOW
 	await _draw(func(t: float) -> Vector2: return Vector2(180 + 420 * t, 330 - 70 * sin(PI * t)), 0.8, 1.1)
+	_canvas._touches[Brushes.WATERCOLOR] = Brushes.Touch.LOOP
 	_canvas._set_land(true)
 	await _draw(func(t: float) -> Vector2: return Vector2(60 + 1030 * t, 470 - 50 * sin(1.4 * PI * t)), 0.7, 0.7)
 	_canvas._set_land(false)

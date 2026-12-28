@@ -6,6 +6,7 @@ extends Node2D
 ## la propia cinta, repetida tres veces a un lado.
 
 const Shades := preload("res://scripts/shades.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 
 enum Paint { AURA, WASH, BREEZE_DRY, BREEZE_WATER, ECHO_DRY, ECHO_WATER } ## El orden de los materiales
 enum { HALO_NIGHT, HALO_INK, REPEATS }
@@ -109,7 +110,7 @@ static func echo_step(points: PackedVector2Array, half_widths: PackedFloat32Arra
 
 
 func _is_watercolor() -> bool:
-	return _ink.get(&"medium", 0.0) == 1.0
+	return Brushes.is_wash(int(_ink.get(&"medium", 0.0)))
 
 
 static func _has(values: PackedFloat32Array) -> bool:

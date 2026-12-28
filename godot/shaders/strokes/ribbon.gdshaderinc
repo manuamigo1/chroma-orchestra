@@ -57,6 +57,11 @@ float left_behind(float u, float y, float wide, vec4 ages) {
 	return max(left_by(trail, passing.y, u, wide, ages), left_by(trail_before, passing.w, u, wide, ages)) * passing.z;
 }
 
+// Una vuelta de la onda de la viola: como left_by(), pero con el frente largo, que sube despacio en lugar de empujar.
+float swept_by(vec4 path, float lifted, float u, float wide, vec4 ages) {
+	return left_by(path, lifted, u, wide, ages) * smoothstep(path.x + 4.0, path.x - 12.0 - 1.9 * wide, u);
+}
+
 // Las cerdas de un trazo de arco: hebras paralelas a lo largo de toda la cinta, que la presión junta y engorda. `y` y `wide`,
 // en px: distancia al eje y medio ancho; `full`, lo que engorda a fondo. Devuelve cuánto hay de hebra ahí y su azar. Lo bastante ancho, siempre hay varias; en
 // las puntas, donde la cinta se cierra, solo queda la del eje.

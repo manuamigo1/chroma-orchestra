@@ -6,6 +6,7 @@ extends RefCounted
 const WorkFile := preload("res://scripts/work_file.gd")
 const Snapshot := preload("res://scripts/snapshot.gd")
 const Painting := preload("res://scripts/painting.gd")
+const Brushes := preload("res://scripts/brushes.gd")
 const Tape := preload("res://scripts/tape.gd")
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 
@@ -53,8 +54,12 @@ static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Diction
 	var facts: Array = file.state.strokes + file.takes.map(func(data: Dictionary) -> Dictionary: return data.settings)
 	var any_has := func(field: String) -> bool: return facts.any(func(data: Dictionary) -> bool: return data.has(field))
 	var any_loose := facts.any(func(data: Dictionary) -> bool: return data.has("bow") and data.bow.has("drops"))
-	if any_has.call("muted") or any_loose:
+	# Un trazo lleva su material; su toma, la herramienta con la que se hizo.
+	var any_silk := facts.any(func(data: Dictionary) -> bool: return data.has("bow") and (data.get("medium", -1) == Brushes.SILK or data.get("brush", -1) == Brushes.WATERCOLOR))
+	if any_silk:
 		file.format = WorkFile.FORMAT
+	elif any_has.call("muted") or any_loose:
+		file.format = WorkFile.MUTED
 	elif any_has.call("bow"):
 		file.format = WorkFile.BOWED
 	if painting.room != Vector2.ZERO:

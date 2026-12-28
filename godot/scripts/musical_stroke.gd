@@ -26,11 +26,11 @@ const LOAD_CURVE := 0.5
 const MIN_LOAD := 0.16
 const LIGHT_HALF_WIDTH := Vector2(1.3, 44.0) # De noche, del roce a fondo
 const BRISTLES_HALF_WIDTH := Vector2(6.0, 40.0) # Lo mismo de un trazo de arco: rozando, unas pocas hebras sueltas; la presión las junta
+const SILK_HALF_WIDTH := Vector2(7.0, 46.0) # y de uno de viola: un velo, que ya rozando se ve entero
 const LIGHT_REACH := 1.45 # Lo que sobresale la cinta de luz del cuerpo del trazo. Igual que REACH en stroke_deform.gdshader
 const KEPT_APART := 0.995 # Dos secciones que se cruzarían se quedan justo antes de tocarse. También como en el shader
-# En papel, según el material: carboncillo, acuarela, plumilla, lápiz, gotas, cerdas y gotas sueltas, que miden el radio.
-const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0), Vector2(5.0, 36.0), Vector2(4.0, 21.0)]
-const WATERCOLOR := 1 # El único que multiplica
+# En papel, según el material: carboncillo, acuarela, plumilla, lápiz, gotas, cerdas, gotas sueltas, que miden el radio, y seda.
+const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0), Vector2(5.0, 36.0), Vector2(4.0, 21.0), Vector2(6.0, 48.0)]
 # Gotas sueltas: una por nota, más gorda cuanto más fuerte. Entre ellas no se pinta nada, pero el recorrido del lápiz se guarda: ahí
 # brotan las notas que con otro acorde caen entre dos.
 const DROP_RADIUS := Vector2(5.0, 24.0) # De noche, de la más floja a la más fuerte
@@ -64,7 +64,7 @@ const SEAM := 2.4 # px que se solapan los dos brazos: sin ellos asomaría el pap
 const FAR := 1024.0 # px: más lejos no llega ninguna cinta. Igual que en ink.gdshaderinc
 const FAN_STEP := 0.30 # rad entre dos secciones al girar: una esquina o una vuelta atrás quedan redondas
 const FAN_TRAVEL := 0.35 # Del ancho del material, lo que avanza su grano por radián: sin ello haría anillos
-const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0, 6.0, 6.0]
+const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0, 6.0, 6.0, 6.0]
 const OVERFLOW := 200.0 # px que un campo puede sacar la cinta de su caja
 const BODY := 0.7 # Del medio ancho, lo que está claramente pintado
 const BRUSHED := 0.75 # Y lo que cuenta para un pincel de matices, que es más blando
@@ -301,20 +301,21 @@ func start_from_rest() -> void:
 
 ## La herramienta decide el instrumento y el material; el pigmento, el color y sus notas.
 func set_brush(brush: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
-	var by_hand := Brushes.LOOSE if brush == Brushes.DROPS else Brushes.BRISTLES
-	be_made_of(Brushes.role_of(brush, pigment_id), by_hand if is_bowed else Brushes.MEDIUM[brush], pigment_id, palette, ink)
+	be_made_of(Brushes.role_of(brush, pigment_id), Brushes.BY_HAND[brush] if is_bowed else Brushes.MEDIUM[brush], pigment_id, palette, ink)
 
 
 func be_made_of(role_id: int, medium_id: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
 	role = role_id
 	medium = medium_id
 	pigment = pigment_id
-	_ink.material = _materials[2 if medium == WATERCOLOR else 1]
+	_ink.material = _materials[2 if Brushes.is_wash(medium) else 1]
 	_ink.set_instance_shader_parameter(&"medium", float(medium))
 	if medium == Brushes.BRISTLES:
 		_light.set_instance_shader_parameter(&"bristles", 1.0)
 	elif medium == Brushes.LOOSE:
 		_light.set_instance_shader_parameter(&"bristles", 2.0)
+	elif medium == Brushes.SILK:
+		_light.set_instance_shader_parameter(&"bristles", 3.0)
 	_halo.tell_ink(&"medium", float(medium))
 	wear(palette, ink)
 
@@ -467,8 +468,9 @@ func _show_trail(parameter: StringName, beat: float, lasted: float) -> void:
 		return
 	var light := Vector4()
 	var ink := Vector4()
-	for k in Bow.LIGHT_AGES.size():
-		light[k] = SPACING * Bow.pen_at(bow, minf(beat - Bow.LIGHT_AGES[k], lasted)).x
+	var ages := Bow.SILK_AGES if medium == Brushes.SILK else Bow.LIGHT_AGES
+	for k in ages.size():
+		light[k] = SPACING * Bow.pen_at(bow, minf(beat - ages[k], lasted)).x
 		ink[k] = _travel_at(Bow.pen_at(bow, minf(beat - Bow.INK_AGES[k], lasted)).x)
 	_light.set_instance_shader_parameter(parameter, light)
 	_tell_ink(parameter, ink)
@@ -533,7 +535,7 @@ func _show_brightness(value: float) -> void:
 	_brightness = value
 	var look := minf(_look, lerpf(GHOST, 1.0, _lit))
 	var light := value * pow(look, DEEP_HUSH)
-	var tint := light if medium == WATERCOLOR else value * look
+	var tint := light if Brushes.is_wash(medium) else value * look
 	_light.set_instance_shader_parameter(&"brightness", light)
 	_halo.tell_light(&"brightness", light)
 	_ink.set_instance_shader_parameter(&"brightness", tint)
@@ -1376,10 +1378,13 @@ func _measure(first: int, turned := first) -> void:
 	var until_cut := _until_cut() if cut_open else PackedFloat32Array()
 	var ink := INK_HALF_WIDTH[medium]
 	var span := Brushes.NIBS[nib]
-	var light := BRISTLES_HALF_WIDTH if is_bowed else LIGHT_HALF_WIDTH
+	var light := SILK_HALF_WIDTH if medium == Brushes.SILK else (BRISTLES_HALF_WIDTH if is_bowed else LIGHT_HALF_WIDTH)
 	for i in range(first, count):
 		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
 		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
+		if medium == Brushes.SILK: # Un velo tiene las puntas redondas y sin quiebro
+			into = 1.0 - pow(1.0 - minf((i + 0.3) / entry, 1.0), 2.2)
+			away = 1.0 - pow(1.0 - minf((count - 1 - i) / exit, 1.0), 2.2)
 		# El pulso de la mano: nunca dos tramos exactamente iguales.
 		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
 		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)

@@ -736,7 +736,9 @@ func _follow_rubbed(placed: Array[MusicalStroke], delta: float, place: Dictionar
 		seen.append(_passes_of(stroke, now, place.piece, Bow.length(stroke.bow) + Bow.INK_AGES[-1]))
 		if not seen[-1].is_empty():
 			oldest = minf(oldest, now - seen[-1][-1])
-	var silenced := _let_go_by_engine(placed, now, place.piece, oldest)
+	var silenced: Dictionary[Vector2i, bool] = {}
+	for role in Bow.AT_ONCE:
+		silenced.merge(_let_go_by_engine(placed, role, now, place.piece, oldest))
 	for i in placed.size():
 		var beats := seen[i][0] if not seen[i].is_empty() else INF
 		var before := Vector2(INF, 0.0) # La vuelta anterior, que sigue secándose, y lo que llegó a durar
@@ -759,16 +761,19 @@ func _passes_of(stroke: MusicalStroke, now: float, piece: PackedFloat64Array, ba
 	return list
 
 
-## Las vueltas que han callado porque ya no cabían (Bow.let_go): el sitio del trazo en `placed` y cuántas hace. `oldest` es cuándo
-## empezó la primera de las que se ven.
-func _let_go_by_engine(placed: Array[MusicalStroke], now: float, piece: PackedFloat64Array, oldest: float) -> Dictionary[Vector2i, bool]:
+## Las vueltas de los arcos de un instrumento que han callado porque ya no cabían (Bow.let_go): el sitio del trazo en `placed` y
+## cuántas hace. Cada instrumento tiene su límite y no le quita sitio al otro. `oldest` es cuándo empezó la primera de las que se ven.
+func _let_go_by_engine(placed: Array[MusicalStroke], role: int, now: float, piece: PackedFloat64Array, oldest: float) -> Dictionary[Vector2i, bool]:
 	var silenced: Dictionary[Vector2i, bool] = {}
-	var rubbing := _bow_is_down and drawing != null and not drawing.is_plucked
-	if oldest == INF or placed.size() + int(rubbing) <= Bow.AT_ONCE:
+	var room := Bow.AT_ONCE[role]
+	var rubbing := _bow_is_down and drawing != null and drawing.role == role
+	if oldest == INF or placed.size() + int(rubbing) <= room:
 		return silenced
 	var voices := [] # [desde, sitio en el motor, hasta, cuál]
 	for i in placed.size():
 		var stroke: MusicalStroke = placed[i]
+		if stroke.role != role:
+			continue
 		var list := _passes_of(stroke, now, piece, now - oldest)
 		var until := INF
 		for k in list.size():
@@ -778,13 +783,13 @@ func _let_go_by_engine(placed: Array[MusicalStroke], now: float, piece: PackedFl
 			voices.append([stroke.bow_down, stroke.bow_slot, stroke.bow_up, Vector2i(i, -1)])
 	if rubbing:
 		voices.append([drawing.bow_down, drawing.bow_slot, INF, Vector2i(-1, -1)])
-	if voices.size() <= Bow.AT_ONCE:
+	if voices.size() <= room:
 		return silenced
 	voices.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or a[0] == b[0] and a[1] < b[1])
 	var spans: Array[Vector2] = []
 	for voice: Array in voices:
 		spans.append(Vector2(voice[0], voice[2]))
-	for i in Bow.let_go(spans):
+	for i in Bow.let_go(spans, room):
 		silenced[voices[i][3]] = true
 	return silenced
 

@@ -7,7 +7,8 @@ render_mode unshaded, blend_add;
 const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde. Es LIGHT_REACH en musical_stroke.gd
 const float KEPT_APART = 0.995; // Como en musical_stroke.gd, igual que SPACING
 const float SPACING = 8.0;
-const vec4 LIGHT_AGES = vec4(0.0, 0.12, 0.4, 1.0); // Como en bow.gd
+const vec4 LIGHT_AGES = vec4(0.0, 0.12, 0.4, 1.0); // Como en bow.gd, igual que SILK_AGES
+const vec4 SILK_AGES = vec4(0.0, 0.3, 0.9, 2.0);
 
 uniform float seconds = 0.0; // El reloj de la obra (painting.gd), no TIME: a paso fijo sale lo mismo
 uniform float beat_pulse = 0.0; // 1 en cada beat y decae hasta el siguiente
@@ -19,7 +20,7 @@ uniform vec4 matter = vec4(0.35, 1.0, 0.7, 0.5);
 instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
 instance uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
 
-instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo; 2 en unas gotas sueltas, que no llevan cinta
+instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo; 2 en unas gotas sueltas, que no llevan cinta; 3 en uno de viola: un velo
 
 varying float half_width;
 varying float pressure;
@@ -152,6 +153,19 @@ vec3 struck_drop(vec2 d) {
 	return light * smoothstep(0.0, 5.0, room - max(abs(d.x), abs(d.y))) * keep * mix(0.65, 1.15, pressure) * chime.y * 1.4;
 }
 
+// El arco de la viola: un velo que cubre toda la cinta, con tres o cuatro hilos anchos que se mecen. La presión lo carga. Devuelve cuánto
+// hay de velo y cuánto de hilo. `w`, la distancia al eje, en medios anchos.
+vec2 silk(float u, float w, float s) {
+	float drift = noise(vec2(u * 0.0075 + s, 5.0 + wander * seconds * 0.05)) - 0.5;
+	float body = 1.0 - smoothstep(0.30, 1.16, abs(w) + 0.22 * (w < 0.0 ? ragged.x : ragged.y));
+	float lane = w * 1.65 + 1.1 * drift + s;
+	float k = floor(lane);
+	float fold = 0.5 - 0.5 * cos(TAU * (lane - k));
+	fold *= fold * fold * (0.25 + 1.0 * noise(vec2(u * 0.009 + k * 7.3 - wander * seconds * 0.04, s)));
+	fold *= smoothstep(3.0, 11.0, half_width); // En las puntas, donde la cinta se cierra, no se juntan en un haz
+	return vec2(body * (0.20 + 1.45 * noise(vec2(u * 0.014 + s, w * 1.1 + 20.0))), fold * body);
+}
+
 void fragment() {
 	// UV en píxeles: x = longitud recorrida, y = distancia al eje.
 	float u = UV.x;
@@ -159,38 +173,51 @@ void fragment() {
 	float s = seed * 13.0;
 	float time = seconds;
 
-	// El cuerpo se mece despacio y el borde no es una línea: respira y se deshilacha.
-	float w = v + sway * smoothstep(1.4, 0.6, abs(v));
-	float fray = (v < 0.0 ? ragged.x : ragged.y)
-			+ 0.6 * (noise(vec2(u * 0.16, sign(v) * 9.0 + s)) - 0.5);
-	float body = 1.0 - smoothstep(mix(0.78, 0.30, matter.x), mix(1.0, 1.25, matter.x),
-			abs(w) + fray * mix(0.16, 0.34, matter.y));
-	// Cerdas: vetas largas. Con poca presión el pincel va seco y se abren.
-	float count = mix(4.0, 9.0, matter.w);
-	float fine = strands(u * 0.010 + s, w + (0.8 * sin(u * 0.006 + time * 0.10)) / count, count);
-	count = mix(8.0, 19.0, matter.w);
-	float hair = strands(u * 0.028 - time * 0.10, w + s / count, count);
-	float bristle = smoothstep(mix(0.62, 0.34, pressure), 0.92, 0.55 * (fine + hair));
-	float tooth = mix(1.0, 0.45 + 0.95 * noise(vec2(u, UV.y) * 0.42), matter.y * (1.0 - 0.7 * pressure) * 0.7);
-	// Nervio: engorda con la presión y serpentea dentro del cuerpo.
-	float nerve = filament(w, vein.x, mix(0.13, 0.055, pressure) * mix(1.6, 0.9, matter.w) + 0.8 / max(half_width, 1.0)) * vein.y;
-	float second = filament(w, 0.16 - vein.x * 2.1, 0.07) * smoothstep(0.35, 0.9, pressure) * vein.z;
-
 	vec3 pure = flame_color / max(max(flame_color.r, flame_color.g), max(flame_color.b, 0.05));
 	vec3 core_color = mix(flame_color, mix(pure, vec3(1.0, 0.96, 0.90), 0.42), 0.50); // Claro, pero de su color
-	vec3 light = core_color * (nerve + 0.45 * second) + flame_color * bristle * body * tooth * wander * 0.60
-			+ edge_color * exp(-2.3 * w * w) * mix(0.16, 0.34, matter.x);
-
-	if (bristles > 1.5) {
+	vec3 light = vec3(0.0);
+	vec2 veil = vec2(0.0);
+	if (bristles < 0.5) { // El pincel de los bucles; los demás no lo pagan
+		// El cuerpo se mece despacio y el borde no es una línea: respira y se deshilacha.
+		float w = v + sway * smoothstep(1.4, 0.6, abs(v));
+		float fray = (v < 0.0 ? ragged.x : ragged.y)
+				+ 0.6 * (noise(vec2(u * 0.16, sign(v) * 9.0 + s)) - 0.5);
+		float body = 1.0 - smoothstep(mix(0.78, 0.30, matter.x), mix(1.0, 1.25, matter.x),
+				abs(w) + fray * mix(0.16, 0.34, matter.y));
+		// Cerdas: vetas largas. Con poca presión el pincel va seco y se abren.
+		float count = mix(4.0, 9.0, matter.w);
+		float fine = strands(u * 0.010 + s, w + (0.8 * sin(u * 0.006 + time * 0.10)) / count, count);
+		count = mix(8.0, 19.0, matter.w);
+		float hair = strands(u * 0.028 - time * 0.10, w + s / count, count);
+		float bristle = smoothstep(mix(0.62, 0.34, pressure), 0.92, 0.55 * (fine + hair));
+		float tooth = mix(1.0, 0.45 + 0.95 * noise(vec2(u, UV.y) * 0.42), matter.y * (1.0 - 0.7 * pressure) * 0.7);
+		// Nervio: engorda con la presión y serpentea dentro del cuerpo.
+		float nerve = filament(w, vein.x, mix(0.13, 0.055, pressure) * mix(1.6, 0.9, matter.w) + 0.8 / max(half_width, 1.0)) * vein.y;
+		float second = filament(w, 0.16 - vein.x * 2.1, 0.07) * smoothstep(0.35, 0.9, pressure) * vein.z;
+		light = core_color * (nerve + 0.45 * second) + flame_color * bristle * body * tooth * wander * 0.60
+				+ edge_color * exp(-2.3 * w * w) * mix(0.16, 0.34, matter.x);
+	} else if (bristles > 2.5) {
+		veil = silk(u, v, s);
+		light = flame_color * veil.x * mix(0.07, 0.18, pressure) + mix(flame_color, core_color, 0.55) * veil.y * mix(0.36, 0.72, pressure)
+				+ edge_color * veil.x * (1.0 - exp(-2.0 * v * v)) * 0.20;
+	} else if (bristles > 1.5) {
 		light = pulse.w > 0.5 ? struck_drop(UV) : loose_drop(UV, core_color);
-	} else if (bristles > 0.5) {
+	} else { // El arco del cello
 		vec2 hair = comb(u, UV.y - wander * 1.2 * sway * min(half_width, 8.0), half_width, pressure, 1.15, s); // La luz se suma: más gruesas, se harían un bloque
 		float glow = exp(-2.6 * v * v);
 		light = mix(flame_color, core_color, 0.10 + 0.70 * hair.y * hair.y) * hair.x * mix(0.70, 0.62, pressure) * (0.55 + 0.60 * hair.y) * (0.75 + 0.35 * vein.y)
 				+ flame_color * glow * mix(0.05, 0.20, pressure) + edge_color * glow * 0.12;
 	}
 	vec3 thread = vec3(0.0);
-	if (passing.z > 0.0) { // Un hilo de luz por donde va el arco, más grueso y vivo cuanto más aprieta
+	if (passing.z > 0.0 && bristles > 2.5) { // Una onda a todo lo ancho, que enciende el velo y tarda en irse
+		float bow_front = u + 0.75 * half_width * v * v; // Redondo, como en left_behind()
+		float wake = max(swept_by(trail, passing.y, bow_front, half_width, SILK_AGES), swept_by(trail_before, passing.w, bow_front, half_width, SILK_AGES)) * passing.z;
+		float ahead = (bow_front - trail.x + 0.4 * half_width) / (10.0 + 0.9 * half_width);
+		float tip = exp(-ahead * ahead) * passing.x * passing.z;
+		vec3 pale = mix(pure, vec3(1.0, 0.96, 0.90), 0.40);
+		thread = mix(flame_color, pale, 0.15 + 0.50 * wake) * (veil.x * (0.24 * wake + 0.20 * tip) + veil.y * (0.60 * wake + 0.25 * tip)) * mix(0.60, 1.0, pressure);
+		light *= 1.0 + 0.8 * wake;
+	} else if (passing.z > 0.0) { // Un hilo de luz por donde va el arco, más grueso y vivo cuanto más aprieta
 		float wake = left_behind(u, UV.y, half_width, LIGHT_AGES);
 		float axis = UV.y - wander * 1.2 * sway * min(half_width, 8.0);
 		float thick = mix(0.9, 3.4, pressure);
@@ -203,7 +230,7 @@ void fragment() {
 
 	// Lo que toca su capa: atenuado si calla, vivo si suena y con chispas al atacar. Un arco calla casi siempre: más atenuado.
 	if (pulse.w < 0.5) {
-		light *= mix(bristles > 1.5 ? 0.62 : 0.42, 1.0, pressure) * mix(bristles > 0.5 && bristles < 1.5 ? 0.26 : 0.42, 1.0, activity)
+		light *= mix(bristles > 1.5 ? 0.62 : 0.42, 1.0, pressure) * mix(bristles > 2.5 || bristles > 0.5 && bristles < 1.5 ? 0.26 : 0.42, 1.0, activity)
 				* (1.0 + 0.12 * beat_pulse * activity);
 	}
 	light *= 1.0 + 0.60 * heat;

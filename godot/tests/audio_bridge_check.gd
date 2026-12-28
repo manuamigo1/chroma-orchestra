@@ -76,7 +76,8 @@ func _check_bridge() -> void:
 	await _check_piece()
 	await _check_replay()
 	await _check_bows()
-	await _check_painted_bow()
+	await _check_painted_bow(0, 0)
+	await _check_painted_bow(1, 6)
 	await _check_painted_plucks()
 	await _check_plucks()
 	await _check_muting()
@@ -667,8 +668,9 @@ func _check_plucks() -> void:
 	DirAccess.remove_absolute(folder)
 
 
-## Un arco pintado en una obra con el puente de verdad, y su cinta repetida sobre una partitura de verdad.
-func _check_painted_bow() -> void:
+## Un arco pintado en una obra con el puente de verdad, y su cinta repetida sobre una partitura de verdad. Con el carbón, el cello; con
+## la acuarela, la viola.
+func _check_painted_bow(brush: int, pigment: int) -> void:
 	var Brushes: GDScript = load("res://scripts/brushes.gd")
 	var MusicalStroke: GDScript = load("res://scripts/musical_stroke.gd")
 	var Tape: GDScript = load("res://scripts/tape.gd")
@@ -693,7 +695,7 @@ func _check_painted_bow() -> void:
 	while audio.get_section_place().beat < 1.0:
 		await process_frame
 	live.advance(1.0 / 60.0) # La cinta ve el reloj en cada paso
-	live.begin_stroke(0, 0, Brushes.Nib.NORMAL, 1, Vector2(300, 300), 0.1, 0.5, Vector2(576, 324), false, Brushes.Touch.BOW)
+	live.begin_stroke(brush, pigment, Brushes.Nib.NORMAL, 1, Vector2(300, 300), 0.1, 0.5, Vector2(576, 324), false, Brushes.Touch.BOW)
 	live.sound_drawing()
 	var most := 0.0
 	var began := Time.get_ticks_usec()
@@ -710,7 +712,7 @@ func _check_painted_bow() -> void:
 	live.finish_drawing()
 	var bow: Dictionary = live.strokes[0].bow
 	_check(most > 0.01 and bow.section == 0 and bow.beat >= 1.0 and absf(bow.points[-5] - 1.6) < 0.15,
-			"Pintado en el lienzo, frota de verdad y queda en su beat (%.3f; %.2f + %.2f)" % [most, bow.beat, bow.points[-5]])
+			"%s: pintado en el lienzo, frota de verdad y queda en su beat (%.3f; %.2f + %.2f)" % [["Cello", "Viola"][brush], most, bow.beat, bow.points[-5]])
 	audio.set_playing(false)
 
 	var score: Node = audio.new_score()
