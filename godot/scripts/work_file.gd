@@ -20,15 +20,20 @@ extends RefCounted
 ##
 ## Formato 2: la punta de cada trazo (`nib`) y el Grafito del paisaje. En los de formato 1, toda punta es la normal. `free`, en un
 ## trazo, es opcional: solo está si es verdad (MusicalStroke.is_free). También `room`, en trazos y formas: lo pintado en los márgenes.
+##
+## Formato 3: solo en las obras con trazos de arco, también si ya están borrados. `bow`, en el trazo y en su toma, es su gesto
+## (bow.gd), y en una capa dice que es la suya. Las demás se siguen escribiendo en el 2.
 
 const EXTENSION := "chroma-obra"
-const FORMAT := 2
+const FORMAT := 3 ## El último que se sabe leer
+const PLAIN := 2 ## El de una obra sin arcos
 const MAGIC := "CHROBRA\n"
 const HEADER := 20 # Bytes delante de cada bloque
 const SUM := 8
 const MAX_BLOCK := 1 << 28 # Más, solo puede ser un archivo dañado
 const PACKED := {"SCEN": "scenes", "LAST": "state", "TAPE": "takes"}
 
+var format := PLAIN ## Con el que se escribe
 var head := {}
 var view := PackedByteArray() ## WebP; vacía si no la tiene
 var scenes := []
@@ -37,7 +42,7 @@ var takes := []
 
 
 func to_bytes() -> PackedByteArray:
-	head.format = FORMAT
+	head.format = format
 	var bytes := MAGIC.to_ascii_buffer()
 	_append(bytes, "HEAD", JSON.stringify(head, "", true, true).to_utf8_buffer())
 	_append(bytes, "VIEW", view)
@@ -89,6 +94,7 @@ func _take_in(tag: String, content: PackedByteArray) -> bool:
 	if tag == "HEAD":
 		var parsed: Variant = JSON.parse_string(content.get_string_from_utf8())
 		head = parsed if parsed is Dictionary else {}
+		format = maxi(int(head.get("format", 0)), PLAIN)
 		return not head.is_empty()
 	if tag == "VIEW":
 		view = content

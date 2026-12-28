@@ -1,10 +1,11 @@
 extends Control
 ## La caja de acuarelas: 15 pastillas en cinco familias de color y tres filas, luces arriba, cuerpo en medio y
 ## tierras abajo. Sale encima de la gota de la barra. Al pintar el paisaje lleva sus colores, que no suenan.
-## Debajo, las tres puntas, para las herramientas que las tienen. Solo avisa de lo que se toca.
+## Debajo, las tres puntas, para las herramientas que las tienen, y los dos toques, para la que sabe frotar. Solo avisa de lo que se toca.
 
 signal pigment_chosen(id: int)
 signal nib_chosen(nib: int)
+signal touch_chosen(touch: int)
 signal toggled(open: bool)
 
 const PaperSheet := preload("res://ui/paper_sheet.gd")
@@ -21,6 +22,8 @@ const NAMES_WIDTH := 62.0
 const EDGE := 26.0 # px que deja libres a cada lado de la pantalla
 const RECOLOR_TIME := 0.5
 const NIB_ROOM := Vector2(83.0, 40.0) # px de cada muestra
+const TOUCH_ROOM := Vector2(124.5, 40.0)
+const HAIRS := 5 # Las cerdas de la muestra del arco
 const NIB_HALF_WIDTH: Array[float] = [1.6, 5.0, 10.0]
 
 @export var font: Font
@@ -41,9 +44,11 @@ var _names: Array[Label] = [] # Por fila
 var _recolor: Tween
 var _picked := 0
 var _nib := 0
+var _touch := 0
 var _opening := 0.0
 var _pans: Array[Button] = [] # Por pigmento
 var _nibs: Array[Button] = []
+var _touches: Array[Button] = [] # Bucle y arco (Brushes.Touch)
 
 @onready var _sheet: PaperSheet = %Sheet
 @onready var _panel: Control = $Panel
@@ -72,6 +77,13 @@ func _ready() -> void:
 		sample.draw.connect(_draw_nib.bind(sample, nib))
 		%Nibs.add_child(sample)
 		_nibs.append(sample)
+	%Touches.add_child(_title("toque"))
+	for touch in 2:
+		var sample := _button(TOUCH_ROOM)
+		sample.pressed.connect(touch_chosen.emit.bind(touch))
+		sample.draw.connect(_draw_touch.bind(sample, touch))
+		%Touches.add_child(sample)
+		_touches.append(sample)
 	_wear()
 
 
@@ -115,6 +127,17 @@ func nib_of(id: int) -> Button:
 func show_nib(id: int) -> void:
 	%Nibs.visible = id >= 0
 	_nib = id
+	_redraw()
+
+
+func touch_of(id: int) -> Button:
+	return _touches[id]
+
+
+## El toque de la herramienta en uso; -1 si solo tiene uno.
+func show_touch(id: int) -> void:
+	%Touches.visible = id >= 0
+	_touch = id
 	_redraw()
 
 
@@ -179,7 +202,7 @@ func _color_of(id: int) -> Color:
 
 func _wear() -> void:
 	_sheet.night = night
-	for child in %Grid.get_children() + %Nibs.get_children():
+	for child in %Grid.get_children() + %Nibs.get_children() + %Touches.get_children():
 		if child is Label:
 			child.add_theme_color_override("font_color", Color(PaperSheet.ink_at(night), 0.78))
 	if not _ink.is_empty() and (_recolor == null or not _recolor.is_running()):
@@ -189,7 +212,7 @@ func _wear() -> void:
 
 
 func _redraw() -> void:
-	for button: Button in _pans + _nibs:
+	for button: Button in _pans + _nibs + _touches:
 		button.queue_redraw()
 
 
@@ -221,6 +244,25 @@ func _draw_nib(sample: Button, id: int) -> void:
 	sample.draw_polyline(outline, _tints[_picked], 1.0, true) # Sin dientes en el borde
 	if id == _nib:
 		_circle(sample, Vector2(36.0, 17.5), id)
+
+
+## El bucle, una línea que vuelve sobre sí misma; el arco, sus cerdas, que se juntan en las puntas.
+func _draw_touch(sample: Button, id: int) -> void:
+	var middle := 0.5 * sample.size
+	var wide := 1.12 if sample.is_hovered() else 1.0
+	for hair in (HAIRS if id == 1 else 1):
+		var line := PackedVector2Array()
+		for i in 49:
+			var t := i / 48.0
+			if id == 1:
+				var apart := (hair - 0.5 * (HAIRS - 1)) * 3.4 * pow(sin(PI * t), 0.6)
+				line.append(middle + Vector2(lerpf(-33.0, 33.0, t), (4.5 * cos(PI * (t - 0.5)) - 3.0 + apart) * wide))
+			else:
+				var turn := TAU * (t - 0.25) * 2.0
+				line.append(middle + Vector2(lerpf(-24.0, 24.0, t) + 9.0 * cos(turn), 9.0 * sin(turn) * wide))
+		sample.draw_polyline(line, _tints[_picked], (1.5 if id == 1 else 3.0) * wide, true)
+	if id == _touch:
+		_circle(sample, Vector2(46.0, 17.5), id)
 
 
 ## Rodeado a lápiz: es lo que se lleva.

@@ -76,6 +76,7 @@ func _check_bridge() -> void:
 	await _check_piece()
 	await _check_replay()
 	await _check_bows()
+	await _check_painted_bow()
 
 
 ## La papelera y Deshacer en el mismo instante: doce bajas, doce altas y sus formas. Nada se pierde en la cola.
@@ -534,6 +535,84 @@ func _check_bows() -> void:
 	for i in 64: # Abrir una obra llena, en un solo fotograma
 		set_it = set_it and audio.set_bow(i, 0, i % 2, 0.05 * i, i % 4, points)
 	_check(set_it and await peak.call(0.5) > 0.01, "64 arcos de golpe")
+	audio.free()
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+
+## Un arco pintado en una obra con el puente de verdad, y su cinta repetida sobre una partitura de verdad.
+func _check_painted_bow() -> void:
+	var Brushes: GDScript = load("res://scripts/brushes.gd")
+	var MusicalStroke: GDScript = load("res://scripts/musical_stroke.gd")
+	var Tape: GDScript = load("res://scripts/tape.gd")
+	var SceneLibrary: GDScript = load("res://scripts/scene_library.gd")
+	var Replay: GDScript = load("res://scripts/replay.gd")
+	var audio: Node = Quiet.bridge()
+	root.add_child(audio)
+	audio.start_audio()
+	var home: RefCounted = SceneLibrary.load_all(audio, "user://no-existe")[0]
+	var suite: Dictionary = audio.load_scene("chroma-scene 1\nname Folk - Dos\nmode AMinor\nbpm 120\nsection A\nchord 4 9 9 9 0 4\nsection B\nchord 4 5 5 5 9 0\nform A B")
+	audio.set_scene(suite.id)
+	await create_timer(0.1).timeout
+	var stand := func(bridge: Node, pace: int) -> Node:
+			var made: Node = Replay.new_painting(bridge, pace, home, Vector2i(1152, 648), Vector2i(1152, 648))
+			root.add_child(made.get_parent())
+			return made
+	var live: Node = stand.call(audio, MusicalStroke.Pace.LIVE)
+	live.tape = Tape.new()
+	live.tape.enter_scene(suite.id, 120.0)
+	live.playing = true
+	audio.set_playing(true)
+	while audio.get_section_place().beat < 1.0:
+		await process_frame
+	live.advance(1.0 / 60.0) # La cinta ve el reloj en cada paso
+	live.begin_stroke(0, 0, Brushes.Nib.NORMAL, 1, Vector2(300, 300), 0.1, 0.5, Vector2(576, 324), false, Brushes.Touch.BOW)
+	live.sound_drawing()
+	var most := 0.0
+	var began := Time.get_ticks_usec()
+	var last := began
+	while Time.get_ticks_usec() - began < 800000:
+		await process_frame
+		var now := Time.get_ticks_usec()
+		var t := (now - began) * 1.0e-6
+		live.advance((now - last) * 1.0e-6)
+		last = now
+		live.extend_to(Vector2(300 + 300 * t, 300), 0.8)
+		live.show_sound(1.0 / 60.0)
+		most = maxf(most, audio.get_layer_levels()[0])
+	live.finish_drawing()
+	var bow: Dictionary = live.strokes[0].bow
+	_check(most > 0.01 and bow.section == 0 and bow.beat >= 1.0 and absf(bow.points[-5] - 1.6) < 0.15,
+			"Pintado en el lienzo, frota de verdad y queda en su beat (%.3f; %.2f + %.2f)" % [most, bow.beat, bow.points[-5]])
+	audio.set_playing(false)
+
+	var score: Node = audio.new_score()
+	root.add_child(score)
+	var writer: Node = stand.call(score, MusicalStroke.Pace.BLIND)
+	var reel: RefCounted = live.tape.reel({suite.id: 8.0})
+	reel.open(writer)
+	writer.playing = true
+	while score.get_clock_beat() < reel.beats:
+		reel.play_to(writer, score.get_clock_beat())
+		writer.advance(1.0 / 30.0)
+		score.advance(1.0 / 30.0)
+	score.finish(reel.beats)
+	_check(writer.strokes.size() == 1 and writer.strokes[0].bow == bow and writer.outline() == live.outline(), "Repetida a ciegas, es el mismo arco")
+	var folder := OS.get_temp_dir().path_join("chroma_pintado_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("arco.wav")
+	var began_writing: bool = audio.start_score_export(score, path)
+	while audio.get_export_state() == 1:
+		await process_frame
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var second := func(from: float, to: float) -> int:
+			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
+	var start: float = 0.5 * bow.beat
+	var parts := [second.call(0.0, start - 0.05), second.call(start + 0.2, start + 0.7), second.call(3.3, 3.9), second.call(4.0 + start + 0.2, 4.0 + start + 0.7)]
+	_check(began_writing and parts[0] < 30 and parts[1] > 300 and parts[2] < parts[1] / 4 and parts[3] > 300, "  y en la partitura suena al pintarse, calla en la B y vuelve en la A %s" % [parts])
+	writer.get_parent().free()
+	live.get_parent().free()
+	score.free()
 	audio.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(folder)

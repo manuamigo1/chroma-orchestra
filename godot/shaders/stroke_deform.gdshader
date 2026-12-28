@@ -17,6 +17,8 @@ uniform vec4 matter = vec4(0.35, 1.0, 0.7, 0.5);
 instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
 instance uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
 
+instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo
+
 varying float half_width;
 varying float pressure;
 varying float heat; // Cercanía a los campos activos
@@ -112,6 +114,13 @@ void fragment() {
 	vec3 core_color = mix(flame_color, mix(pure, vec3(1.0, 0.96, 0.90), 0.42), 0.50); // Claro, pero de su color
 	vec3 light = core_color * (nerve + 0.45 * second) + flame_color * bristle * body * tooth * wander * 0.60
 			+ edge_color * exp(-2.3 * w * w) * mix(0.16, 0.34, matter.x);
+
+	if (bristles > 0.5) {
+		vec2 hair = comb(u, UV.y - wander * 1.2 * sway * min(half_width, 8.0), half_width, pressure, 1.15, s); // La luz se suma: más gruesas, se harían un bloque
+		float glow = exp(-2.6 * v * v);
+		light = mix(flame_color, core_color, 0.10 + 0.70 * hair.y * hair.y) * hair.x * mix(0.70, 0.62, pressure) * (0.55 + 0.60 * hair.y) * (0.75 + 0.35 * vein.y)
+				+ flame_color * glow * mix(0.05, 0.20, pressure) + edge_color * glow * 0.12;
+	}
 
 	// Lo que toca su capa: atenuado si calla, vivo si suena y con chispas al atacar.
 	light *= mix(0.42, 1.0, pressure) * mix(0.42, 1.0, activity)

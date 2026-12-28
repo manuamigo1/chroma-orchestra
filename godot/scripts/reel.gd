@@ -281,7 +281,8 @@ func _play(painting: Painting, take: Tape.Take, what: Step, i: int, hurry: bool)
 			elif what == Step.EXTEND:
 				painting.extend_to(pos, pressure)
 			elif take.kind == Tape.Kind.STROKE:
-				painting.begin_stroke(with.brush, with.pigment, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center, with.get("free", false))
+				painting.begin_stroke(with.brush, with.pigment, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center, with.get("free", false),
+						with.get("touch", Brushes.Touch.LOOP), with.get("bow", {}))
 			else:
 				painting.begin_shape(with.tool, with.color, with.get("nib", Brushes.Nib.NORMAL), with.fold, pos, pressure, with.grain, with.center)
 		Tape.Kind.ERASE:

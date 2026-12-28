@@ -97,6 +97,12 @@ func mark_sound() -> void:
 		_open.sound_at = beat
 
 
+## Lo que ha medido el lápiz en un trazo de arco (bow.gd). Es el mismo dato que lleva el trazo: al repetirlo no se vuelve a medir.
+func keep_bow(bow: Dictionary) -> void:
+	if _open != null:
+		_open.settings.bow = bow
+
+
 ## El contacto termina. `made` es lo que ha quedado en el historial de la obra; sin nada, no se graba.
 func close(made: Object) -> void:
 	if _open == null:

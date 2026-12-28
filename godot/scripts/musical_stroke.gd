@@ -11,6 +11,7 @@ const Shades := preload("res://scripts/shades.gd")
 const StrokeShades := preload("res://scripts/stroke_shades.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
+const Bow := preload("res://scripts/bow.gd")
 
 const SPACING := 8.0 # px entre puntos de la spline. Igual que en stroke_deform.gdshader
 const MIN_LENGTH := 20.0 # px; más corto se considera un roce accidental
@@ -24,10 +25,11 @@ const FULL_PRESSURE := 0.85
 const LOAD_CURVE := 0.5
 const MIN_LOAD := 0.16
 const LIGHT_HALF_WIDTH := Vector2(1.3, 44.0) # De noche, del roce a fondo
+const BRISTLES_HALF_WIDTH := Vector2(6.0, 40.0) # Lo mismo de un trazo de arco: rozando, unas pocas hebras sueltas; la presión las junta
 const LIGHT_REACH := 1.45 # Lo que sobresale la cinta de luz del cuerpo del trazo. Igual que REACH en stroke_deform.gdshader
 const KEPT_APART := 0.995 # Dos secciones que se cruzarían se quedan justo antes de tocarse. También como en el shader
-# En papel, según el material: carboncillo, acuarela, plumilla, lápiz y gotas.
-const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0)]
+# En papel, según el material: carboncillo, acuarela, plumilla, lápiz, gotas y cerdas.
+const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0), Vector2(5.0, 36.0)]
 const WATERCOLOR := 1 # El único que multiplica
 # Puntas de pincel, en puntos de la spline: corta al entrar y larga al salir. Los trazos
 # cortos las tienen más cortas. Son breves: lo que afina el trazo es la mano.
@@ -46,10 +48,12 @@ const SEAM := 2.4 # px que se solapan los dos brazos: sin ellos asomaría el pap
 const FAR := 1024.0 # px: más lejos no llega ninguna cinta. Igual que en ink.gdshaderinc
 const FAN_STEP := 0.30 # rad entre dos secciones al girar: una esquina o una vuelta atrás quedan redondas
 const FAN_TRAVEL := 0.35 # Del ancho del material, lo que avanza su grano por radián: sin ello haría anillos
-const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0]
+const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0, 6.0]
 const OVERFLOW := 200.0 # px que un campo puede sacar la cinta de su caja
 const BODY := 0.7 # Del medio ancho, lo que está claramente pintado
 const BRUSHED := 0.75 # Y lo que cuenta para un pincel de matices, que es más blando
+const SPOT := 5 # Puntos de la mancha que deja un arco sin mover el lápiz
+const SPOT_SLANT := -0.35 # rad: un poco inclinada, como la mano
 const MIN_PIECE := 3 # Puntos: lo menos que deja la goma
 const SPANS := 32 # En los que se reparte el recorrido para callar lo borrado: un bit cada uno
 const CUT_TIP := 3.0 # Puntos en los que se cierra la cinta junto a un corte
@@ -85,6 +89,10 @@ var medium := 0 ## El material con el que se dibuja en papel
 var pigment := 0 ## Cuál de los 15 de la caja (stroke_palette.gd)
 var nib := Brushes.Nib.NORMAL ## La punta: solo cambia el ancho. Se pone antes de begin() o de remake()
 var is_free := false ## Pintado a mano en una pieza que hace callar a su instrumento a ratos: mientras exista, no calla
+var is_bowed := false ## De arco (bow.gd): una sola voz, que suena lo que dura el gesto. Se pone antes de set_brush()
+var bow := {} ## Su gesto. Vacío mientras se mide
+var bow_slot := -1 ## Su sitio en el motor; -1 = ninguno
+var bow_mask := 0 ## Lo que sabe el motor de lo borrado; 0 = aún no tiene su gesto
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
@@ -123,6 +131,9 @@ var _bounds := Rect2()
 var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
 var _last_pos := Vector2.ZERO
 var _last_pressure := 0.0
+var _peak := 0.0 # Lo más que se ha apretado
+var _held := 0.0 # s que lleva apoyado
+var _spot_shown := -1.0 # La presión de la mancha que se ve; -1 = ninguna
 
 var _light := Node2D.new() # Los dos dibujos de la misma cinta
 var _ink := Node2D.new()
@@ -237,7 +248,7 @@ func start_from_rest() -> void:
 
 ## La herramienta decide el instrumento y el material; el pigmento, el color y sus notas.
 func set_brush(brush: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
-	be_made_of(Brushes.role_of(brush, pigment_id), Brushes.MEDIUM[brush], pigment_id, palette, ink)
+	be_made_of(Brushes.role_of(brush, pigment_id), Brushes.BRISTLES if is_bowed else Brushes.MEDIUM[brush], pigment_id, palette, ink)
 
 
 func be_made_of(role_id: int, medium_id: int, pigment_id: int, palette: PackedColorArray, ink: PackedColorArray) -> void:
@@ -246,6 +257,8 @@ func be_made_of(role_id: int, medium_id: int, pigment_id: int, palette: PackedCo
 	pigment = pigment_id
 	_ink.material = _materials[2 if medium == WATERCOLOR else 1]
 	_ink.set_instance_shader_parameter(&"medium", float(medium))
+	if medium == Brushes.BRISTLES:
+		_light.set_instance_shader_parameter(&"bristles", 1.0)
 	_halo.tell_ink(&"medium", float(medium))
 	wear(palette, ink)
 
@@ -263,10 +276,12 @@ func tone() -> int:
 
 
 ## Qué tramos de su recorrido siguen pintados, uno por bit y en el sentido en que se dibujó. Un tramo calla
-## cuando no queda ni un punto suyo.
+## cuando no queda ni un punto suyo. Los de un trazo de arco son de su duración.
 func mask() -> int:
 	if not _finished or not gone.has(1):
 		return 0xFFFFFFFF
+	if is_bowed:
+		return Bow.mask(bow, gone)
 	var bits := 0
 	var last := points.size() - 1
 	for span in SPANS:
@@ -400,11 +415,13 @@ func extend_to(pos: Vector2, pressure: float) -> void:
 	_last_pos = pos
 	_place([pos])
 	_last_pressure = pressure
+	_peak = maxf(_peak, pressure)
 	if points.size() == 1:
 		pressures[0] = pressure # La pulsación no trae presión real; el movimiento sí
 	var distance := _control.distance_to(pos)
 	if distance < MIN_INPUT_DISTANCE:
 		return
+	_spot_shown = -1.0 # La cinta se rehace encima
 	# Bézier cuadrática entre puntos medios: tangente continua y casi sin retraso.
 	var next := _control.lerp(pos, clampf(distance / STEADY_DISTANCE, 0.4, 1.0))
 	var from := points[-1]
@@ -420,9 +437,13 @@ func extend_to(pos: Vector2, pressure: float) -> void:
 		_ribbon_due = true
 
 
-func finish() -> void:
+## El lápiz se levanta. Con `spot`, un arco que no se ha movido deja su mancha en lugar de ser un roce.
+func finish(spot := false) -> void:
 	_walk_to(_control, _last_pressure)
 	_walk_to(_last_pos, _last_pressure)
+	if spot and not is_long_enough():
+		_lay_spot()
+		bow = Bow.spread_over(bow, points.size() - 1)
 	_ribbon_due = false
 	if pace == Pace.BLIND:
 		_measure(0)
@@ -435,6 +456,52 @@ func finish() -> void:
 		_bounds = _bounds.expand(point)
 	_place(points)
 	gesture = StrokeGesture.measure(points, canvas)
+
+
+## El lápiz sigue apoyado. Un arco suena aunque no se mueva, así que tiene que verse: enseña ya la mancha que va a dejar.
+func hold(delta: float) -> void:
+	_held += delta
+	var shown := snappedf(_peak, 0.04)
+	if not is_bowed or _held < Bow.QUIET_TIME or pace == Pace.BLIND or shown == _spot_shown or is_long_enough():
+		return
+	_spot_shown = shown
+	var real := [points, pressures]
+	_lay_spot()
+	_rebuild()
+	points = real[0]
+	pressures = real[1]
+	_forget_mesh() # Se ve, pero si el lápiz echa a andar la cinta empieza de cero
+
+
+## Una pincelada mínima, centrada en el lápiz, con lo más que se haya apretado.
+func _lay_spot() -> void:
+	var toward := _last_pos - points[0]
+	var way := toward.normalized() if toward.length() > 4.0 else Vector2.from_angle(SPOT_SLANT)
+	var middle := 0.5 * (points[0] + _last_pos)
+	var pressure := _peak if _peak > 0.0 else pressures[0]
+	points = PackedVector2Array()
+	pressures = PackedFloat32Array()
+	for i in SPOT:
+		points.append(middle + SPACING * (i - 0.5 * (SPOT - 1)) * way)
+		pressures.append(pressure)
+	_forget_mesh()
+
+
+func _forget_mesh() -> void:
+	_vertices.clear()
+	_indices.clear()
+	_sections.clear()
+
+
+## Por dónde va el lápiz a lo largo de la cinta, en puntos.
+func reach() -> float:
+	return points.size() - 1 + points[-1].distance_to(_last_pos) / SPACING
+
+
+## Lo que oye un arco con el lápiz en `pos`: su altura en el lienzo, de 0 abajo a 1 arriba, y su paneo. Con copias sigue siendo
+## una sola voz, en el centro.
+func bow_at(pos: Vector2) -> Vector2:
+	return Vector2(clampf(1.0 - pos.y / canvas.y, 0.0, 1.0), _pan_at(pos.x) if copies.size() == 1 else 0.0)
 
 
 func center() -> Vector2:
@@ -688,9 +755,7 @@ func _reshape() -> void:
 	if is_gone():
 		return
 	_widths_due = false # Se miden al rehacer la malla
-	_vertices.clear()
-	_indices.clear()
-	_sections.clear()
+	_forget_mesh()
 	_rebuild()
 
 
@@ -834,6 +899,7 @@ func _measure(first: int, turned := first) -> void:
 	var until_cut := _until_cut() if cut_open else PackedFloat32Array()
 	var ink := INK_HALF_WIDTH[medium]
 	var span := Brushes.NIBS[nib]
+	var light := BRISTLES_HALF_WIDTH if is_bowed else LIGHT_HALF_WIDTH
 	for i in range(first, count):
 		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
 		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
@@ -841,8 +907,8 @@ func _measure(first: int, turned := first) -> void:
 		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
 		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)
 		var width := lerpf(span.x, span.y, minf(pressures[i] / FULL_PRESSURE, 1.0)) * hand * end
-		var tip := 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta
-		_light_widths[i] = maxf(LIGHT_HALF_WIDTH.x * tip + (LIGHT_HALF_WIDTH.y - LIGHT_HALF_WIDTH.x) * width, TIP_HALF_WIDTH)
+		var tip := end if is_bowed else 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta; las cerdas se juntan en ella
+		_light_widths[i] = maxf(light.x * tip + (light.y - light.x) * width, TIP_HALF_WIDTH)
 		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
 		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
 

@@ -7,12 +7,16 @@ extends RefCounted
 ##
 ## Lo que la goma se lleva se calla: cada pincelada dice qué tramos de su recorrido conserva, y la capa toca los
 ## que conserve alguna de ellas.
+##
+## La de los trazos de arco (`is_bowed`) no tiene ancla ni forma: cada uno lleva su gesto, y aquí solo comparten el empuje y
+## los matices.
 
 const LayerModulation := preload("res://scripts/layer_modulation.gd")
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 const ForceField := preload("res://scripts/force_field.gd")
 const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
+const RoleSound := preload("res://scripts/role_sound.gd")
 
 # Lo que suman las pinceladas añadidas a la expresión del grupo.
 const ACCENT := 0.15 # Al unirse una; decae solo
@@ -39,6 +43,7 @@ const CLOSED := 0.004 # Una apertura menor es ninguna: el motor deja de repartir
 
 var id := -1
 var role := 0
+var is_bowed := false ## La que comparten los trazos de arco de su papel
 var strokes: Array[MusicalStroke] = []
 var pan := 0.0 ## [-1, 1]
 var spread := 0.0 ## Cuánto se abre alrededor de `pan`, en [0, 1]: la del trazo que más se abra
@@ -69,8 +74,11 @@ func start_with(stroke: MusicalStroke) -> void:
 
 ## Suena desde el primer instante donde están sus trazos.
 func place() -> void:
-	pan = _center_pan()
+	pan = 0.0
 	spread = 0.0
+	if is_bowed: # Cada trazo tiene su sitio
+		return
+	pan = _center_pan()
 	for stroke in strokes:
 		spread = maxf(spread, stroke.spread)
 
@@ -79,7 +87,8 @@ func place() -> void:
 func join(stroke: MusicalStroke) -> void:
 	strokes.append(stroke)
 	stroke.layer_id = id
-	_accent = ACCENT
+	if not is_bowed:
+		_accent = ACCENT
 
 
 ## Una de sus pinceladas ya tiene forma. Solo cuenta la primera: aunque luego se borre, la
@@ -121,7 +130,7 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 	_presence = lerpf(_presence, MAX_PRESENCE * (1.0 - 1.0 / strokes.size()),
 			1.0 - exp(-delta / PRESENCE_TIME))
 	var follow := 1.0 - exp(-delta / (GROUP_PAN_TIME if strokes.size() > 1 else MusicalStroke.PAN_TIME))
-	pan = lerpf(pan, _center_pan(), follow)
+	pan = 0.0 if is_bowed else lerpf(pan, _center_pan(), follow)
 
 	modulation.opening = 0.0
 	modulation.reverb = 0.0
@@ -131,7 +140,7 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 	modulation.sends = Vector3.ZERO
 	var widest := 0.0
 	for stroke in strokes:
-		widest = maxf(widest, stroke.spread)
+		widest = maxf(widest, 0.0 if is_bowed else stroke.spread)
 		_measure(stroke, fields)
 		modulation.opening = maxf(modulation.opening, _one.opening)
 		modulation.reverb = maxf(modulation.reverb, _one.reverb)
@@ -139,11 +148,12 @@ func update(delta: float, fields: Array[ForceField]) -> void:
 		modulation.tremolo = maxf(modulation.tremolo, _one.tremolo)
 		modulation.wobble = maxf(modulation.wobble, _one.wobble)
 		modulation.sends = modulation.sends.max(stroke.sends) # Un matiz es de la capa: manda el trazo que más lleve
-		modulation.sends.y = maxf(modulation.sends.y, Mirror.echo_of(stroke.copies.size())) # Ni se ve ni se borra
+		if not is_bowed: # Mojaría también a los que no tienen copias
+			modulation.sends.y = maxf(modulation.sends.y, Mirror.echo_of(stroke.copies.size())) # Ni se ve ni se borra
 	spread = lerpf(spread, widest, follow)
 	if widest == 0.0 and spread < CLOSED:
 		spread = 0.0
-	modulation.expression = minf(modulation.expression + _presence + _accent, 1.0)
+	modulation.expression = minf(modulation.expression + (0.0 if is_bowed else _presence + _accent), 1.0)
 
 
 ## Enseña en sus pinceladas lo que toca de verdad: `level` es el del motor. Con la música
@@ -172,9 +182,9 @@ func activity() -> float:
 
 
 func _measure(stroke: MusicalStroke, fields: Array[ForceField]) -> void:
-	_one.opening = stroke.opening
+	_one.opening = 0.0 if is_bowed else stroke.opening # La presión de un arco ya va en su gesto
 	_one.reverb = 0.0
-	_one.expression = stroke.expression
+	_one.expression = RoleSound.BOW_EXPRESSION if is_bowed else stroke.expression
 	_one.tremolo = 0.0
 	_one.wobble = 0.0
 	for field in fields:

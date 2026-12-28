@@ -40,9 +40,10 @@ const Work := preload("res://scripts/work.gd")
 const Notebook := preload("res://ui/notebook.gd")
 const ScorePainter := preload("res://scripts/score_painter.gd")
 const GreatWave := preload("res://scripts/great_wave.gd")
+const Bow := preload("res://scripts/bow.gd")
 
 const GROUPS: Array[String] = ["trazos", "grosor", "capas", "herramientas", "matices", "espejo", "escenas", "biomas", "portada", "gestos", "goma",
-		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "coste"]
+		"fondos", "papel", "paisaje", "grafito", "arranque", "equilibrio", "cinta", "repeticion", "obras", "rehacer", "cuaderno", "pieza", "ola", "ventana", "arco", "coste"]
 const SIZE := Vector2i(1152, 648)
 ## Herramienta y pigmento con los que se toca cada papel: cello, viola, arpa, clarinete y celesta.
 const PICKS := [[0, 0], [1, 6], [3, 7], [2, 8], [3, 14]]
@@ -212,6 +213,18 @@ func _initialize() -> void:
 		if DisplayServer.get_name() != "headless":
 			await _check_window_look()
 			await _check_window_cover()
+	if _runs("arco"):
+		await _check_bow_button()
+		await _check_bow_live()
+		await _check_bow_still()
+		await _check_bow_layers()
+		_check_bow_cadence()
+		await _check_bow_eraser()
+		await _check_bow_history()
+		await _check_bow_tape()
+		await _check_bow_work()
+		if DisplayServer.get_name() != "headless":
+			await _check_bow_look()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -5193,7 +5206,7 @@ func _paint_a_piece() -> void:
 func _look_of(painting: Painting, moving: bool) -> Array:
 	var look := [painting.background.paper, painting.history.size()]
 	for stroke in painting.strokes:
-		look.append([stroke.points, stroke.pressures, stroke.gone, stroke.shades, stroke.grain, stroke.copies, stroke.role, stroke.pigment, stroke.layer_id, stroke.mask(), stroke.nib])
+		look.append([stroke.points, stroke.pressures, stroke.gone, stroke.shades, stroke.grain, stroke.copies, stroke.role, stroke.pigment, stroke.layer_id, stroke.mask(), stroke.nib, stroke.medium, stroke.bow])
 	if painting.drawing != null:
 		look.append([painting.drawing.points, painting.drawing.pressures])
 	for shape in painting.landscape.shapes:
@@ -5580,6 +5593,10 @@ func _asked_of_engine() -> Dictionary:
 	for id: int in _audio.layers:
 		var layer: FakeAudioBridge.Layer = _audio.layers[id]
 		asked[id] = [layer.pattern, layer.register_shift, layer.cycle, layer.tone, layer.voicing, layer.mirror_voice, layer.density, layer.held, layer.mask]
+	if not _audio.bows.is_empty(): # El sitio que ocupe cada uno da igual
+		var bows := _audio.bows.values().map(func(bow: Array) -> String: return str(bow))
+		bows.sort()
+		asked["arcos"] = bows
 	return asked
 
 
@@ -5826,7 +5843,7 @@ func _check_broken_works() -> void:
 func _with_format(bytes: PackedByteArray, format: int) -> PackedByteArray:
 	var head_size := bytes.decode_u64(8 + 4) + WorkFile.HEADER
 	var text := bytes.slice(8 + WorkFile.HEADER, 8 + head_size).get_string_from_utf8()
-	var changed := text.replace('"format":%d' % WorkFile.FORMAT, '"format":%d' % format)
+	var changed := text.replace('"format":%d' % WorkFile.PLAIN, '"format":%d' % format)
 	_check(changed != text, "Un archivo de formato %d" % format)
 	var other := bytes.slice(0, 8)
 	WorkFile._append(other, "HEAD", changed.to_utf8_buffer())
@@ -7100,3 +7117,554 @@ func _check_window_cover() -> void:
 	await _resize_to(SIZE)
 	await _start_blank() # Sin paisaje ni margenes, para las medidas de la GPU que vienen detras
 	await _pick(4)
+
+
+# --- Trazos de arco ------------------------------------------------------------------------
+
+
+func _hold_bow(pigment := 0) -> void:
+	_canvas._brush = Brushes.CHARCOAL
+	_canvas._pigments[Brushes.CHARCOAL] = pigment
+	_canvas._touch = Brushes.Touch.BOW
+	_canvas._show_brush()
+
+
+func _hold_loop() -> void:
+	_canvas._touch = Brushes.Touch.LOOP
+	_canvas._show_brush()
+
+
+## Un arco que dura de verdad `seconds`, por una recta y con el reloj a 120.
+func _rub(from: Vector2, to: Vector2, pressure: float, seconds: float) -> void:
+	_button(from, true)
+	var began := Time.get_ticks_usec()
+	var from_beat := _audio.beat
+	var t := 0.0
+	while t < 1.0:
+		await process_frame
+		t = minf((Time.get_ticks_usec() - began) * 1e-6 / seconds, 1.0)
+		if _audio.playing:
+			_audio.beat = from_beat + 2.0 * seconds * t
+		_motion(from.lerp(to, t), pressure)
+	_button(to, false)
+
+
+func _check_bow_button() -> void:
+	await _start_blank()
+	_hold_loop()
+	var paints: PaintBox = _canvas.get_node("%PaintBox")
+	var drop: IconButton = _ui("PigmentButton")
+	var label: Label = _ui("InstrumentLabel")
+	await _pick(0)
+	await _click(drop)
+	await _seconds(0.4)
+	_check(paints.get_node("%Touches").visible and paints._touch == Brushes.Touch.LOOP and not drop.is_strung, "Con el carbon, la caja enseña los dos toques, con el bucle marcado")
+	var screen := Rect2(Vector2.ZERO, SIZE)
+	_check(range(2).all(func(i: int) -> bool: return screen.encloses(paints.touch_of(i).get_global_rect())) and screen.encloses(paints._panel.get_global_rect())
+			and not paints._panel.get_global_rect().intersects(_ui("Sheet").get_global_rect()), "  dentro de la pantalla y sin tapar la barra")
+	await _click(paints.touch_of(Brushes.Touch.BOW))
+	await _seconds(0.1)
+	_check(paints._touch == Brushes.Touch.BOW and drop.is_strung and label.text.ends_with(" · arco"), "Con el arco, un hilo cruza la gota y la barra lo nombra (%s)" % label.text)
+	_check(_ui("Swatches").get_child(0).get_meta("title", label.text) == label.text and screen.grow_individual(-8, 0, -8, 0).encloses(_ui("Sheet").get_global_rect()), "  y sigue cabiendo (%.0f px)" % _ui("Sheet").size.x)
+	await _shot("arco_caja")
+	await _pick(1)
+	_check(not drop.is_strung and "arco" not in label.text, "Las demas herramientas no lo llevan")
+	await _click(drop)
+	await _seconds(0.3)
+	_check(not paints.get_node("%Touches").visible, "  ni se les ofrece")
+	await _click(drop)
+	_line(Vector2(200, 200), Vector2(700, 220), 0.6)
+	_check(not _painting().strokes[0].is_bowed and _audio.bows.is_empty(), "  ni pintan con el")
+	await _pick(0)
+	_check(drop.is_strung and paints._touch == Brushes.Touch.BOW, "El carbon recuerda el suyo")
+	await _click(_ui("LandButton"))
+	_check(not drop.is_strung and not paints.get_node("%Touches").visible, "En el paisaje no hay toque")
+	await _click(_ui("LandButton"))
+	_check(drop.is_strung, "  y al volver, sigue puesto")
+	_hold_loop()
+
+
+func _check_bow_live() -> void:
+	await _start_blank()
+	_hold_bow(0)
+	_audio.section = 1
+	_audio.section_beat = 5.25
+	var added := _audio.added
+	_button(Vector2(300, 162), true)
+	_check(_audio.added == added + 1 and _audio.hand.size() == 6 and is_equal_approx(_audio.hand[3], 0.75) and _audio.hand[2] == 1, "Un arco frota la cuerda en el mismo evento de apoyar, a su altura y con su color")
+	_check(is_equal_approx(_audio.hand[5], 600.0 / 1152.0 - 1.0), "  y con su paneo")
+	_motion(Vector2(303, 324), 0.42)
+	_check(Vector3(_audio.hand_path[-1][0], _audio.hand_path[-1][1], _audio.hand_path[-1][2]).is_equal_approx(Vector3(0.5, 0.42, 2.0 * 303.0 / 1152.0 - 1.0)), "Cada muestra del lapiz llega tal cual, sin el suavizado del dibujo")
+	_audio.section_beat = 9.0
+	await _rub_on(Vector2(303, 324), Vector2(700, 324), 0.42, 0.5)
+	_check(_audio.hand.is_empty() and _audio.bows.size() == 1, "Al levantarlo, suelta la cuerda y deja su gesto")
+	var bow: Array = _audio.bows.values()[0]
+	var points: PackedFloat32Array = bow[4]
+	_check(bow[1] == 1 and bow[2] == 5.25 and bow[5] == AudioLayer.WHOLE, "  en la seccion y el beat en los que se apoyo")
+	_check(absf(points[-5] - 1.0) < 0.12 and points.size() / 5 in range(14, 20), "  a 30 puntos por segundo, en beats (%d puntos, %.2f beats)" % [points.size() / 5, points[-5]])
+	var stroke: MusicalStroke = _painting().strokes[0]
+	_check(stroke.bow.points == points and _canvas.tape.takes[-1].settings.bow == stroke.bow, "El trazo, su toma y el motor llevan el mismo gesto")
+	var places := range(0, points.size(), 5).map(func(i: int) -> float: return points[i + Bow.PLACE])
+	var sorted := places.duplicate()
+	sorted.sort()
+	_check(places == sorted and absf(places[-1] - (stroke.points.size() - 1)) < 1.5, "  con su sitio en la pincelada (%.1f de %d)" % [places[-1], stroke.points.size() - 1])
+	var layer: FakeAudioBridge.Layer = _audio.layers[stroke.layer_id]
+	await _frames(2)
+	_check(layer.is_bowed and is_equal_approx(layer.cutoff, RoleSound.BOW_CUTOFF) and is_equal_approx(layer.reverb, RoleSound.BOW_REVERB) and is_equal_approx(layer.expression, RoleSound.BOW_EXPRESSION)
+			and layer.gestures == 0, "Su capa suena como se aprobo, sin forma ni motivo")
+
+	# En pausa: el beat no se mueve.
+	_canvas.toggle_playing()
+	_audio.section = 0
+	_audio.section_beat = 3.0
+	for y: float in [200.0, 300.0, 400.0]:
+		await _rub(Vector2(400, y), Vector2(520, y), 0.6, 0.12)
+	_check(_audio.bows.size() == 4 and _audio.bows.values().slice(1).all(func(each: Array) -> bool: return each[1] == 0 and each[2] == 3.0), "Los que se pintan en la misma pausa comparten beat: un acorde nota a nota")
+	_canvas.toggle_playing()
+	_audio.section_beat = -1.0
+
+	# Con «Al tocar» apagado espera a levantarlo.
+	var lowered := _audio.lowered
+	_canvas._sound_on_touch = false
+	await _rub(Vector2(600, 200), Vector2(720, 200), 0.6, 0.1)
+	_canvas._sound_on_touch = true
+	_check(_audio.lowered == lowered and _audio.bows.size() == 5, "Con «Al tocar» apagado no suena bajo el lapiz, pero deja su gesto")
+
+	# Simetría: cuatro dibujos, una voz en el centro.
+	_canvas._fold = 4
+	await _rub(Vector2(900, 200), Vector2(1000, 200), 0.6, 0.1)
+	_canvas._fold = 1
+	await _frames(2)
+	var last: Array = _audio.bows.values()[-1]
+	_check(_painting().strokes[-1].copies.size() == 4 and _audio.bows.size() == 6 and is_equal_approx(last[4][3], 0.0) and layer.spread == 0.0 and layer.sends == Vector3.ZERO, "Con simetria se dibujan las copias, pero es una sola voz en el centro")
+	_check(_audio.layers.size() == 1, "Todos en la misma capa")
+
+	# El primero de todos pone la música en marcha y suena ya.
+	_canvas.clear()
+	_audio.beat = 0.0
+	_canvas._hold_music()
+	_button(Vector2(300, 300), true)
+	_check(_audio.playing and not _audio.hand.is_empty() and _audio.bows.is_empty(), "El primer trazo pone la musica en marcha y frota sin esperar al reloj")
+	_button(Vector2(300, 300), false)
+	_check(_audio.layers.is_empty() and _audio.hand.is_empty() and not _audio.playing and _painting().bows.count(null) == 64, "  y si era un roce, todo vuelve a la espera, con su sitio libre")
+	_canvas.toggle_playing()
+	_hold_loop()
+
+
+## Sigue con el lápiz ya apoyado.
+func _rub_on(from: Vector2, to: Vector2, pressure: float, seconds: float) -> void:
+	var began := Time.get_ticks_usec()
+	var t := 0.0
+	while t < 1.0:
+		await process_frame
+		t = minf((Time.get_ticks_usec() - began) * 1e-6 / seconds, 1.0)
+		_motion(from.lerp(to, t), pressure)
+	_button(to, false)
+
+
+func _check_bow_still() -> void:
+	await _start_blank()
+	_hold_bow(6)
+	_button(Vector2(500, 300), true)
+	_motion(Vector2(500, 300), 0.3)
+	await _seconds(0.1)
+	_button(Vector2(500, 300), false)
+	_check(_painting().strokes.is_empty() and _canvas.tape.is_empty() and _audio.layers.is_empty(), "Un toque breve y quieto sigue siendo un roce")
+
+	_button(Vector2(500, 300), true)
+	_motion(Vector2(500, 300), 0.3)
+	await _seconds(0.5)
+	var drawing := _painting().drawing
+	_check(drawing != null and drawing._mesh.get_surface_count() == 1 and drawing.points.size() == 1, "Con el lapiz quieto, la mancha ya se ve")
+	_motion(Vector2(500, 300), 0.8) # Solo cambia la presión
+	await _seconds(0.5)
+	_button(Vector2(500, 300), false)
+	_check(_painting().strokes.size() == 1 and _audio.bows.size() == 1, "Un toque quieto de un segundo cuenta como trazo")
+	if _painting().strokes.is_empty():
+		return
+	var stroke := _painting().strokes[0]
+	var points: PackedFloat32Array = _audio.bows.values()[0][4]
+	_check(stroke.points.size() == MusicalStroke.SPOT and absf(stroke.pressures[2] - 0.8) < 0.01 and stroke.center().distance_to(Vector2(500, 300)) < 1.0, "  y deja una mancha corta donde se apoyo, con lo mas que se apreto")
+	var early := points[5 * 9 + 2]
+	var late := points[5 * 22 + 2]
+	_check(points.size() / 5 in range(28, 36) and absf(early - 0.3) < 0.01 and absf(late - 0.8) < 0.01, "  con su presion a cada momento (%d puntos: %.2f y %.2f)" % [points.size() / 5, early, late])
+	var take: Tape.Take = _canvas.tape.takes[-1]
+	var widest := 0.0
+	for i in range(1, take.times.size()):
+		widest = maxf(widest, take.times[i] - take.times[i - 1])
+	_check(take.times.size() > 20 and widest < 0.25, "La cinta sigue apuntando con el lapiz quieto (%d muestras, %.2f beats entre dos)" % [take.times.size(), widest])
+	_check(is_zero_approx(points[Bow.PLACE]) and is_equal_approx(points[-1], MusicalStroke.SPOT - 1), "La mancha entera es del gesto")
+
+	# La goma, por mitades.
+	await _click(_ui("EraseButton"))
+	_press_at(stroke.points[4], 0.01)
+	var mask: int = _audio.bows.values()[0][5] if not _audio.bows.is_empty() else 0
+	_check(_painting().strokes.is_empty() and _audio.layers.is_empty() or mask > 0 and mask < AudioLayer.WHOLE, "Borrarla no deja nunca una capa sin nada que tocar")
+	await _click(_ui("EraseButton"))
+
+	# Se mueve menos de lo que mide un trazo, pero suena.
+	_canvas.clear()
+	_button(Vector2(500, 300), true)
+	for i in 6:
+		_motion(Vector2(500 + 2 * i, 300), 0.5)
+		await _seconds(0.08)
+	_button(Vector2(510, 300), false)
+	_check(_painting().strokes.size() == 1 and _painting().strokes[0].points.size() == MusicalStroke.SPOT, "Apenas moverse da la misma mancha")
+	_hold_loop()
+
+
+func _check_bow_layers() -> void:
+	await _start_blank()
+	for i in 3: # Las tres del cello, lejos una de otra
+		_canvas._brush = Brushes.CHARCOAL
+		_hold_loop()
+		_line(Vector2(80 + 420 * i, 150), Vector2(160 + 420 * i, 160), 0.6)
+	_hold_bow()
+	_line(Vector2(300, 300), Vector2(500, 300), 0.6)
+	_check(_audio.layers.size() == 4 and _painting().pool.layers.filter(func(layer: AudioLayer) -> bool: return layer.is_bowed).size() == 1, "La capa de los arcos va aparte de las tres del cello")
+	_hold_loop()
+	_line(Vector2(310, 310), Vector2(500, 330), 0.6)
+	_check(not _painting().strokes[-1].is_bowed and not _painting().pool.by_id(_painting().strokes[-1].layer_id).is_bowed, "  y un bucle encima de un arco no se une a ella")
+	_canvas.clear()
+
+	# Sin sitio: 8 capas de tres instrumentos y dos por estrenar, que tienen la suya reservada; caben dos más.
+	for role: int in [0, 1, 3]:
+		_hold(role)
+		_hold_loop()
+		for x: float in [80.0, 500.0, 920.0]:
+			_line(Vector2(x, 80 + 120 * role), Vector2(x + 80, 90 + 120 * role), 0.6)
+	var busy := _audio.layers.size()
+	_hold_bow()
+	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
+	var with_bow := _audio.layers.size()
+	for role: int in [2, 4]:
+		_hold(role)
+		_line(Vector2(300, 60), Vector2(400, 60), 0.6)
+	_check(busy == 9 and with_bow == 10 and _audio.layers.size() == 12, "El arco cabe sin quitar su ranura al arpa ni a la celesta (%d, %d y %d)" % [busy, with_bow, _audio.layers.size()])
+	_canvas.undo()
+	_canvas.undo()
+	_canvas.undo()
+	for x: float in [300.0]:
+		_hold(2)
+		_line(Vector2(x, 60), Vector2(x + 80, 60), 0.6)
+		_line(Vector2(x + 500, 60), Vector2(x + 580, 60), 0.6)
+	_check(_audio.layers.size() == 11, "Con once capas y la celesta por estrenar")
+	_hold_bow()
+	var takes: int = _canvas.tape.takes.size()
+	var strokes := _painting().strokes.size()
+	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
+	_check(_audio.layers.size() == 11 and _painting().strokes.size() == strokes and _canvas.tape.takes.size() == takes and _ui("CountLabel").modulate != Color.WHITE, "  un arco no entra, y parpadea el contador")
+	_canvas.clear()
+
+	# Los 64 sitios.
+	for i in 64:
+		_line(Vector2(100 + 10 * i, 100 + 7 * i), Vector2(140 + 10 * i, 100 + 7 * i), 0.6, 6)
+	_check(_audio.bows.size() == 64 and _audio.layers.size() == 1, "Caben 64 arcos en una capa")
+	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
+	_check(_audio.bows.size() == 64 and _painting().strokes.size() == 64, "  y uno mas no entra")
+	_hold_loop()
+	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
+	_check(_painting().strokes.size() == 65, "  aunque un bucle si")
+	_canvas.undo()
+	_canvas.undo()
+	_hold_bow()
+	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
+	_check(_audio.bows.size() == 64, "Deshacer uno deja su sitio")
+	_canvas.wipe()
+	_check(_audio.layers.is_empty() and _audio.bows.is_empty(), "La papelera se los lleva todos")
+	_canvas.undo()
+	_check(_audio.bows.size() == 64 and _painting().bows.count(null) == 0, "  y Deshacer los devuelve")
+	_canvas.clear()
+	_check(_painting().bows.count(null) == 64, "Empezar de cero libera los sitios")
+
+	# En una pieza con partitura y tramos.
+	_canvas._cued = PackedInt32Array([0])
+	_line(Vector2(300, 530), Vector2(500, 530), 0.6)
+	_check(not _painting().strokes[0].is_free and _audio.freed.is_empty(), "Un arco no suelta a su instrumento de los tramos de la pieza")
+	_canvas._cued = PackedInt32Array()
+	_canvas.clear()
+	_hold_loop()
+
+
+## El mismo gesto, con pantallas de 60, 144 y 240 Hz.
+func _check_bow_cadence() -> void:
+	var takes := []
+	for rate: int in [60, 144, 240]:
+		var stage := SubViewport.new()
+		stage.size = SIZE
+		stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		var painting: Painting = load("res://scenes/painting.tscn").instantiate()
+		var bridge := FakeAudioBridge.new()
+		stage.add_child(bridge)
+		painting.audio = bridge
+		root.add_child(stage)
+		stage.add_child(painting)
+		painting.home = _brasas()
+		var pen := func(t: float) -> Vector2: return Vector2(200.0 + 300.0 * t, 300.0 + 100.0 * sin(3.0 * t))
+		var press := func(t: float) -> float: return 0.5 + 0.4 * sin(5.0 * t)
+		painting.begin_stroke(0, 0, Brushes.Nib.NORMAL, 1, pen.call(0.0), press.call(0.0), 0.5, 0.5 * Vector2(SIZE), false, Brushes.Touch.BOW)
+		painting.sound_drawing()
+		for i in range(1, 2 * rate + 1):
+			painting.advance(1.0 / rate)
+			painting.extend_to(pen.call(float(i) / rate), press.call(float(i) / rate))
+		painting.finish_drawing()
+		takes.append(painting.strokes[0].bow.points)
+		_check(bridge.errors == 0, "A %d Hz, %d puntos" % [rate, takes[-1].size() / 5])
+		stage.free()
+	var worst := 0.0
+	for take: PackedFloat32Array in takes:
+		if take.size() != takes[0].size():
+			worst = INF
+			break
+		for i in take.size():
+			if i % 5 != Bow.PLACE: # El sitio va con la cinta, que se suaviza muestra a muestra
+				worst = maxf(worst, absf(take[i] - takes[0][i]))
+	_check(takes[0].size() == 5 * 61 and worst < 0.01, "El mismo gesto da los mismos puntos con cualquier pantalla (%.4f)" % worst)
+
+
+func _check_bow_eraser() -> void:
+	await _start_blank()
+	_hold_bow()
+	# La mitad del tiempo en el primer cuarto del recorrido: los tramos van por tiempo.
+	_button(Vector2(200, 300), true)
+	var began := Time.get_ticks_usec()
+	var t := 0.0
+	while t < 1.0:
+		await process_frame
+		t = minf((Time.get_ticks_usec() - began) * 1e-6 / 1.2, 1.0)
+		_motion(Vector2(200.0 + 800.0 * (0.5 * t if t < 0.5 else 0.25 + 1.5 * (t - 0.5)), 300.0), 0.6)
+	_button(Vector2(1000, 300), false)
+	_line(Vector2(200, 500), Vector2(900, 500), 0.6)
+	var stroke := _painting().strokes[0]
+	var slot := stroke.bow_slot
+	var set_before: Array = _audio.bows[slot].duplicate()
+	await _click(_ui("EraseButton"))
+	_line(Vector2(380, 300), Vector2(150, 300), 0.3, 12)
+	await _frames(2)
+	var mask: int = _audio.bows[slot][5]
+	var silent := 0
+	for i in 32:
+		silent += int(not mask & (1 << i))
+	_check(mask == stroke.mask() and not mask & 1 and mask & (1 << 31) and silent in range(12, 18), "Borrar el principio calla los instantes en los que el lapiz paso por ahi (%d de 32 tramos)" % silent)
+	_check(_audio.bows[slot].slice(0, 5) == set_before.slice(0, 5) and _audio.bow_masks > 0 and _audio.layers.values()[0].masks == 0, "  solo con su mascara, sin volver a mandar el gesto")
+	_check(_audio.bows.values()[1][5] == AudioLayer.WHOLE, "  y el otro arco sigue entero")
+	_canvas.undo()
+	_check(_audio.bows[slot][5] == AudioLayer.WHOLE and stroke.mask() == AudioLayer.WHOLE, "Deshacer se lo devuelve")
+	_canvas.redo()
+	_check(_audio.bows[slot][5] == mask, "  y Rehacer lo vuelve a callar")
+	_line(Vector2(1050, 300), Vector2(150, 300), 0.9, 60)
+	_check(_painting().strokes.size() == 1 and not _audio.bows.has(slot) and _audio.layers.size() == 1 and _painting().bows[slot] == null, "Borrado entero, su sitio queda libre y la capa sigue con el otro")
+	_line(Vector2(950, 500), Vector2(150, 500), 0.9, 60)
+	_check(_audio.layers.is_empty() and _audio.bows.is_empty(), "  y con el ultimo se apaga")
+	_canvas.undo()
+	_canvas.undo()
+	_check(_painting().strokes.size() == 2 and _audio.bows.size() == 2, "Deshacer los trae de vuelta, cada uno con su gesto")
+	await _click(_ui("EraseButton"))
+
+	# Los matices son de la capa.
+	_canvas._set_shades(true)
+	_line(Vector2(300, 500), Vector2(800, 500), 0.8, 40)
+	_canvas._set_shades(false)
+	await _frames(2)
+	_check(_audio.layers.values()[0].sends.x > 0.3, "El Agua de un arco moja la capa entera (%.2f)" % _audio.layers.values()[0].sends.x)
+	_canvas._show_brush()
+	_hold_loop()
+
+
+## Una pieza con arcos: en marcha, quietos, cortados y borrados.
+func _paint_bows() -> void:
+	_hold_bow(0)
+	await _rub(Vector2(200, 500), Vector2(700, 460), 0.7, 0.5)
+	_audio.beat += 2.0
+	_hold_bow(11)
+	await _rub(Vector2(500, 200), Vector2(503, 200), 0.6, 0.4) # Quieto
+	_hold_loop()
+	_canvas._pigments[0] = 0
+	_line(Vector2(150, 550), Vector2(900, 540), 0.6)
+	_hold_bow(5)
+	_canvas._fold = 2
+	await _rub(Vector2(700, 100), Vector2(900, 150), 0.5, 0.3)
+	_canvas._fold = 1
+	_audio.beat += 1.5
+	await _frames(1)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(400, 420), Vector2(400, 540), 0.4, 12)
+	_line(Vector2(460, 200), Vector2(550, 200), 0.95, 12) # Entero, el quieto
+	await _click(_ui("EraseButton"))
+	_canvas._set_shades(true)
+	_line(Vector2(500, 480), Vector2(680, 465), 0.8, 20)
+	_canvas._set_shades(false)
+	_hold_bow(2)
+	await _rub(Vector2(300, 300), Vector2(600, 260), 0.9, 0.3)
+	_audio.beat += 1.0
+	await _frames(3)
+	_hold_loop()
+
+
+func _check_bow_history() -> void:
+	await _start_blank()
+	_audio.beat = 0.0
+	await _paint_bows()
+	_check(_painting().strokes.size() == 4 and _audio.bows.size() == 3 and _painting().history.size() == 8, "Una pieza con cuatro arcos, uno borrado, y un bucle (%d y %d)" % [_audio.bows.size(), _painting().history.size()])
+	await _down_and_up("Los arcos")
+	_canvas.wipe()
+	await _down_and_up("Con la papelera")
+
+
+func _check_bow_tape() -> void:
+	await _start_blank()
+	_audio.beat = 0.0
+	await _frames(2)
+	await _paint_bows()
+	_hold_bow(0) # Uno quieto de más de un compás no es un rato muerto
+	_button(Vector2(900, 400), true)
+	_motion(Vector2(900, 400), 0.5)
+	for i in 60:
+		_audio.beat += 0.1
+		await _frames(1)
+		await _seconds(0.012)
+	_button(Vector2(900, 400), false)
+	_audio.beat += 40.0 # Este sí
+	await _frames(2)
+	_line(Vector2(900, 300), Vector2(1000, 300), 0.5)
+	_hold_loop()
+	var long: Tape.Take = _canvas.tape.takes.filter(func(take: Tape.Take) -> bool: return take.kind == Tape.Kind.STROKE)[-2]
+	var made := _look_of(_painting(), false)
+	var reel: Reel = _canvas.tape.reel({0: 64.0})
+	var again: Tape.Take = reel.takes.filter(func(take: Tape.Take) -> bool: return take.kind == Tape.Kind.STROKE)[-2]
+	_check(long.end - long.start > 5.9 and is_equal_approx(again.end - again.start, long.end - long.start), "Un arco quieto de seis beats dura lo mismo en la repeticion (%.2f)" % (again.end - again.start))
+	var first := _replay(reel)
+	var second := _replay(_canvas.tape.reel({0: 64.0}))
+	_check(_same_look(made, first[-1]), "Repetida, la pieza con arcos es la misma, con los mismos gestos")
+	_check(first == second, "  y siempre igual, en todo momento")
+	_check(again.settings.bow == long.settings.bow, "El gesto no se vuelve a medir")
+
+	# «Volver a ver», con sus dos pasadas a la vez.
+	await _click(_ui("ReplayButton"))
+	var replay := _replayer()
+	await _wait_until(func() -> bool: return replay.is_ready, 12.0)
+	_check(replay.is_ready and not replay.has_diverged and replay._score.errors == 0 and replay._score.lowered == 5 and replay._score.bows.size() == 5, "Volver a ver escribe los arcos en su partitura (%d a mano, %d en su beat)" % [replay._score.lowered, replay._score.bows.size()])
+	_key(KEY_ESCAPE, true)
+	_key(KEY_ESCAPE, false)
+	await _wait_until(func() -> bool: return not replay.is_open, 3.0)
+	_check(not replay.is_open and _same_look(made, _look_of(_painting(), false)), "  y al salir, el lienzo sigue igual")
+
+	# Empujar.
+	await _start_blank()
+	_hold_bow()
+	_line(Vector2(300, 300), Vector2(800, 300), 0.6)
+	_hold_loop()
+	var layer: FakeAudioBridge.Layer = _audio.layers.values()[0]
+	await _frames(2)
+	var rest := [layer.cutoff, layer.reverb]
+	await _click(_ui("ModeButton"))
+	_button(Vector2(500, 300), true)
+	for i in 20:
+		_motion(Vector2(500, 300 - 3 * i), 0.8)
+		await _seconds(0.015)
+	_check(layer.cutoff > rest[0] and layer.reverb > rest[1], "Empujar un arco abre su filtro y su sala (%.2f y %.2f)" % [layer.cutoff - rest[0], layer.reverb - rest[1]])
+	_button(Vector2(500, 240), false)
+	await _click(_ui("ModeButton"))
+
+
+func _check_bow_work() -> void:
+	await _start_blank()
+	_keeper().folder = _works()
+	_keeper().turn_over()
+	_audio.beat = 0.0
+	await _frames(2)
+	await _paint_bows()
+	var made := _final_look()
+	var asked := _asked_of_engine()
+	_keeper().flush(true)
+	var path := _works().path_join(_files()[0])
+	var file := WorkFile.read(path) as WorkFile
+	_check(file != null and file.head.format == 3 and file.state.strokes.filter(func(data: Dictionary) -> bool: return data.has("bow")).size() == 3, "Una obra con arcos se guarda en formato 3")
+	_canvas.wipe()
+	_check(_canvas.open_work(path) and _same_look(made, _final_look()), "Se abre igual, dato a dato")
+	_check(_asked_of_engine() == asked, "  y el motor recibe los mismos gestos (%d)" % asked.get("arcos", []).size())
+	await _frames(20)
+	_check(_painting().strokes.all(func(stroke: MusicalStroke) -> bool: return stroke._mesh.get_surface_count() == 1), "  y se dibujan")
+	var replayed: Array = _replay(_canvas.tape.reel({0: 64.0}))[-1]
+	replayed[1] = 0
+	_check(_same_look(made, replayed), "Su cinta la repite")
+	_hold_bow()
+	_line(Vector2(300, 100), Vector2(500, 100), 0.6)
+	_check(_audio.bows.size() == 4 and _audio.layers.size() == asked.size() - 1, "Un arco nuevo entra en la capa que ya habia")
+
+	# Borrados todos, su cinta aún los lleva; deshechos, ya no.
+	await _start_blank()
+	_keeper().turn_over()
+	_line(Vector2(300, 100), Vector2(500, 100), 0.6)
+	_hold_loop()
+	_line(Vector2(300, 500), Vector2(700, 500), 0.6)
+	await _click(_ui("EraseButton"))
+	_line(Vector2(250, 100), Vector2(550, 100), 0.95, 20)
+	await _click(_ui("EraseButton"))
+	var capture := func() -> int:
+			var work: WorkFile = Work.capture(_painting(), _canvas.tape, _audio, _canvas._biomes, _canvas._scene, _balance().levels)
+			work.to_bytes()
+			return work.head.format
+	_check(_painting().strokes.size() == 1 and capture.call() == 3, "Con los arcos borrados sigue en formato 3: su cinta los lleva")
+	_canvas.undo()
+	_canvas.undo()
+	_canvas.undo()
+	_line(Vector2(300, 500), Vector2(700, 500), 0.6)
+	_check(capture.call() == 2, "  y sin ninguno, en el 2")
+	_keeper().folder = ""
+	_remove_works()
+	await _start_blank()
+
+
+## Con ventana: las cerdas, de noche y en papel. Se ven hebras, la presión las junta y la música no las borra.
+func _check_bow_look() -> void:
+	await _start_blank()
+	for paper: int in [Papers.HILLS, Papers.REEF]:
+		var night: bool = Papers.at(paper).night
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_canvas._playing = false
+		_audio.playing = false
+		await _seconds(0.5)
+		var before := _screen()
+		_hold_bow(6)
+		_line(Vector2(150, 150), Vector2(1000, 150), 0.12, 60)
+		_line(Vector2(150, 260), Vector2(1000, 260), 0.45, 60)
+		_line(Vector2(150, 390), Vector2(1000, 390), 0.95, 60)
+		_button(Vector2(150, 520), true)
+		for i in range(1, 101): # De nada a todo, con una vuelta cerrada
+			var t := i / 100.0
+			_motion(Vector2(150, 520) + Vector2(750 * t, 0) + 50.0 * Vector2(sin(TAU * 2.0 * t), cos(TAU * 2.0 * t) - 1.0), t)
+		_button(Vector2(900, 520), false)
+		_button(Vector2(1060, 520), true)
+		_motion(Vector2(1060, 520), 0.8)
+		await _seconds(0.6)
+		_button(Vector2(1060, 520), false)
+		await _seconds(2.5)
+		await _shot("arco_noche" if night else "arco_papel")
+		var after := _screen()
+		var strands := []
+		var cover := []
+		for y: int in [150, 260, 390]:
+			var crossings := 0
+			var covered := 0.0
+			for x in range(400, 700, 20):
+				var profile := PackedFloat32Array()
+				for dy in range(-46, 47):
+					var a := before.get_pixel(x, y + dy)
+					var b := after.get_pixel(x, y + dy)
+					profile.append(absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b))
+				for i in range(1, profile.size() - 1):
+					crossings += int(profile[i] > 0.12 and profile[i] >= profile[i - 1] and profile[i] > profile[i + 1])
+					covered += profile[i]
+			strands.append(crossings / 15.0)
+			cover.append(covered / 15.0)
+		_check(strands[0] >= 1.5 and strands[1] > strands[0] and strands[2] > strands[1] and strands[2] > 8.0, "%s: hebras a lo ancho, mas cuanto mas se aprieta (%.1f, %.1f y %.1f)" % ["De noche" if night else "En papel", strands[0], strands[1], strands[2]])
+		_check(cover[1] > 1.5 * cover[0] and cover[2] > 1.5 * cover[1], "  y mas juntas (%.1f, %.1f y %.1f)" % cover)
+		_canvas._playing = true
+		_audio.playing = true
+		_canvas.clear()
+		await _seconds(0.4)
+	_hold_loop()
+	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
+	await _start_blank()

@@ -51,6 +51,7 @@ var tape := Tape.new() ## Lo que se ha hecho en este lienzo
 var _brush := Brushes.CHARCOAL
 var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El que recuerda cada herramienta
 var _nibs: Array[Brushes.Nib] = [Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL, Brushes.Nib.NORMAL] # Y su punta
+var _touch := Brushes.Touch.LOOP # Y el toque de la que puede tocar con arco
 var _on_land := false # Se pinta el paisaje y no la música
 var _tool := LandShape.Tool.BLOT
 var _land_pigments: Array[int] = LandShape.NATURAL_COLOR.duplicate() # El que recuerda cada una
@@ -71,6 +72,7 @@ var _right_held := false
 var _right_tip := false # El lápiz dibuja con su botón lateral apretado
 var _shown_mode := Mode.PAINT
 var _shade_pressure := 0.0
+var _bow_pressure := 0.0 # La última que conoce el arco en curso
 var _was_down := false
 
 var _exporting := "" # El archivo que se está guardando
@@ -123,6 +125,7 @@ func _ready() -> void:
 	_paints.toggled.connect(_toolbar.show_paints_open)
 	_paints.pigment_chosen.connect(_on_pigment_chosen)
 	_paints.nib_chosen.connect(_on_nib_chosen)
+	_paints.touch_chosen.connect(_on_touch_chosen)
 	_toolbar.mode_pressed.connect(func() -> void:
 			_set_mode(Mode.DEFORM if _mode == Mode.PAINT else Mode.PAINT))
 	_toolbar.shades_pressed.connect(func() -> void: _set_shades(not _on_shades))
@@ -213,6 +216,9 @@ func _process(delta: float) -> void:
 	var pen := _stylus.current
 	_painting.playing = _playing
 	_painting.levels = _balance.levels
+	if _painting.drawing != null and _painting.drawing.is_bowed and pen.is_down and pen.pressure != _bow_pressure: # Con el ratón cambia sin avisar
+		_bow_pressure = pen.pressure
+		_painting.extend_to(_painting.from_window(pen.pos), pen.pressure)
 	_painting.push(pen.is_down and is_deforming(), _painting.from_window(pen.pos), pen.pressure, pen.velocity.length() / _painting.zoom)
 	_painting.advance(delta)
 	_update_scene(delta)
@@ -618,13 +624,20 @@ func _on_nib_chosen(nib: Brushes.Nib) -> void:
 	_back_to_paint()
 
 
+func _on_touch_chosen(touch: Brushes.Touch) -> void:
+	_touch = touch
+	_show_brush()
+	_back_to_paint()
+
+
 func _show_brush() -> void:
 	var nib := (_graphite_nib if _tool == LandShape.Tool.GRAPHITE else -1) if _on_land else _nibs[_brush]
 	if _on_land:
 		_toolbar.show_tool(_tool, _land_pigments[_tool], nib)
 	else:
-		_toolbar.show_brush(_brush, _pigments, _nibs[_brush])
+		_toolbar.show_brush(_brush, _pigments, _nibs[_brush], _touch)
 	_paints.show_nib(nib)
+	_paints.show_touch(-1 if _on_land or not Brushes.can_bow(_brush) else _touch)
 	_paints.show_pigment(_land_pigments[_tool] if _on_land else _pigments[_brush])
 
 
@@ -706,13 +719,16 @@ func _on_stylus_sampled(sample: StylusInput.Sample) -> void:
 		_painting.begin_erase(pos, _eraser_cursor.radius, _on_land)
 	elif not _painting.is_drawing():
 		if began and _active_mode() == Mode.PAINT:
+			var touch := _touch if Brushes.can_bow(_brush) else Brushes.Touch.LOOP
+			_bow_pressure = sample.pressure
 			if not (_painting.begin_shape(_tool, _land_pigments[_tool], _graphite_nib, _fold, pos, sample.pressure) if _on_land
 					else _painting.begin_stroke(_brush, _pigments[_brush], _nibs[_brush], _fold, pos, sample.pressure, randf(),
-							0.5 * _painting.canvas, Brushes.role_of(_brush, _pigments[_brush]) in _cued)):
+							0.5 * _painting.canvas, touch == Brushes.Touch.LOOP and Brushes.role_of(_brush, _pigments[_brush]) in _cued, touch)):
 				_toolbar.flash_count()
 			elif not _on_land:
 				_sound_first_touch()
 	elif sample.is_down:
+		_bow_pressure = sample.pressure
 		_painting.extend_to(pos, sample.pressure)
 	else:
 		_finish_drawing()

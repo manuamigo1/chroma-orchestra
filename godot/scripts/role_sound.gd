@@ -13,7 +13,12 @@ const REVERB_GAIN: Array[float] = [1.0, 1.0, 1.3, 1.0, 1.3]
 const TREMOLO_GAIN: Array[float] = [1.0, 1.0, 1.25, 1.0, 1.25]
 const WOBBLE_GAIN: Array[float] = [1.0, 1.0, 1.1, 1.0, 1.1]
 
+## Un trazo de arco en reposo: así se aprobó su timbre (test_slice19a_arco.wav). Lo demás lo pone la presión de cada uno.
+const BOW_CUTOFF := 0.85
+const BOW_REVERB := 0.32
+const BOW_EXPRESSION := 0.7
+
 
 ## `opening` en [0, 1]: 0 = reposo, 1 = tope.
-static func cutoff_at(role: int, opening: float) -> float:
-	return lerpf(REST_CUTOFF[role], TOP_CUTOFF[role], clampf(opening, 0.0, 1.0))
+static func cutoff_at(role: int, opening: float, is_bowed := false) -> float:
+	return lerpf(BOW_CUTOFF if is_bowed else REST_CUTOFF[role], TOP_CUTOFF[role], clampf(opening, 0.0, 1.0))

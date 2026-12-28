@@ -22,6 +22,7 @@ class Layer:
 	var density := 0.5
 	var held := false
 	var gestures := 0 # Veces que ha recibido uno
+	var is_bowed := false # De trazos de arco: ni forma, ni máscara, ni toques
 
 var layers := {} # layer_id -> Layer
 var added := 0
@@ -208,20 +209,88 @@ func add_stroke(id: int, pattern: int, pan: float) -> bool:
 	return true
 
 
+## Los trazos de arco: sitio -> [capa, sección, beat, color, puntos, tramos]. `hand` es el lápiz en vivo: [sitio, capa, color,
+## altura, presión, paneo], o vacía; y `hand_path`, por dónde ha pasado cada vez.
+var bows := {}
+var hand := []
+var hand_path := []
+var lowered := 0
+var bow_masks := 0 # Veces que ha cambiado una
+var section_beat := -1.0 ## Lo que lleva la sección, según el test; si no, sale del reloj
+
+
+func get_section_place() -> Dictionary:
+	return {"section": section, "beat": section_beat if section_beat >= 0.0 else fposmod(beat, 32.0)}
+
+
+func _is_bow_layer(id: int) -> bool:
+	return layers.has(id) and layers[id].is_bowed
+
+
+func add_bow_layer(id: int, role: int) -> bool:
+	if role != 0 or not add_stroke(id, role, 0.0):
+		errors += int(role != 0)
+		return false
+	layers[id].is_bowed = true
+	return true
+
+
+func lower_bow(slot: int, id: int, tone: int, height: float, pressure: float, pan: float) -> void:
+	errors += int(slot not in range(64) or not _is_bow_layer(id) or not hand.is_empty() or bows.has(slot) or tone not in [1, 2, 3])
+	hand = [slot, id, tone, height, pressure, pan]
+	hand_path = [[height, pressure, pan]]
+	lowered += 1
+
+
+func move_bow(height: float, pressure: float, pan: float) -> void:
+	errors += int(hand.is_empty() or height < 0.0 or height > 1.0 or pressure < 0.0 or pressure > 1.0 or absf(pan) > 1.0)
+	hand_path.append([height, pressure, pan])
+
+
+func lift_bow() -> void:
+	errors += int(hand.is_empty())
+	hand = []
+
+
+func set_bow(slot: int, id: int, in_section: int, at: float, tone: int, points: PackedFloat32Array, mask := 0xFFFFFFFF) -> bool:
+	var count := points.size() / 5
+	if (slot not in range(64) or not _is_bow_layer(id) or not hand.is_empty() or at < 0.0 or tone not in [1, 2, 3] or mask <= 0 or mask > 0xFFFFFFFF
+			or points.size() % 5 != 0 or count < 2 or count > 128 or points[5 * (count - 1)] <= 0.0):
+		errors += 1
+		return false
+	bows[slot] = [id, in_section, at, tone, points, mask]
+	return true
+
+
+func set_bow_mask(slot: int, mask: int) -> void:
+	if not bows.has(slot) or mask <= 0 or mask > 0xFFFFFFFF:
+		errors += 1
+		return
+	bows[slot][5] = mask
+	bow_masks += 1
+
+
+func clear_bow(slot: int) -> void:
+	errors += int(not bows.erase(slot))
+
+
 func remove_stroke(id: int) -> void:
 	if not layers.erase(id):
 		errors += 1
+	for slot: int in bows.keys():
+		if bows[slot][0] == id:
+			bows.erase(slot)
 	removed += 1
 
 
 func touch_layer(id: int) -> void:
-	if not layers.has(id):
+	if not layers.has(id) or _is_bow_layer(id):
 		errors += 1
 	touched += 1
 
 
 func set_layer_gesture(id: int, register_shift: int, density: float, held := false, cycle := 0.0, tone := 0, voicing := 0, mirror_voice := false) -> void:
-	if (not layers.has(id) or absi(register_shift) > 7 or cycle not in [0.0, 1.0, 2.0, 4.0, 8.0]
+	if (not layers.has(id) or _is_bow_layer(id) or absi(register_shift) > 7 or cycle not in [0.0, 1.0, 2.0, 4.0, 8.0]
 			or density < 0.0 or density > 1.0 or tone not in range(4) or voicing not in range(4)):
 		errors += 1
 		return
@@ -238,7 +307,7 @@ func set_layer_gesture(id: int, register_shift: int, density: float, held := fal
 
 ## Una máscara a cero sería una capa sin trazos: el lienzo tiene que haberla quitado antes.
 func set_layer_mask(id: int, mask: int) -> void:
-	if not layers.has(id) or mask <= 0 or mask > 0xFFFFFFFF:
+	if not layers.has(id) or _is_bow_layer(id) or mask <= 0 or mask > 0xFFFFFFFF:
 		errors += 1
 		return
 	layers[id].mask = mask
@@ -247,6 +316,8 @@ func set_layer_mask(id: int, mask: int) -> void:
 
 func clear_strokes() -> void:
 	layers.clear()
+	bows.clear()
+	hand = []
 
 
 func set_layer_pan(id: int, pan: float, spread := 0.0) -> void:

@@ -27,7 +27,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 
 #### Slice 19b — Puente, cinta, exportación y lienzo
 
-**Diseño cerrado (2026-12-28).** Tres pasos, cada uno en su commit. El 1 está hecho; su resumen, en `CLAUDE.md`.
+**Diseño cerrado (2026-12-28).** Tres pasos, cada uno en su commit. El 1 y el 2 están hechos; su resumen, en `CLAUDE.md`.
 
 **Elegirlo y verlo:**
 - **Caja de la gota:** fila «toque», debajo de «punta», con dos muestras dibujadas, **bucle** (lo de siempre) y **arco**. Solo sale con Carbón/Tiza (`can_bow()`), y la herramienta lo recuerda. Con el arco puesto, la gota de la barra lleva un hilo cruzado y el aviso dice «Carbón · arco».
@@ -43,7 +43,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 **En vivo:**
 - Cada muestra del lápiz va a `bow_hand()` (`std::atomic`): altura (`1 - y / canvas.y`, en unidades de la obra y sin el suavizado del dibujo), presión y paneo. El color se manda al apoyar. Histéresis y permanencia ya están en el motor; `stylus_input.gd` no cambia.
 - **Toque quieto:** si dura más de 0,25 s cuenta como trazo, aunque no llegue a `MIN_LENGTH`, y deja una mancha corta.
-- **Por comprobar con la Wacom:** que Godot avise de los cambios de presión con el lápiz totalmente quieto.
+- **Comprobado con la Wacom:** Godot avisa de los cambios de presión con el lápiz totalmente quieto, unas 130 veces por segundo.
 
 **Grabar el gesto, a cadencia fija:**
 - Un punto cada 1/30 s, pase lo que pase con los fotogramas: el mismo gesto da los mismos puntos a 60, 144 o 240 Hz. Entre dos muestras del lápiz se interpola en cada instante de la rejilla. Además, siempre van el punto de apoyar y el de levantar.
@@ -69,7 +69,7 @@ El sonido se excita mientras se arrastra el lápiz y se suelta al levantarlo. Un
 
 **Pasos:**
 1. **Motor y puente (hecho):** `set_bow_mask`, cola y slots, `Score`, `OfflineRenderer`, `ScoreRecorder`, `snapshot` y los métodos del puente, con tests. Nada visible.
-2. **Lienzo y obra:** la caja, el dibujo, la capa, la grabación, la goma, Deshacer, la cinta y el archivo. Primera prueba con la Wacom.
+2. **Lienzo y obra (hecho):** la caja, el dibujo, la capa, la grabación, la goma, Deshacer, la cinta y el archivo.
 3. **La vuelta y el tacto:** la luz que recorre el trazo y, con la Wacom en la mano, la curva de presión y el punto ligeramente nasal del registro medio-agudo a solas. Hasta entonces, el timbre no se toca.
 
 **Fuera del 19b, sin fecha:** el timbre frotado de la viola y el soplado del clarinete.

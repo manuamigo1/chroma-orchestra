@@ -56,6 +56,30 @@ func set_layer_mask(_id: int, _mask: int) -> void:
 	pass
 
 
+func add_bow_layer(_id: int, _role: int) -> bool:
+	return true
+
+
+func lower_bow(_slot: int, _id: int, _tone: int, _height: float, _pressure: float, _pan: float) -> void:
+	pass
+
+
+func lift_bow() -> void:
+	pass
+
+
+func set_bow(_slot: int, _id: int, _section: int, _beat: float, _tone: int, _points: PackedFloat32Array, _mask: int) -> bool:
+	return true
+
+
+func set_bow_mask(_slot: int, _mask: int) -> void:
+	pass
+
+
+func clear_bow(_slot: int) -> void:
+	pass
+
+
 func set_layer_pan(_id: int, _pan: float, _spread: float) -> void:
 	pass
 

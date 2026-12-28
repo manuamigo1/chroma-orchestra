@@ -26,6 +26,8 @@ static func take(painting: Painting) -> Dictionary:
 		})
 		if stroke.is_free:
 			strokes[-1].free = true
+		if stroke.is_bowed:
+			strokes[-1].bow = stroke.bow
 		if stroke.room != Vector2.ZERO:
 			strokes[-1].room = stroke.room
 	var layers := []
@@ -34,7 +36,11 @@ static func take(painting: Painting) -> Dictionary:
 		for stroke in layer.strokes:
 			if stroke != painting.drawing:
 				members.append(painting.strokes.find(stroke))
-		if not members.is_empty():
+		if members.is_empty():
+			continue
+		if layer.is_bowed:
+			layers.append({id = layer.id, role = layer.role, strokes = members, bow = true})
+		else:
 			layers.append({id = layer.id, role = layer.role, strokes = members, tone = layer.tone, mirror_voice = layer.mirror_voice, gesture = _gesture_data(layer.gesture)})
 	var shapes := []
 	for shape in painting.landscape.shapes:
@@ -54,6 +60,8 @@ static func put(painting: Painting, state: Dictionary) -> void:
 		stroke.nib = data.get("nib", Brushes.Nib.NORMAL) # Las de formato 1 no la traen
 		stroke.is_free = data.get("free", false)
 		stroke.room = data.get("room", Vector2.ZERO)
+		stroke.is_bowed = data.has("bow")
+		stroke.bow = data.get("bow", {})
 		stroke.be_made_of(data.role, data.medium, data.pigment, biome.palette, biome.ink)
 		var shades: Array[PackedFloat32Array] = []
 		shades.assign(data.shades)
@@ -62,9 +70,11 @@ static func put(painting: Painting, state: Dictionary) -> void:
 		var layer := AudioLayer.new()
 		layer.id = data.id
 		layer.role = data.role
-		layer.tone = data.tone
-		layer.mirror_voice = data.mirror_voice
-		layer.gesture = _gesture(data.gesture)
+		layer.is_bowed = data.has("bow")
+		if not layer.is_bowed:
+			layer.tone = data.tone
+			layer.mirror_voice = data.mirror_voice
+			layer.gesture = _gesture(data.gesture)
 		for index: int in data.strokes:
 			layer.strokes.append(painting.strokes[index])
 			painting.strokes[index].layer_id = layer.id

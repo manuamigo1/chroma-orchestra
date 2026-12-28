@@ -45,6 +45,7 @@ const Mirror := preload("res://scripts/mirror.gd")
 const BRUSH_HINTS: Array[String] = ["los graves; uno largo y bajo lo sostiene todo",
 		"un fondo cálido: arriba, un hilo; en el centro, lleno; abajo, la raíz",
 		"una melodía; si es corta, se repite", "cascadas de notas; con un color claro, destellos"]
+const BOW_HINT := "frota mientras dibujas: la altura es la nota y la presión, su fuerza; luego vuelve en su sitio"
 const PIGMENT_HINTS: Array[String] = ["tierras, notas firmes; toca para abrir la caja", "cuerpo, notas cálidas; toca para abrir la caja",
 		"luces, notas que brillan; toca para abrir la caja"]
 const LAND_PIGMENT_HINT := "suaves, para que la música se vea; toca para abrir la caja"
@@ -93,6 +94,7 @@ var _shade := 0
 var _tool := 0
 var _land_pigment := LandShape.NATURAL_COLOR[0]
 var _brush := 0
+var _touch := Brushes.Touch.LOOP # El de la herramienta que puede tocar con arco
 var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El de cada herramienta
 var _alert: Tween
 var _recolor: Tween
@@ -172,11 +174,24 @@ func _show_name() -> void:
 
 
 func _brush_title(brush: int) -> String:
-	return (Brushes.NIGHT_TITLES if _night > 0.5 else Brushes.TITLES)[brush]
+	return (Brushes.NIGHT_TITLES if _night > 0.5 else Brushes.TITLES)[brush] + (" · arco" if _is_bow(brush) else "")
 
 
-## La herramienta en uso, el pigmento que recuerda cada una y su punta: la gota es tan grande como ella.
-func show_brush(brush: int, pigments: Array[int], nib: Brushes.Nib) -> void:
+func _is_bow(brush: int) -> bool:
+	return Brushes.can_bow(brush) and _touch == Brushes.Touch.BOW
+
+
+func _explain_brushes() -> void:
+	for id in BRUSH_HINTS.size():
+		_explain(%Swatches.get_child(id), _brush_title(id), BOW_HINT if _is_bow(id) else BRUSH_HINTS[id])
+
+
+## La herramienta en uso, el pigmento que recuerda cada una y su punta: la gota es tan grande como ella. Con el
+## `touch` de arco, un hilo la cruza.
+func show_brush(brush: int, pigments: Array[int], nib: Brushes.Nib, touch: Brushes.Touch) -> void:
+	_touch = touch
+	_explain_brushes()
+	_pigment_button.is_strung = _is_bow(brush)
 	_pigment_button.icon_size = DROP_SIZES[nib]
 	_brush = brush
 	_pigments = pigments.duplicate()
@@ -187,6 +202,7 @@ func show_brush(brush: int, pigments: Array[int], nib: Brushes.Nib) -> void:
 
 ## Lo mismo en el paisaje: la herramienta muda, su color y su punta; -1 si no tiene.
 func show_tool(tool: int, pigment: int, nib: int) -> void:
+	_pigment_button.is_strung = false
 	_pigment_button.icon_size = DROP_SIZES[nib if nib >= 0 else Brushes.Nib.NORMAL]
 	_tool = tool
 	_land_pigment = pigment
@@ -313,8 +329,7 @@ func _wear() -> void:
 		label.add_theme_color_override("font_color", Color(ink, 0.78))
 	for i in range(1, 6):
 		get_node("Row/Separator%d/Line" % i).color = Color(ink, 0.28)
-	for id in BRUSH_HINTS.size():
-		_explain(%Swatches.get_child(id), _brush_title(id), BRUSH_HINTS[id])
+	_explain_brushes()
 	_show_name()
 	if _recolor == null or not _recolor.is_running():
 		_tint_brushes()

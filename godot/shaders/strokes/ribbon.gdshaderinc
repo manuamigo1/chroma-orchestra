@@ -31,6 +31,23 @@ float filament(float v, float center, float width) {
 	return exp(-d * d);
 }
 
+// Las cerdas de un trazo de arco: hebras paralelas a lo largo de toda la cinta, que la presión junta y engorda. `y` y `wide`,
+// en px: distancia al eje y medio ancho; `full`, lo que engorda a fondo. Devuelve cuánto hay de hebra ahí y su azar. Lo bastante ancho, siempre hay varias; en
+// las puntas, donde la cinta se cierra, solo queda la del eje.
+vec2 comb(float u, float y, float wide, float press, float full, float s) {
+	float gap = mix(5.8, 3.1, smoothstep(0.1, 0.9, press));
+	float lane = y / gap;
+	float k = floor(lane + 0.5);
+	float own = hash(vec2(k + 0.5, s));
+	float off = 0.42 * (noise(vec2(u * 0.012 + k * 7.3, s)) - 0.5);
+	float thick = mix(0.55, full, press) * mix(0.62, 1.25, own);
+	float line = 1.0 - smoothstep(thick - 0.6, thick + 0.8, abs(lane - k - off) * gap);
+	// Rozando, cada una se levanta a ratos; la del eje no, para que la línea no se corte.
+	float lifted = abs(k) < 0.5 ? 0.0 : (1.0 - smoothstep(0.20, 0.42, noise(vec2(u * 0.016 + k * 3.1, s + 4.0)))) * (1.0 - 0.75 * press);
+	float inside = abs(k) < 0.5 ? 1.0 : 1.0 - smoothstep(wide - gap, wide, abs(k) * gap);
+	return vec2(line * inside * (1.0 - lifted), own);
+}
+
 // Lleva un punto del eje a donde lo dejan los campos. `tangent` sale girada con él, `curvature` suma
 // una cota de lo que se dobla y `heat` dice cuánto le alcanzan.
 vec2 bend_axis(vec2 rest, inout vec2 tangent, inout float curvature, out float heat) {

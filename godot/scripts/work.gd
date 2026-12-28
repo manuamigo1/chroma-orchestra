@@ -50,6 +50,8 @@ static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Diction
 		seed = tape.seed_value, canvas = [canvas.x, canvas.y], biome = painting.dressed().key, title = painting.dressed().title,
 		strokes = painting.strokes.size(), shapes = painting.landscape.shapes.size(), saved = int(Time.get_unix_time_from_system()),
 	}
+	if (file.state.strokes + file.takes.map(func(data: Dictionary) -> Dictionary: return data.settings)).any(func(data: Dictionary) -> bool: return data.has("bow")):
+		file.format = WorkFile.FORMAT
 	if painting.room != Vector2.ZERO:
 		file.head.room = [painting.room.x, painting.room.y]
 	return file

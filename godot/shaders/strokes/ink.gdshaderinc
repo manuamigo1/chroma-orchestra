@@ -1,5 +1,5 @@
-// Los trazos en papel: carboncillo (cello), acuarela (viola), plumilla (arpa), lápiz (clarinete) y gotas de
-// gouache (celesta).
+// Los trazos en papel: carboncillo (cello), acuarela (viola), plumilla (arpa), lápiz (clarinete), gotas de
+// gouache (celesta) y, en los de arco, carbón peinado.
 //
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
 // trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
@@ -10,7 +10,7 @@ uniform float swell = 0.0; // Onda suave que da una vuelta por beat, en [0, 1]
 uniform float softness = 0.5; // Borde de la acuarela en este bioma (Biome.matter.x)
 
 instance uniform vec3 pigment : source_color = vec3(0.17, 0.30, 0.44);
-instance uniform float medium = 0.0; // El papel musical: 0 a 4
+instance uniform float medium = 0.0; // De 0 a 5, en ese orden
 instance uniform float fresh = 0.0; // 1 mientras está húmeda
 
 varying float hw; // Medio ancho, en px
@@ -88,7 +88,7 @@ vec2 material(int kind, float u, float yy) {
 	float s = seed * 13.0;
 	float thin = min(1.0, w / 7.0);
 	vec2 px = vec2(u, yy) + seed * vec2(977.0, 331.0);
-	float t = kind == 0 || kind == 3 ? 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0) : tooth(px);
+	float t = kind == 0 || kind == 3 || kind == 5 ? 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0) : tooth(px);
 	float b = blot(px);
 	float side = sign(yy);
 	float slow = (noise(vec2(u * 0.022 + s, side * 3.0 + 8.0)) - 0.5) * thin;
@@ -143,6 +143,14 @@ vec2 material(int kind, float u, float yy) {
 		float speck = smoothstep(0.52, 0.80, t + mix(0.06, 0.24, load));
 		a = min(1.0, sum + shade) * (film + (1.0 - film) * speck) * mix(0.64, 0.96, load);
 		rich = 1.05;
+	} else if (kind == 5) { // Carbón peinado: hebras paralelas sobre una película muy tenue
+		float r = abs(v) + slow * 0.16 + quick * 0.18;
+		float body = 1.0 - smoothstep(0.60, 1.08, r);
+		vec2 hair = comb(u, yy, w, load, 1.45, s);
+		float speck = smoothstep(0.46, 0.74, t + mix(0.10, 0.36, load) + 0.10 * (hair.y - 0.5));
+		float film = mix(0.10, 0.30, load * load) * body;
+		a = max(film * (0.75 + 0.5 * b), hair.x * mix(0.50, 0.92, load) * mix(0.55, 1.0, speck));
+		rich = 1.12;
 	} else { // Celesta: un hilo de pincel fino del que cuelgan gotas y salpicaduras, más gordas al apretar
 		vec2 m = max(max(dab(u, yy, 17.0, clamp(w * 0.48, 1.0, 15.0), 0.7, s), dab(u, yy, 29.0, clamp(w * 0.52, 0.8, 20.0), 1.5, s + 20.0)),
 				0.92 * dab(u, yy, 12.0, clamp(w * 0.18, 0.6, 5.0), 2.7, s + 40.0));

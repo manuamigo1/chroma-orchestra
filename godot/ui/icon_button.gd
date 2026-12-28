@@ -23,6 +23,12 @@ var icon_shift := 0.0 ## px: a un lado, para dejar sitio a un nombre
 	set(value):
 		tint = value
 		queue_redraw()
+## Un hilo que cruza la marca: el toque de arco.
+var is_strung := false:
+	set(value):
+		if is_strung != value:
+			is_strung = value
+			queue_redraw()
 ## Punto de aviso en la esquina; transparente, no se ve.
 var badge := Color.TRANSPARENT:
 	set(value):
@@ -59,6 +65,12 @@ func _draw() -> void:
 	if mark >= 0:
 		var side := icon_size * (0.88 if button_pressed else (1.08 if lively else 1.0))
 		draw_texture_rect_region(MARKS, Rect2(middle - Vector2.ONE * side * 0.5, Vector2.ONE * side), Rect2(120.0 * mark, 0.0, 120.0, 120.0), tint)
+		if is_strung: # Un poco combado, y sobresale por los dos lados
+			var string := PackedVector2Array()
+			for i in 13:
+				var t := i / 12.0
+				string.append(middle + side * Vector2(lerpf(-0.56, 0.56, t), lerpf(0.36, -0.30, t) - 0.10 * sin(PI * t)))
+			draw_polyline(string, ink, 1.8, true)
 		if button_pressed: # Rodeada a lápiz
 			var ring := PackedVector2Array()
 			for i in 41:

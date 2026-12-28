@@ -1,7 +1,7 @@
 extends RefCounted
 ## Reparte las 12 capas del motor entre los instrumentos. Ninguno pasa de MAX_PER_ROLE y
 ## siempre queda una ranura libre por cada instrumento que aún no suena. Con una pieza escrita, el papel que toca su partitura
-## tiene una sola capa: dos la tocarían doblada.
+## tiene una sola capa: dos la tocarían doblada. Los trazos de arco van aparte, en una sola por papel (open_bow).
 
 const AudioLayer := preload("res://scripts/audio_layer.gd")
 
@@ -22,7 +22,7 @@ func find(role: int, pos: Vector2, reach: float) -> AudioLayer:
 	var best := INF
 	var in_reach := false
 	for layer in layers:
-		if layer.role != role:
+		if layer.role != role or layer.is_bowed:
 			continue
 		in_reach = in_reach or layer.strokes[0].distance_to(pos, reach) <= reach
 		for stroke in layer.strokes:
@@ -59,6 +59,26 @@ func open(role: int) -> AudioLayer:
 	return null
 
 
+## La de los trazos de arco de ese papel, o null.
+func bow_layer(role: int) -> AudioLayer:
+	for layer in layers:
+		if layer.is_bowed and layer.role == role:
+			return layer
+	return null
+
+
+## ¿Tiene o puede tener una? No cuenta entre las de su papel, pero tampoco se queda con las ranuras reservadas.
+func has_room_for_bow(role: int) -> bool:
+	return bow_layer(role) != null or MAX_LAYERS - layers.size() > _per_role().count(0)
+
+
+func open_bow(role: int) -> AudioLayer:
+	var layer := open(role) if has_room_for_bow(role) else null
+	if layer != null:
+		layer.is_bowed = true
+	return layer
+
+
 func by_id(id: int) -> AudioLayer:
 	for layer in layers:
 		if layer.id == id:
@@ -66,11 +86,16 @@ func by_id(id: int) -> AudioLayer:
 	return null
 
 
-func _can_open(role: int) -> bool:
+func _per_role() -> PackedInt32Array:
 	var per_role := PackedInt32Array()
 	per_role.resize(ROLES)
 	for layer in layers:
-		per_role[layer.role] += 1
+		per_role[layer.role] += int(not layer.is_bowed)
+	return per_role
+
+
+func _can_open(role: int) -> bool:
+	var per_role := _per_role()
 	if per_role[role] == 0:
 		return true # Es la ranura que tenía reservada
 	if role in written:
