@@ -73,10 +73,13 @@ struct BowCycle {
 bool limit_bow(BowStroke& stroke, bool tap = false) noexcept;
 
 inline constexpr std::size_t kMaxBowStrokes = 128; // Entre todas las capas, con las gotas sueltas (pluck.h)
-inline constexpr int kMaxBowsPerLayer = 6;        // Sonando a la vez; con uno más, se suelta el más antiguo
 
 // Instrumentos que saben tocar trazos de arco (bow_voice.h).
-constexpr bool can_bow(Instrument instrument) noexcept { return instrument == Instrument::Cello; }
+constexpr bool can_bow(Instrument instrument) noexcept { return instrument == Instrument::Cello || instrument == Instrument::Viola; }
+
+// Los que suenan a la vez en la capa de cada uno; con uno más, se suelta el más antiguo. Son los últimos que se roban: entre
+// todos los instrumentos no pasan de la mitad de las 24 voces.
+constexpr int bows_at_once(Instrument instrument) noexcept { return instrument == Instrument::Cello ? 6 : 4; }
 
 // El lápiz en vivo. La UI escribe el último valor, como en LayerModulation.
 struct BowHand {

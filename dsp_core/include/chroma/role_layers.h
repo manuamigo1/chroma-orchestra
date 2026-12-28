@@ -23,7 +23,7 @@ inline LayerConfig role_layer(int role) noexcept {
 inline LayerConfig bow_layer(int role) noexcept {
     LayerConfig layer = role_layer(role);
     layer.pattern = MidiPattern();
-    layer.max_polyphony = kMaxBowsPerLayer;
+    layer.max_polyphony = bows_at_once(layer.instrument);
     layer.bowed = role >= 0 && role < kStrokePatternCount && can_bow(layer.instrument);
     return layer;
 }

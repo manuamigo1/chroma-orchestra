@@ -47,7 +47,7 @@ public:
     // Apaga la capa entera, o la enciende, sin liberarla ni tocar su máscara. Los arcos y las gotas, de uno en uno: set_bow_muted().
     void set_layer_muted(int layer_id, bool muted);
     // Trazos de arco (chroma/bow.h): el lápiz frota la cuerda y el gesto vuelve cada 1, 2 o 4 compases. Todos los de un papel comparten una
-    // capa, que se añade con add_bow_layer(); hoy, solo el cello. `slot`, de 0 a 127, lo elige quien llama.
+    // capa, que se añade con add_bow_layer(); hoy, cello y viola. `slot`, de 0 a 127, lo elige quien llama.
     //   height    0 la nota más grave, 1 la más aguda; `pressure`, en [0, 1]; `pan`, en [-1, 1]
     //   tone      como en set_layer_gesture(); es de todo el trazo
     //   section, beat  dónde se apoyó, como los da get_section_place()

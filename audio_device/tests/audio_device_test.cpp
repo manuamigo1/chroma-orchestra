@@ -387,7 +387,7 @@ void test_bows() {
     AudioDevice audio;
     audio.set_variation(true, 7);
     audio.add_stroke(0, role_layer(0));
-    check(!audio.lower_bow(0, 0, Tone::Natural, 0.5f, 0.5f, 0.0f) && !audio.set_bow(0, 0, bow_of(0.0, 0.5f)) && !audio.set_bow(0, 3, bow_of(0.0, 0.5f)) && !audio.add_stroke(1, bow_layer(1)) &&
+    check(!audio.lower_bow(0, 0, Tone::Natural, 0.5f, 0.5f, 0.0f) && !audio.set_bow(0, 0, bow_of(0.0, 0.5f)) && !audio.set_bow(0, 3, bow_of(0.0, 0.5f)) && !audio.add_stroke(1, bow_layer(2)) &&
               audio.add_stroke(3, bow_layer(0)) && !audio.set_bow(-1, 3, bow_of(0.0, 0.5f)) && !audio.set_bow(kSlots, 3, bow_of(0.0, 0.5f)) && !audio.set_bow(0, 3, {}) && !audio.set_bow_mask(0, 1u) &&
               !audio.clear_bow(0),
           "Arco: solo en su capa, en un sitio que exista y con un gesto que diga algo");

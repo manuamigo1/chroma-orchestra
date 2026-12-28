@@ -3,7 +3,7 @@
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
 // gesto, compas, borrar, contraste, mezcla7, actividad, pedal, color, acorde, motivo, mascara, huecos,
 // herramientas, slice11, agua, eco, brisa, matices, slice12, espejo, reflejo, slice12b, secciones, costuras, suite, slice13, sala, mono, ataque, arco,
-// niveles, exportar, partitura, pieza, frotar, arcos, slice19a y slice19c. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// niveles, exportar, partitura, pieza, frotar, arcos, slice19a, viola, slice21a y slice19c. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -26,6 +26,7 @@
 #include <memory>
 #include <new>
 #include <numbers>
+#include <numeric>
 #include <set>
 #include <span>
 #include <string>
@@ -6003,7 +6004,9 @@ double band_db(const std::vector<float>& x, double hz, double q, double from_s, 
 
 void test_bow_notes() {
     int outside = 0, wrong_colour = 0, backwards = 0, flat_ninths = 0, enriched = 0, chords = 0;
+    for (const Instrument instrument : {Instrument::Cello, Instrument::Viola})
     for (const Scene& scene : test_scenes()) {
+        const PitchRange range = gesture_range(instrument);
         for (double beat = 0.0; beat < scene.harmony.length_beats(); beat += 1.0) {
             const Chord& chord = scene.harmony.chord_at(beat);
             ++chords;
@@ -6011,13 +6014,13 @@ void test_bow_notes() {
                 int last = 0;
                 std::set<int> heard;
                 for (int i = 0; i <= 200; ++i) {
-                    const int midi = bow_note(chord, tone, Instrument::Cello, static_cast<float>(i) / 200.0f, -1);
-                    outside += midi < 36 || midi > 64;
+                    const int midi = bow_note(chord, tone, instrument, static_cast<float>(i) / 200.0f, -1);
+                    outside += midi < range.low || midi > range.high;
                     backwards += midi < last;
                     last = midi;
                     heard.insert(interval_of(chord, midi));
                     if (tone != Tone::Light) wrong_colour += !chord_has(chord, midi);
-                    if ((tone == Tone::Dark || tone == Tone::Natural) && has(chord, 7)) wrong_colour += !is_dark(chord, midi);
+                    if ((tone == Tone::Dark || (tone == Tone::Natural && home_tone(instrument) == Tone::Dark)) && has(chord, 7)) wrong_colour += !is_dark(chord, midi);
                     if (tone == Tone::Light) {
                         wrong_colour += !scale_has(chord, midi);
                         flat_ninths += interval_of(chord, midi) == 1 && !chord_has(chord, midi);
@@ -6371,7 +6374,7 @@ void test_bow_layer() {
         const int one = engine->feedback().active_voices;
         engine->clear_layer(0);
         const auto rest = render(*engine, 2 * 48000, {512});
-        check(full == kMaxBowsPerLayer && one == 1 && engine->feedback().active_voices == 0 && rms(channel(rest, 0), 1.0, 2.0) < 1.0e-6, "Capa: seis trazos a la vez como mucho, y al quitarla no queda nada",
+        check(full == bows_at_once(Instrument::Cello) && one == 1 && engine->feedback().active_voices == 0 && rms(channel(rest, 0), 1.0, 2.0) < 1.0e-6, "Capa: seis trazos a la vez como mucho, y al quitarla no queda nada",
               text("%d, %d y %d voces", full, one, engine->feedback().active_voices.load()));
         const bool refused = !engine->set_bow(0, 0, steady_bow(0.0, 1.0, 0.5f, 0.5f)) && !engine->lower_bow(0, 0, Tone::Natural) && !engine->set_layer(1, bow_layer(2));
         engine->set_layer(0, role_layer(0));
@@ -6411,6 +6414,7 @@ void test_bow_layer() {
     int most = 0;
     const auto reference = session({512}, &most);
     check(all_finite(reference) && peak(reference) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices), "Conjunto: con toda la orquesta, sin NaN ni clipping y dentro de las 24", text("pico %.1f dBFS, %d voces", db(peak(reference)), most));
+    check_unchanged("sesion con el arco del cello", reference, 0xa9405e2697fe1faeu);
     check_no_clicks(reference, "  sin clicks en pausas, tempo, escenas ni altas y bajas");
     check(session({64}) == reference && session({1, 37, 211, 480, 7, 128}) == reference, "  identico bit a bit con bloques de 64, 512 e irregulares");
 
@@ -6606,7 +6610,7 @@ void test_bow_score(const std::string& folder) {
     ScoreRecorder recorder(3);
     recorder.set_scene(scene);
     const bool refused = !recorder.lower_bow(0, 0) && !recorder.set_bow(0, 0, gesture) && recorder.add_layer(1, role_layer(0), 0.0f) && !recorder.set_bow(0, 1, gesture) && recorder.remove_layer(1) &&
-                         !recorder.set_bow_mask(0, 1u) && !recorder.clear_bow(0) && !recorder.add_layer(0, bow_layer(1), 0.0f);
+                         !recorder.set_bow_mask(0, 1u) && !recorder.clear_bow(0) && !recorder.add_layer(0, bow_layer(2), 0.0f);
     check(refused, "Partitura: solo admite arcos en su capa, y de un instrumento que sepa frotar");
     recorder.add_layer(0, bow_layer(0), 0.0f);
     recorder.modulation(0)->reverb_send = 0.0f;
@@ -6781,17 +6785,341 @@ void render_bows(const std::string& wav_path) {
             {breathing(0.0, 7.4, 45, Tone::Dark, 0.62f, -0.45f), breathing(0.25, 7.2, 52, Tone::Middle, 0.58f, 0.10f), breathing(0.5, 6.9, 60, Tone::Light, 0.55f, 0.55f)});
 
     check(all_finite(out) && peak(out) < 0.7f, "Render: sin NaN ni saturacion", text("pico %.1f dBFS; ", db(peak(out))) + marks);
+    check_unchanged("test_slice19a_arco", out, 0xdaef75dc86dad50du); // El arco del cello, aprobado de oido
     check(write_wav(wav_path, out), "WAV: trazos de arco", wav_path);
 }
 
-// --- Gotas sueltas: pulsar (Slice 20a) ----------------------------------------------------------
-
-constexpr Instrument kPlucked[] = {Instrument::Harp, Instrument::Celesta};
+// --- La viola frotada (Slice 21a) -----------------------------------------------------------------
 
 float height_on(Instrument instrument, double midi) { // La altura que pide esa nota
     const PitchRange range = gesture_range(instrument);
     return static_cast<float>((midi - range.low) / (range.high - range.low));
 }
+
+float viola_height(double midi) { return height_on(Instrument::Viola, midi); }
+
+// Una capa de arco sola, sobre un acorde con esa fundamental: así `midi` es siempre una nota del color. A 60 BPM.
+std::vector<float> play_bow_on(int role, int midi, float pressure, double seconds, float rise = 0.04f) {
+    auto engine = make_bow_engine();
+    const ProgressionStep own[] = {{Chord{midi % 12}, 64.0}};
+    engine->harmony().set_progression(own, Mode::AMinor);
+    engine->modulation(1).reverb_send = 0.0f;
+    engine->modulation(1).filter_cutoff = 0.85f; // Como en el lienzo (role_sound.gd)
+    engine->modulation(1).expression = 0.7f;
+    engine->set_layer(1, bow_layer(role));
+    engine->set_bow(0, 1, steady_bow(0.0, seconds, height_on(role_layer(role).instrument, midi), pressure, rise));
+    return channel(render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), {512}), 0);
+}
+
+void test_viola_voice() {
+    // El mismo examen que pasó el cello, en tres sitios de su registro.
+    for (const int midi : {52, 64, 77}) {
+        std::vector<double> loud;
+        double drift = 0.0, detuned = 0.0;
+        bool finite = true;
+        for (const float pressure : {0.02f, 0.10f, 0.25f, 0.45f, 0.70f, 1.0f}) {
+            const auto out = play_bow_on(1, midi, pressure, 5.0);
+            finite = finite && all_finite(out);
+            const std::vector<float> body(out.begin() + 72000, out.begin() + 168000);
+            loud.push_back(fast_max(body));
+            drift = std::max(drift, std::abs(db(rms(out, 3.4, 4.9) / rms(out, 1.4, 2.9))));
+            detuned = std::max(detuned, std::abs(cents(measure_hz(body, kSampleRate, 0.2), midi_hz(midi))));
+        }
+        const double range = loud.back() - loud.front();
+        check(finite && std::is_sorted(loud.begin(), loud.end()) && range > 22.0 && range < 42.0, "Viola: del hilo al fuerte, siempre a mas", text("nota %d: %.0f dB(A) de recorrido", midi, range));
+        check(drift < 1.5 && detuned < 9.0, "  una nota quieta no se apaga ni se va de tono", text("%.1f dB y %.1f cents", drift, detuned));
+    }
+    // Pareja en todo el registro, y tan fuerte como el cello con la misma mano.
+    {
+        const auto levels_of = [](int role) {
+            const PitchRange range = gesture_range(role_layer(role).instrument);
+            std::vector<double> levels;
+            for (int midi = range.low; midi <= range.high; ++midi) levels.push_back(fast_max(play_bow_on(role, midi, 0.6f, 1.8)));
+            return levels;
+        };
+        const auto mean = [](const std::vector<double>& x) { return std::accumulate(x.begin(), x.end(), 0.0) / static_cast<double>(x.size()); };
+        const auto viola = levels_of(1), cello = levels_of(0);
+        double apart = 0.0;
+        for (std::size_t i = 1; i < viola.size(); ++i) apart = std::max(apart, std::abs(viola[i] - viola[i - 1]));
+        const auto [low, high] = std::minmax_element(viola.begin(), viola.end());
+        check(*high - *low < 5.0 && apart < 2.5, "Viola: pareja en todo el registro", text("%.1f dB(A) entre extremos y %.1f entre vecinas", *high - *low, apart));
+        check(std::abs(mean(viola) - mean(cello)) < 1.5, "  al nivel del cello con la misma mano", text("%+.1f dB(A)", mean(viola) - mean(cello)));
+    }
+    // El timbre, en las notas que comparten: más medios que el cello, que es lo que la hace viola, pero sin el brillo de un
+    // violín. Se promedia, porque en alguna nota un armónico del cello cae justo en una resonancia de su caja.
+    {
+        double nasal = 0.0, least = 100.0, shine = -100.0;
+        int count = 0;
+        for (int midi = 50; midi <= 64; midi += 2, ++count) {
+            const auto viola = play_bow_on(1, midi, 0.8f, 2.0), cello = play_bow_on(0, midi, 0.8f, 2.0);
+            const auto part = [](const std::vector<float>& x, double hz) { return band_db(x, hz, 0.9, 0.8, 1.9) - db(rms(x, 0.8, 1.9)); };
+            const double more = part(viola, 1600.0) - part(cello, 1600.0);
+            nasal += more;
+            least = std::min(least, more);
+            shine = std::max(shine, part(viola, 5500.0) - part(viola, 1600.0));
+        }
+        nasal /= count;
+        check(nasal > 3.5 && least > 0.0 && shine < -9.0, "Viola: mas medios que el cello y sin brillo de violin",
+              text("%+.1f dB de media en los medios, %+.1f en la que menos; a 5,5 kHz, %.0f dB bajo ellos como poco", nasal, least, shine));
+    }
+    // Hablar, morder, ligar.
+    {
+        const auto speaks_at = [](const std::vector<float>& x) {
+            const double full = rms(x, 1.0, 2.5);
+            for (double t = 0.0; t < 1.0; t += 0.002) if (rms(x, t, t + 0.02) > 0.7 * full) return 1000.0 * (t + 0.01);
+            return 1000.0;
+        };
+        const auto bite = [](const std::vector<float>& x) { return band_db(x, 2300.0, 1.5, 0.01, 0.06) - band_db(x, 2300.0, 1.5, 1.0, 2.5); };
+        const auto soft = play_bow_on(1, 62, 0.15f, 3.0, 0.15f), gentle = play_bow_on(1, 62, 0.9f, 3.0, 0.60f), hard = play_bow_on(1, 62, 0.9f, 3.0, 0.02f);
+        check(speaks_at(hard) < 70.0 && speaks_at(soft) > 90.0, "Viola: apretando habla enseguida; floja, le cuesta", text("%.0f ms y %.0f ms", speaks_at(hard), speaks_at(soft)));
+        check(bite(hard) > bite(gentle) + 6.0, "  de golpe muerde; poco a poco, no", text("%+.1f y %+.1f dB sobre el sostenido", bite(hard), bite(gentle)));
+        const ClickReport click = worst_click(hard, kSampleRate);
+        check(click.ratio < 4.0, "  sin clicks: ataque fuerte", text("%.2f", click.ratio));
+
+        auto engine = make_bow_engine();
+        engine->set_layer(1, bow_layer(1));
+        engine->modulation(1).reverb_send = 0.0f;
+        BowStroke slur = steady_bow(0.0, 1.5, viola_height(57), 0.6f);
+        slur.add({1.505f, viola_height(64), 0.6f, 0.0f});
+        slur.add({3.0f, viola_height(64), 0.6f, 0.0f});
+        engine->set_bow(0, 1, slur);
+        const auto legato = channel(render(*engine, 3 * 48000, {512}), 0);
+        double lowest = 0.0;
+        for (double t = 1.45; t < 1.75; t += 0.005) lowest = std::min(lowest, db(rms(legato, t, t + 0.03) / rms(legato, 1.0, 1.4)));
+        const auto pitch_db = [&](int midi, double from, double to) { return band_db(legato, midi_hz(midi), 12.0, from, to); };
+        check(lowest > -9.0 && pitch_db(57, 1.3, 1.45) > pitch_db(64, 1.3, 1.45) + 8.0 && pitch_db(64, 1.65, 1.8) > pitch_db(57, 1.65, 1.8) + 8.0, "  y liga de una nota a otra sin cortarse",
+              text("%.1f dB en el peor instante", lowest));
+    }
+}
+
+void test_viola_layer() {
+    // Cada instrumento, con su límite y a la vez: 4 violas y 6 cellos, y ni una menos por estar juntos.
+    {
+        auto engine = make_bow_engine();
+        engine->set_layer(1, bow_layer(1));
+        const auto held = [&](std::size_t violas, std::size_t cellos) {
+            for (std::size_t i = 0; i < 20; ++i) engine->clear_bow(i);
+            render(*engine, 48000, {512});
+            const double now = engine->feedback().scene_beat;
+            for (std::size_t i = 0; i < violas; ++i) engine->set_bow(i, 1, steady_bow(now + 0.1 + 0.1 * static_cast<double>(i), 6.0, static_cast<float>(i) / 8.0f, 0.5f));
+            for (std::size_t i = 0; i < cellos; ++i) engine->set_bow(10 + i, 0, steady_bow(now + 0.1 + 0.1 * static_cast<double>(i), 6.0, static_cast<float>(i) / 8.0f, 0.5f));
+            render(*engine, 2 * 48000, {512});
+            return engine->feedback().active_voices.load();
+        };
+        const int alone = held(8, 0), low = held(0, 9), both = held(8, 9);
+        check(alone == 4 && low == 6 && both == 10 && bows_at_once(Instrument::Viola) == 4 && bows_at_once(Instrument::Cello) == 6, "Limites: cuatro violas y seis cellos, cada uno el suyo",
+              text("%d, %d y %d voces", alone, low, both));
+    }
+    // El quinto trazo suelta al más antiguo; los otros tres siguen.
+    {
+        auto engine = make_bow_engine();
+        engine->set_layer(1, bow_layer(1));
+        engine->modulation(1).reverb_send = 0.0f;
+        constexpr int kNotes[] = {57, 60, 64, 69, 76};
+        for (std::size_t i = 0; i < 5; ++i) engine->set_bow(i, 1, steady_bow(0.3 * static_cast<double>(i), 6.0, viola_height(kNotes[i]), 0.6f));
+        const auto out = channel(render(*engine, 5 * 48000, {512}), 0);
+        const auto lost = [&](int midi) { return band_db(out, midi_hz(midi), 14.0, 3.0, 4.8) - band_db(out, midi_hz(midi), 14.0, 0.95, 1.15); };
+        check(lost(57) < -10.0 && lost(60) > -8.0 && lost(64) > -8.0, "  el quinto suelta al mas antiguo, y solo a ese", text("La %.0f dB, Do %.0f, Mi %.0f", lost(57), lost(60), lost(64)));
+    }
+
+    // Una sesión con la orquesta entera, los dos arcos, el lápiz, goma, apagar, pausa, tempo y escena.
+    const Scene embers = *own_scene(0), tide = *own_scene(3);
+    const auto session = [&](const std::vector<std::uint32_t>& blocks, int* most = nullptr) {
+        auto engine = make_breathing_engine(embers);
+        return render(*engine, 18 * 48000, blocks, [&](Engine& e, std::uint32_t frame) {
+            const std::uint32_t tick = frame / kGrid;
+            const float t = static_cast<float>(frame) / static_cast<float>(kSampleRate);
+            if (frame == 0) {
+                for (std::size_t l = 0; l < kRoleCount; ++l) fx_layer(e, l, static_cast<int>(l), kEnsemblePans[l]);
+                for (std::size_t l = 0; l < 2; ++l) {
+                    e.modulation(6 + l).expression = 0.7f;
+                    e.set_layer(6 + l, bow_layer(static_cast<int>(l)));
+                    for (std::size_t i = 0; i < 5; ++i) e.set_bow(10 * l + i, 6 + l, steady_bow(1.0 + 0.5 * static_cast<double>(i), 5.0, 0.15f + 0.17f * static_cast<float>(i), 0.6f, 0.1f, 0.4f * static_cast<float>(i) - 0.8f, kTones[i % 4]));
+                }
+            }
+            if (most && frame > 0) *most = std::max(*most, e.feedback().active_voices.load());
+            e.bow_hand().height = 0.5f + 0.4f * std::sin(1.3f * t);
+            e.bow_hand().pressure = 0.45f + 0.35f * std::sin(2.9f * t);
+            e.bow_hand().pan = std::sin(0.8f * t);
+            if (tick == 300) e.lower_bow(20, 7, Tone::Light);
+            if (tick == 420) e.set_playing(false); // Bajo el lápiz sigue sonando
+            if (tick == 470) e.set_playing(true);
+            if (tick == 600) e.lift_bow();
+            if (tick == 650) e.set_bow_muted(11, true);
+            if (tick == 700) e.set_bpm(90.0);
+            if (tick == 800) e.set_bow_mask(12, 0x0000FF00u);
+            if (tick == 900) e.set_scene(tide);
+            if (tick == 1000) e.set_bow_muted(11, false);
+            if (tick == 1300) e.set_layer(7, bow_layer(0)); // Una voz de viola pasa a ser de cello
+            if (tick == 1330) e.set_bow(30, 7, steady_bow(0.0, 3.9, 0.4f, 0.6f));
+            if (tick == 1600) e.clear_layer(7);
+        });
+    };
+    int most = 0;
+    const auto reference = session({512}, &most);
+    check(all_finite(reference) && peak(reference) < 0.98f && most <= static_cast<int>(Engine::kMaxVoices), "Conjunto: orquesta y los dos arcos, sin NaN ni clipping y dentro de las 24", text("pico %.1f dBFS, %d voces", db(peak(reference)), most));
+    check_no_clicks(reference, "  sin clicks al apagar, borrar, cambiar de escena ni de instrumento");
+    check(session({64}) == reference && session({1, 37, 211, 480, 7, 128}) == reference, "  identico bit a bit con bloques de 64, 512 e irregulares");
+
+    // Al volver una capa de cello donde hubo una de viola, no queda nada de la viola.
+    {
+        const auto cello_after = [](bool viola_first) {
+            auto engine = make_bow_engine();
+            engine->clear_layer(0);
+            render(*engine, 24000, {512});
+            if (viola_first) {
+                engine->set_layer(0, bow_layer(1));
+                engine->set_bow(0, 0, steady_bow(0.5, 1.0, 0.5f, 0.6f));
+            }
+            render(*engine, 96000, {512});
+            engine->clear_layer(0);
+            render(*engine, 96000, {512});
+            engine->set_layer(0, bow_layer(0));
+            engine->set_bow(0, 0, steady_bow(5.0, 2.0, height_of(57), 0.6f));
+            const auto out = channel(render(*engine, 3 * 48000, {512}), 0);
+            return std::pair{band_db(out, 1300.0, 1.4, 1.0, 2.0) - db(rms(out, 1.0, 2.0)), db(rms(out, 1.0, 2.0))};
+        };
+        const auto [fresh, fresh_level] = cello_after(false);
+        const auto [after, after_level] = cello_after(true);
+        check(std::abs(fresh - after) < 1.0 && std::abs(fresh_level - after_level) < 1.0, "  y un cello despues de una viola suena a cello", text("%.1f y %.1f dB en los medios", fresh, after));
+    }
+
+    // La foto del lienzo: lo mismo con cualquier bloque.
+    {
+        Score photo = canvas_score(embers, 16.0);
+        LayerModulation rest;
+        rest.expression = 0.7f;
+        photo.layers.push_back(bow_layer(1));
+        photo.events.push_back({0.0, ScoreEvent::AddLayer{7, photo.layers.size() - 1, ModulationValues(rest)}});
+        for (std::size_t i = 0; i < 4; ++i) {
+            photo.bows.push_back(steady_bow(2.0 * static_cast<double>(i), 5.0, 0.2f + 0.2f * static_cast<float>(i), 0.5f, 0.1f, 0.3f * static_cast<float>(i) - 0.4f, kTones[i]));
+            photo.events.push_back({0.0, ScoreEvent::SetBow{i, 7, i}});
+        }
+        const auto picture = play_score(photo, {512});
+        check(all_finite(picture) && peak(picture) < 0.98f && picture == play_score(photo, {1, 37, 211, 480, 7, 128}), "Foto: con violas, identica bit a bit con bloques irregulares");
+        ScoreRecorder recorder(3);
+        recorder.set_scene(embers);
+        check(recorder.add_layer(0, bow_layer(1), 0.0f) && recorder.lower_bow(0, 0) && recorder.set_bow(0, 0, steady_bow(0.0, 2.0, 0.5f, 0.5f)) && recorder.set_bow_muted(0, true) && recorder.clear_bow(0),
+              "Partitura: admite violas frotadas");
+    }
+}
+
+// Para escuchar: 1) notas sueltas, 2) un crescendo, 3) una frase, 4) un acorde de 4, 5) la misma nota en cello y en viola y, al
+// final, los dos juntos.
+void render_viola_bows(const std::string& wav_path) {
+    std::vector<float> out;
+    std::string marks;
+    struct Line { // Un trazo y en qué capa: 0 la viola, 1 el cello
+        std::size_t layer;
+        BowStroke stroke;
+    };
+    // Cada trazo suena una sola vez, en su beat.
+    const auto chapter = [&](const char* name, double bpm, std::span<const ProgressionStep> steps, double seconds, const std::vector<Line>& lines) {
+        marks += text("%s %.0f s; ", name, static_cast<double>(out.size()) / 2.0 / kSampleRate);
+        auto engine = std::make_unique<Engine>();
+        engine->set_variation(false);
+        engine->prepare(kSampleRate, bpm);
+        engine->harmony().set_progression(steps, Mode::AMinor);
+        for (std::size_t l = 0; l < 2; ++l) {
+            engine->modulation(l).reverb_send = 0.32f;
+            engine->modulation(l).filter_cutoff = 0.85f;
+            engine->modulation(l).expression = 0.7f;
+            engine->set_layer(l, bow_layer(l == 0 ? 1 : 0));
+        }
+        engine->set_playing(true);
+        const auto part = render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), {512}, [&](Engine& e, std::uint32_t frame) {
+            const double step = kGrid / kSampleRate * bpm / 60.0, now = frame * bpm / 60.0 / kSampleRate;
+            for (std::size_t i = 0; i < lines.size(); ++i) {
+                const double start = lines[i].stroke.start_beat, over = start + lines[i].stroke.length() + 0.3;
+                if (now <= start && start < now + 2.0 * step && (frame == 0 || now + step <= start)) e.set_bow(i, lines[i].layer, lines[i].stroke);
+                if (now >= over && now < over + step) e.clear_bow(i);
+            }
+        });
+        out.insert(out.end(), part.begin(), part.end());
+    };
+    // La mano nunca está quieta del todo.
+    const auto hand = [](double beat, float amount) { return amount * static_cast<float>(std::sin(7.1 * beat) + 0.6 * std::sin(17.3 * beat + 1.0)); };
+    const auto breathing = [&](double start, double beats, float height, Tone tone, float strength, float pan, double rise = 0.5, double fall = 1.0) {
+        BowStroke stroke;
+        stroke.start_beat = start;
+        stroke.tone = tone;
+        for (double t = 0.0; t <= beats; t += 0.03) {
+            const double shape = std::clamp(std::min(t / rise, (beats - t) / fall), 0.0, 1.0);
+            stroke.add({static_cast<float>(t), height + hand(start + t, 0.003f), strength * static_cast<float>(shape * (0.78 + 0.22 * std::sin(std::numbers::pi * t / beats))), pan});
+        }
+        return stroke;
+    };
+    using Notes = std::vector<std::array<double, 2>>; // {nota, beats}
+    const auto phrase = [&](double start, Instrument instrument, const Notes& notes, Tone tone, float strength, float pan) {
+        BowStroke stroke;
+        stroke.start_beat = start;
+        stroke.tone = tone;
+        double whole = 0.0, at = 0.0;
+        for (const auto& note : notes) whole += note[1];
+        float from = height_on(instrument, notes[0][0]);
+        for (const auto& [midi, beats] : notes) {
+            const float to = height_on(instrument, midi);
+            for (double t = 0.0; t < beats; t += 0.02) {
+                const double u = (at + t) / whole;
+                const double shape = std::clamp(std::min((at + t) / 0.35, (whole - at - t) / 1.4), 0.0, 1.0) * (0.55 + 0.38 * std::sin(std::numbers::pi * std::pow(u, 0.85)) + 0.07 * std::sin(std::numbers::pi * t / beats));
+                stroke.add({static_cast<float>(at + t), from + static_cast<float>(std::min(1.0, t / 0.07)) * (to - from) + hand(at + t, 0.003f), strength * static_cast<float>(shape), pan});
+            }
+            from = to;
+            at += beats;
+        }
+        return stroke;
+    };
+    const ProgressionStep still[] = {{HarmonyEngine::kAMinorProgression[0].chord, 64.0}};
+
+    std::vector<Line> loose;
+    double at = 0.0;
+    for (const int midi : {52, 57, 64, 69, 76, 81}) { // Floja y fuerte
+        loose.push_back({0, breathing(at, 1.2, viola_height(midi), Tone::Middle, 0.32f, 0.0f, 0.18, 0.3)});
+        loose.push_back({0, breathing(at + 1.4, 1.2, viola_height(midi), Tone::Middle, 0.85f, 0.0f, 0.03, 0.3)});
+        at += 2.9;
+    }
+    chapter("notas sueltas", 60.0, still, at + 1.2, loose);
+
+    BowStroke swell;
+    for (double t = 0.0; t <= 10.0; t += 0.02) {
+        const double shape = std::sin(std::numbers::pi * std::pow(t / 10.0, 1.4));
+        swell.add({static_cast<float>(t), viola_height(60) + hand(t, 0.003f), 0.02f + 0.95f * static_cast<float>(shape * shape), 0.0f});
+    }
+    chapter("crescendo", 60.0, still, 12.0, {{0, swell}});
+
+    chapter("frase", 66.0, still, 14.5, {{0, phrase(0.0, Instrument::Viola, {{57, 1.5}, {60, 0.5}, {64, 1.5}, {67, 0.5}, {69, 2.0}, {71, 0.5}, {72, 1.5}, {69, 0.5}, {64, 1.0}, {59, 1.0}, {60, 0.5}, {57, 2.5}}, Tone::Light, 1.0f, 0.0f)}});
+
+    chapter("acorde de 4", 60.0, still, 12.5,
+            {{0, breathing(0.0, 10.5, viola_height(52), Tone::Middle, 0.66f, -0.5f)}, {0, breathing(1.2, 9.3, viola_height(60), Tone::Middle, 0.64f, -0.15f)},
+             {0, breathing(2.4, 8.1, viola_height(64), Tone::Middle, 0.62f, 0.2f)}, {0, breathing(3.6, 6.9, viola_height(69), Tone::Middle, 0.62f, 0.55f)}});
+
+    chapter("cello y viola, las mismas notas", 60.0, still, 11.0,
+            {{1, breathing(0.0, 2.2, height_of(57), Tone::Middle, 0.7f, 0.0f, 0.2, 0.4)}, {0, breathing(2.6, 2.2, viola_height(57), Tone::Middle, 0.7f, 0.0f, 0.2, 0.4)},
+             {1, breathing(5.2, 2.2, height_of(64), Tone::Middle, 0.7f, 0.0f, 0.2, 0.4)}, {0, breathing(7.8, 2.2, viola_height(64), Tone::Middle, 0.7f, 0.0f, 0.2, 0.4)}});
+
+    // Dos vueltas de La menor, Fa, Re menor y Mi: el cello lleva el bajo; dos violas sostienen y otra canta.
+    std::vector<Line> together;
+    for (int lap = 0; lap < 2; ++lap) {
+        const double from = 16.0 * lap;
+        const float more = lap == 0 ? 0.85f : 1.0f;
+        for (int bar = 0; bar < 4; ++bar) {
+            const double start = from + 4.0 * bar;
+            constexpr int kRoots[] = {45, 41, 38, 40};
+            together.push_back({1, breathing(start, 3.8, height_of(kRoots[bar]), Tone::Dark, 0.62f * more, -0.25f, 0.25, 0.5)});
+            together.push_back({0, breathing(start + 0.02, 3.8, viola_height(60), Tone::Middle, 0.42f * more, 0.45f, 0.4, 0.6)});
+            if (lap == 1) together.push_back({0, breathing(start + 0.04, 3.8, viola_height(55), Tone::Middle, 0.42f * more, -0.55f, 0.4, 0.6)});
+        }
+    }
+    together.push_back({0, phrase(16.5, Instrument::Viola, {{69, 2.0}, {72, 1.0}, {76, 2.5}, {74, 1.0}, {72, 1.0}, {69, 2.0}, {71, 1.0}, {68, 1.0}, {69, 3.5}}, Tone::Middle, 0.95f, 0.1f)});
+    chapter("viola y cello", 76.0, HarmonyEngine::kAMinorProgression, 32.0 * 60.0 / 76.0 + 2.2, together);
+
+    check(all_finite(out) && peak(out) < 0.7f, "Render: sin NaN ni saturacion", text("pico %.1f dBFS; ", db(peak(out))) + marks);
+    check(write_wav(wav_path, out), "WAV: la viola frotada", wav_path);
+}
+
+// --- Gotas sueltas: pulsar (Slice 20a) ----------------------------------------------------------
+
+constexpr Instrument kPlucked[] = {Instrument::Harp, Instrument::Celesta};
 
 // Un toque de `beats`, quieto.
 BowStroke tap(double start, float height, float pressure, Tone tone = Tone::Middle, double beats = 0.05, float pan = 0.0f) {
@@ -7806,7 +8134,7 @@ int main(int argc, char** argv) {
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
         !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
         !runs("niveles") && !runs("exportar") && !runs("partitura") && !runs("pieza") &&
-        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a") && !runs("pulsar") && !runs("pulso") && !runs("slice20a") && !runs("slice19c") && !runs("apagar")) {
+        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a") && !runs("viola") && !runs("slice21a") && !runs("pulsar") && !runs("pulso") && !runs("slice20a") && !runs("slice19c") && !runs("apagar")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -7956,6 +8284,11 @@ int main(int argc, char** argv) {
         test_bow_score(folder);
     }
     if (runs("slice19a")) render_bows(folder + "test_slice19a_arco.wav");
+    if (runs("viola")) {
+        test_viola_voice();
+        test_viola_layer();
+    }
+    if (runs("slice21a")) render_viola_bows(folder + "test_slice21a_viola.wav");
     if (runs("pulsar")) {
         test_pluck_strings();
         test_pluck_ahead();

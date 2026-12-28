@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 
 #include "chroma/bowed_string_voice.h"
 #include "chroma/instrument_voice.h"
@@ -12,8 +13,85 @@
 
 namespace chroma {
 
+// Lo que cambia de un instrumento a otro cuando se frota a mano.
+struct BowPreset {
+    // Los laterales, muy por debajo de los de la sección: baten con el central y moverían el nivel, que aquí es de la mano.
+    std::array<float, 3> cents, gains;
+    float level;
+    float rosin, bite;           // Resina sostenida, y la de más mientras se aprieta de golpe
+    double rosin_hz, rosin_rise; // Su centro, rozando, y lo que sube a fondo
+    double open_soft, open_hard; // Corte del arco, en múltiplos de la fundamental
+    double tilt_soft, tilt_hard; // El polo que lo oscurece del todo con poca presión
+    // Una cuerda grave y floja se oye por sus armónicos: por debajo de aquí no se cierra más.
+    double least_open_hz, least_tilt_hz;
+    double most_hz, most_track;  // Ni se abre más que esto, o que tantas veces la fundamental
+    double full_open_hz, full_tilt_hz; // Lo que se abre a fondo, como poco, por grave que sea la nota
+    double grab_s;               // Lo que tarda en hablar rozando, además de los 16 ms de siempre
+    double vibrato_hz, vibrato_cents;  // Rozando; con la presión crecen
+    double vibrato_more;         // Cents de más a fondo
+    // La caja realza unas notas más que otras, hasta 8 dB. En un patrón es carácter; en una frase a mano el nivel lo pone la
+    // presión, así que se le quita casi todo. {nota, dB}, medido con la caja puesta.
+    std::span<const std::array<float, 2>> even;
+};
+
+inline constexpr std::array<std::array<float, 2>, 9> kCelloEven{{{36, 0}, {49, 0}, {51, -2.5f}, {53, -3.5f}, {55, -2.5f}, {58, -2.0f}, {60, -1.5f}, {62, -5.5f}, {64, -6.5f}}};
+inline constexpr BowPreset kCelloBow{
+    .cents = {0.0f, -4.5f, 5.1f},
+    .gains = {1.0f, 0.16f, 0.16f},
+    .level = 0.29f, // Con 0,83 de presión, casi como el cello que toca solo
+    .rosin = 0.10f, // Como en kCello
+    .bite = 15.0f,
+    .rosin_hz = 1750.0,
+    .rosin_rise = 700.0,
+    .open_soft = 1.9,
+    .open_hard = 26.0,
+    .tilt_soft = 1.3,
+    .tilt_hard = 40.0,
+    .least_open_hz = 340.0,
+    .least_tilt_hz = 230.0,
+    .most_hz = 2600.0, // Como en kCello: por encima, la presencia la pone la resina
+    .most_track = 9.0,
+    .full_open_hz = 2400.0,
+    .full_tilt_hz = 4500.0,
+    .grab_s = 0.13,
+    .vibrato_hz = 4.7,
+    .vibrato_cents = 4.0,
+    .vibrato_more = 8.0,
+    .even = kCelloEven,
+};
+
+// La viola: cuerdas más cortas y ligeras, que hablan antes, con menos resina y el vibrato algo más vivo. Se abre más que el
+// cello, pero no hasta donde llegaría un violín: su carácter está entre 400 Hz y 1,5 kHz, y ahí lo pone la caja.
+inline constexpr std::array<std::array<float, 2>, 21> kViolaEven{{{50, -1.5f}, {52, -1.5f}, {53, 0}, {55, -4.5f}, {57, -3}, {59, -3}, {61, -5.5f}, {65, -4}, {67, -8.5f}, {68, -8.5f}, {69, -6.5f}, {71, -6}, {72, -4}, {74, -9}, {77, -6.5f}, {79, -10}, {80, -10}, {81, -3}, {82, -6.5f}, {83, -8}, {84, -5}}};
+inline constexpr BowPreset kViolaBow{
+    .cents = {0.0f, -5.0f, 5.6f},
+    .gains = {1.0f, 0.16f, 0.16f},
+    .level = 0.53f,
+    .rosin = 0.06f,
+    .bite = 18.0f,
+    .rosin_hz = 1900.0,
+    .rosin_rise = 500.0,
+    .open_soft = 2.4,
+    .open_hard = 27.0,
+    .tilt_soft = 1.6,
+    .tilt_hard = 46.0,
+    .least_open_hz = 480.0,
+    .least_tilt_hz = 330.0,
+    .most_hz = 4300.0,
+    .most_track = 6.0,
+    .full_open_hz = 4200.0,
+    .full_tilt_hz = 6500.0,
+    .grab_s = 0.10,
+    .vibrato_hz = 5.0,
+    .vibrato_cents = 4.0,
+    .vibrato_more = 8.0,
+    .even = kViolaEven,
+};
+
+constexpr const BowPreset& bow_preset(Instrument instrument) noexcept { return instrument == Instrument::Viola ? kViolaBow : kCelloBow; }
+
 // Una cuerda frotada a mano. No tiene ataque, sostenido ni caída escritos: todo sale de la presión, muestra a muestra. Es la
-// cuerda del cello (tres sierras, paso bajo del arco y resina; la caja la pone la capa) con otra forma de excitarla:
+// cuerda de la sección (tres sierras, paso bajo del arco y resina; la caja la pone la capa) con otra forma de excitarla:
 //   - Más presión no es solo más volumen: abre los armónicos altos mucho más deprisa que la fundamental.
 //   - Apenas apoyado, el arco sopla: poca cuerda y resina suelta, como aire. A fondo, la resina se agarra a la cuerda y raspa
 //     una vez por vuelta, y el periodo tiembla.
@@ -21,6 +99,9 @@ namespace chroma {
 //   - Al cambiar de nota, el dedo cae: la cuerda cede un instante, el arco no se levanta y el vibrato vuelve a empezar.
 class BowVoice final : public IInstrumentVoice {
 public:
+    // De qué instrumento es la cuerda. Antes de start().
+    void set_preset(const BowPreset& preset) noexcept { preset_ = &preset; }
+
     void prepare(double sample_rate) noexcept override {
         sample_rate_ = sample_rate;
         fade_step_ = static_cast<float>(1.0 / (0.005 * sample_rate));
@@ -126,29 +207,16 @@ private:
         float sway_phase = 0.0f, sway_increment = 0.0f;
     };
 
-    // Los laterales, muy por debajo de los de la sección: baten con el central y moverían el nivel, que aquí es de la mano.
-    static constexpr std::array<float, 3> kCents{0.0f, -4.5f, 5.1f};
-    static constexpr std::array<float, 3> kGains{1.0f, 0.16f, 0.16f};
-    static constexpr float kLevel = 0.29f;    // Con 0,83 de presión, casi como el cello que toca solo
     static constexpr float kEasy = 0.4f;      // Lo que pesa la mano al rozar; con 1, lo mismo que el lápiz
     static constexpr float kFloor = 0.05f;    // Un roce ya suena, 26 dB por debajo de apretar a fondo
-    static constexpr float kRosin = 0.10f;    // Como en kCello
-    static constexpr float kBite = 15.0f;     // Resina de más mientras se aprieta de golpe
     static constexpr float kBreath = 0.045f;  // La que se oye con el arco casi en el aire
-    static constexpr double kOpenSoft = 1.9, kOpenHard = 26.0; // Corte del arco, en múltiplos de la fundamental
-    static constexpr double kTiltSoft = 1.3, kTiltHard = 40.0; // El polo que lo oscurece del todo con poca presión
-    // Una cuerda grave y floja se oye por sus armónicos: por debajo de aquí no se cierra más.
-    static constexpr double kLeastOpenHz = 340.0, kLeastTiltHz = 230.0;
-    static constexpr double kMostHz = 2600.0; // Como en kCello: por encima, la presencia la pone la resina
 
-    // La caja realza unas notas más que otras, hasta 8 dB. En un patrón es carácter; en una frase a mano el nivel lo pone la
-    // presión, así que se le quita casi todo. {nota, dB}, medido con la caja puesta.
-    static constexpr std::array<std::array<float, 2>, 9> kEven{{{36, 0}, {49, 0}, {51, -2.5f}, {53, -3.5f}, {55, -2.5f}, {58, -2.0f}, {60, -1.5f}, {62, -5.5f}, {64, -6.5f}}};
-    static float evenness(float midi) noexcept {
+    float evenness(float midi) const noexcept {
+        const auto even = preset_->even;
         std::size_t i = 1;
-        while (i + 1 < kEven.size() && midi > kEven[i][0]) ++i;
-        const auto& [low, from] = kEven[i - 1];
-        const auto& [high, to] = kEven[i];
+        while (i + 1 < even.size() && midi > even[i][0]) ++i;
+        const auto& [low, from] = even[i - 1];
+        const auto& [high, to] = even[i];
         const float t = std::clamp((midi - low) / (high - low), 0.0f, 1.0f);
         return std::pow(10.0f, (from + t * (to - from)) / 20.0f);
     }
@@ -166,12 +234,12 @@ private:
         // Lo que se acaba de apretar: sube en unos milisegundos y se olvida en menos de una décima.
         bite_ = std::max(0.0f, pressure_ - settled_);
         goal_ = loudness(target_);
-        lock_coef_ = smoothing_coef(0.016 + 0.13 * (1.0 - pressure_) * (1.0 - pressure_), sample_rate_);
+        lock_coef_ = smoothing_coef(0.016 + preset_->grab_s * (1.0 - pressure_) * (1.0 - pressure_), sample_rate_);
 
         const double hz = 440.0 * std::exp2((midi_ - 69.0) / 12.0);
-        vibrato_phase_ += static_cast<float>((4.7 + 0.7 * pressure_) * vibrato_pace_ * kControlInterval / sample_rate_);
+        vibrato_phase_ += static_cast<float>((preset_->vibrato_hz + 0.7 * pressure_) * vibrato_pace_ * kControlInterval / sample_rate_);
         if (vibrato_phase_ >= 1.0f) vibrato_phase_ -= 1.0f;
-        const double bend = vibrato_ * (4.0 + 8.0 * pressure_) * parabolic_sine(vibrato_phase_) // Más intensidad, más vibrato
+        const double bend = vibrato_ * (preset_->vibrato_cents + preset_->vibrato_more * pressure_) * parabolic_sine(vibrato_phase_) // Más intensidad, más vibrato
                             - 10.0 * bite_ - 2.5 * pressure_ * pressure_;                       // El arco pesado tira de la cuerda
         increment_ = hz / sample_rate_ * cents(bend);
         for (std::size_t i = 0; i < players_.size(); ++i) {
@@ -180,21 +248,21 @@ private:
             if (player.drift_phase >= 1.0f) player.drift_phase -= 1.0f;
             player.sway_phase += player.sway_increment;
             if (player.sway_phase >= 1.0f) player.sway_phase -= 1.0f;
-            player.current = cents(kCents[i] + 1.3 * parabolic_sine(player.drift_phase));
-            player.gain = kGains[i] * (1.0f + (0.10f - 0.05f * pressure_) * parabolic_sine(player.sway_phase));
+            player.current = cents(preset_->cents[i] + 1.3 * parabolic_sine(player.drift_phase));
+            player.gain = preset_->gains[i] * (1.0f + (0.10f - 0.05f * pressure_) * parabolic_sine(player.sway_phase));
         }
-        even_ = kLevel * evenness(midi_);
+        even_ = preset_->level * evenness(midi_);
         // Una cuerda que arranca o que se aprieta de más no da dos vueltas iguales.
         jitter_ = static_cast<float>(cents(1.2 + 14.0 * bite_ + 6.0 * (1.0 - lock_) + 7.0 * std::max(0.0f, pressure_ - 0.75f)) - 1.0);
 
         const double open = std::min(1.0, std::pow(static_cast<double>(pressure_), 0.9) + 0.30 * bite_) * (0.45 + 0.55 * contact_);
-        const double most = std::max(kMostHz, 9.0 * hz);
-        const double soft = std::max(kOpenSoft * hz, kLeastOpenHz), hard = std::max(kOpenHard * hz, 2400.0);
+        const double most = std::max(preset_->most_hz, preset_->most_track * hz);
+        const double soft = std::max(preset_->open_soft * hz, preset_->least_open_hz), hard = std::max(preset_->open_hard * hz, preset_->full_open_hz);
         string_filter_.set(std::min(soft * std::pow(hard / soft, open), most), 0.6, sample_rate_);
-        const double dull = std::max(kTiltSoft * hz, kLeastTiltHz), clear = std::max(kTiltHard * hz, 4500.0);
+        const double dull = std::max(preset_->tilt_soft * hz, preset_->least_tilt_hz), clear = std::max(preset_->tilt_hard * hz, preset_->full_tilt_hz);
         const double tilt = std::min(dull * std::pow(clear / dull, open), 0.4 * sample_rate_);
         tilt_coef_ = static_cast<float>(1.0 - std::exp(-2.0 * std::numbers::pi * tilt / sample_rate_));
-        rosin_filter_.set(1750.0 + 700.0 * pressure_, 1.3, sample_rate_);
+        rosin_filter_.set(preset_->rosin_hz + preset_->rosin_rise * pressure_, 1.3, sample_rate_);
         friction_coef_ = static_cast<float>(1.0 - std::exp(-2.0 * std::numbers::pi * std::min(3.0 * hz / sample_rate_, 0.25)));
     }
 
@@ -256,12 +324,13 @@ private:
         const float grip = std::min(1.0f, pressure_ + bite_);
         const float scrape = 1.0f - grip + grip * (0.30f + 1.75f * slip * slip);
         const float touching = goal_ > 0.0f || level_ > 1.0e-3f ? contact_ : 0.0f;
-        const float amount = level_ * (0.65f + 1.4f * pressure_ * pressure_ + kBite * bite_ + 1.6f * yielding_) + kBreath * std::min(1.0f, 20.0f * level_) * (1.0f - pressure_);
-        const float rosin = rosin_filter_.bandpass(noise()) * kRosin * amount * touching * scrape * (0.15f + 1.4f * friction_);
+        const float amount = level_ * (0.65f + 1.4f * pressure_ * pressure_ + preset_->bite * bite_ + 1.6f * yielding_) + kBreath * std::min(1.0f, 20.0f * level_) * (1.0f - pressure_);
+        const float rosin = rosin_filter_.bandpass(noise()) * preset_->rosin * amount * touching * scrape * (0.15f + 1.4f * friction_);
 
         return (tilt_state_ * sounding + rosin) * envelope_ * even_;
     }
 
+    const BowPreset* preset_ = &kCelloBow;
     double sample_rate_ = 48000.0;
     std::array<Player, 3> players_{};
     double increment_ = 0.0;
@@ -272,7 +341,7 @@ private:
     float lock_ = 0.0f;                // Cuánto ha agarrado el arco a la cuerda
     float yield_ = 0.0f, yielding_ = 0.0f;
     float vibrato_phase_ = 0.0f, vibrato_pace_ = 1.0f, vibrato_rise_ = 0.0f, vibrato_ = 0.0f;
-    float even_ = kLevel;              // Nivel de la nota
+    float even_ = 0.0f;                // Nivel de la nota
     float jitter_ = 0.0f, friction_ = 0.0f, friction_coef_ = 0.0f;
     float contact_ = 0.0f, envelope_ = 0.0f, attack_step_ = 0.0f;
     float press_coef_ = 1.0f, settle_coef_ = 1.0f, rise_coef_ = 1.0f, fall_coef_ = 1.0f, lock_coef_ = 1.0f, ring_coef_ = 1.0f;

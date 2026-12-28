@@ -16,7 +16,7 @@ const SAMPLE_TIME := 1.0 / 30.0 # s entre dos puntos. Como kPointsPerSecond, en 
 const QUIET_TIME := 0.25 # s: un toque más largo cuenta, aunque el lápiz no se mueva
 const PLUCK_CYCLE := 16.0 # Beats: el menor ciclo de un gesto de gotas sueltas. Como kPluckCycle, en bow.h
 const OVERRUN := 0.25 # Beats que puede pasarse de su ciclo sin ir al siguiente. Como kBowOverrun, en bow.h
-const AT_ONCE := 6 # Los que suenan a la vez. Como kMaxBowsPerLayer, en bow.h
+const AT_ONCE := 6 # Los que suenan a la vez. Como bows_at_once(), en bow.h
 # La vuelta, cuando suena solo: beats que hace de los cuatro sitios del lápiz que conoce el shader. El último es lo que tarda en
 # apagarse. Igual que en ribbon.gdshaderinc.
 const LIGHT_AGES: Array[float] = [0.0, 0.12, 0.4, 1.0]

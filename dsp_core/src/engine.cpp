@@ -1098,6 +1098,7 @@ void Engine::start_bow(std::size_t slot, std::size_t layer_index, const BowPoint
     voice.synth = &voice.bow;
     voice.midi = voice.asked = bow_note(harmony_.chord_at(scene_beat()), tone, layer.config.instrument, at.height, -1);
     voice.dwell = 0;
+    voice.bow.set_preset(bow_preset(layer.config.instrument));
     voice.bow.start(voice.midi, 1.0f, ~std::uint64_t{0}, static_cast<std::uint32_t>(note_counter_));
     steer(voice, at, tone, true);
     if (ramp > 0.0f) voice.bow.soften(ramp);

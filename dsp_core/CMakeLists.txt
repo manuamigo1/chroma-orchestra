@@ -46,7 +46,7 @@ if(BUILD_TESTING)
                   secciones costuras suite slice13
                   sala mono ataque arco
                   niveles exportar partitura pieza
-                  frotar arcos mano slice19a
+                  frotar arcos mano slice19a viola slice21a
                   pulsar pulso slice20a slice19c apagar)
         add_test(NAME dsp_${group}
                  COMMAND dsp_test ${PROJECT_SOURCE_DIR}/out/test_viola.wav ${group})

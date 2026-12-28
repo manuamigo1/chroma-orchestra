@@ -10,13 +10,45 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-### Toque continuo para el Lápiz y el Spray
+### Slice 21 — Toque continuo para la Acuarela/Spray y el Lápiz
 
-**Es el siguiente bloque, decidido (2026-12-28);** sin diseñar ni numerar. Hoy solo el Carbón, con el cello, tiene un toque continuo (`can_bow()`). Los pinceles que faltan se tocarían como él, con lo que ya hay de los Slices 19a a 19c: una voz por trazo, la presión sostiene y el gesto vuelve en su compás.
-- **Acuarela/Spray, la viola:** su propio timbre frotado. El de sus bucles no se toca.
-- **Lápiz, el clarinete:** no frota, sopla: necesita un timbre soplado en el que la presión sea el aire.
-- Cada timbre se aprueba de oído, en `dsp_core`, antes de llegar al lienzo.
-- **Por decidir:** si va en un slice o en dos, cómo se llama el toque del clarinete y si las gotas sueltas llegan también a él.
+**Diseño cerrado (2026-12-28). Hecho, el 21a; el siguiente es el 21b.** En el lienzo, hoy solo el Carbón, con el cello, tiene un toque continuo. Los otros dos pinceles se tocan como él, con lo que ya hay de los Slices 19a a 19d: una voz por trazo, la presión sostiene, y el gesto vuelve cada 1, 2 o 4 compases y se puede borrar, apagar, guardar y volver a ver.
+
+| Pincel | Instrumento | Toque | Registro | Voces a la vez |
+|---|---|---|---|---|
+| Carbón / Tiza | cello | arco, sin cambios | 36–64 | 6 |
+| Acuarela / Spray | viola | arco | 50–84 | 4 |
+| Lápiz | clarinete | soplo | 55–89 | 2 |
+
+**Decidido para los dos:**
+- **Límites:** 6 + 4 + 2, la mitad de las 24 voces. Lo continuo es lo último que se roba, así que el resto queda para bucles y gotas. `Bow.let_go()` pasa a contar por instrumento, como el motor.
+- **Capas:** una por instrumento y toque, aparte de sus bucles y dentro de las 12.
+- **Sus bucles no se tocan,** ni el timbre ni el dibujo.
+- **Versiones:** `kSoundVersion` y `DRAWING_VERSION` no suben. `FORMAT` es 5 solo en las obras con estos trazos, también si solo quedan en la cinta: una versión anterior tiene que rechazarlas, no abrirlas mal.
+- **GPU:** ni mallas ni pasadas nuevas. Como mucho, 0,3 ms más que hoy con 128 trazos, medido con `--only=coste`.
+- **Al acabar la vuelta,** el papel queda idéntico, como en el cello.
+- **Gotas sueltas para el clarinete: no.** Los trazos cortos con golpe de lengua ya dan el *staccato*.
+
+**Cuatro cortes, cada uno con sus tests y su commit:**
+
+1. **21a, viola frotada (`dsp_core`): completado y aprobado de oído (2026-12-28).** Cómo ha quedado, en `CLAUDE.md`.
+   - `BowVoice` saca sus constantes a un `BowPreset`: el del cello, idéntico bit a bit (lo vigilan dos huellas nuevas en `dsp_test`), y el de la viola, con su propia tabla para igualar las notas.
+   - **Timbre:** cálido y algo amaderado y nasal, de viola. Al abrir el corte respecto al cello, sin irse al brillo de un violín.
+   - `test_slice21a_viola.wav`: notas sueltas, crescendo, frase, acorde de 4 y conjunto con el cello.
+2. **21b, viola en el lienzo.** La fila «toque» sale también con Acuarela/Spray. El motor y el puente ya la admiten; en Godot faltan `Brushes.hand_of()`, el límite por instrumento de `Bow.let_go()` y el puente falso de los tests, que solo acepta el cello.
+   - **En reposo:** en papel, una aguada con 3 o 4 vetas anchas y suaves; de noche, un velo con pocos hilos anchos. Hoy el shader de noche no distingue una herramienta de otra: hace falta un aspecto propio.
+   - **La vuelta:** en papel, la aguada se rehumedece: el borde se funde hacia dentro y vuelve al secar, con lo que ya hace una acuarela recién pintada (`fresh`). De noche, una onda de luz a todo lo ancho, más lenta que el hilo del cello.
+   - Basta con capturas, sin boceto.
+3. **21c, clarinete soplado (`dsp_core`).** Voz nueva (`blown_voice.h`), con la caña, el tubo y el soplo de `ClarinetVoice` movidos por la presión, que es el aire.
+   - **Flojo:** aire y un hilo casi puro. La nota nace de la nada y nunca queda solo ruido.
+   - **Fuerte:** se abre la caña y crecen los armónicos. El tono baja apenas, como en uno real, y siempre muy sutil: **unos pocos cents**, para que no roce con el resto de la orquesta. Lo vigila un test.
+   - **Ataque:** apretar de golpe da un golpe de lengua; despacio, ninguno. A mitad de nota, un acento de aire.
+   - **Cambio de nota:** ligado y rápido, sin glissando y casi sin vibrato.
+   - Su `.wav`, con los mismos apartados a 2 voces, se aprueba de oído antes de seguir.
+4. **21d, clarinete en el lienzo.** El toque se llama «soplo».
+   - **Primero, un boceto HTML,** en papel y de noche, con dos variantes del vaho: es una animación nueva.
+   - **En reposo:** en papel, una línea nítida de grafito con un difumino leve; de noche, un hilo fino con un vaho tenue. La presión abre el vaho; la línea apenas engorda.
+   - **La vuelta:** en papel, un vaho de grafito se abre a los lados y se recoge; de noche, una bruma sale de la línea y se disipa.
 
 ## Futuro, a discutir
 
