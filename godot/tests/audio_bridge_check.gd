@@ -478,23 +478,26 @@ func _check_bows() -> void:
 	var waiting: float = await peak.call(0.2)
 	_check(live > 0.01 and set_it and place.section == 0 and place.beat == 0.0 and waiting < 0.1 * live, "En pausa, el arco suena bajo el lapiz y luego espera (%.3f y %.4f)" % [live, waiting])
 
-	# Cada sección dura 2 s y el arco, 1: suena en la A y calla en la B.
+	# Cada sección dura 2 s y el arco, 1: suena al principio de las dos.
 	audio.set_playing(true)
 	var heard := [0.0, 0.0]
 	var wrong := 0
-	var last := {"section": 0, "beat": 0.0}
+	var silent := 0.0
+	var last := 0.0
 	var end := Time.get_ticks_usec() + 5500000
 	while Time.get_ticks_usec() < end:
 		await process_frame
 		place = audio.get_section_place()
-		wrong += int(place.beat < 0.0 or place.beat >= 4.0 or (place.section == last.section and place.beat < last.beat))
-		var own: PackedFloat64Array = place.passes[place.section]
-		var other: PackedFloat64Array = place.passes[1 - place.section]
-		wrong += int(own[0] != place.beat or own[1] != 4.0 or not other.is_empty() and not is_equal_approx(other[0], place.beat + 4.0)) # Las vueltas de cada una
-		last = place
-		if place.beat > 0.3 and place.beat < 1.8:
+		var piece: PackedFloat64Array = place.piece
+		wrong += int(piece[0] < last or piece.slice(1) != PackedFloat64Array([8.0, 0.0, 4.0]))
+		wrong += int(place.section != int(fposmod(piece[0], 8.0) >= 4.0) or not is_equal_approx(place.beat, piece[0] - 4.0 * place.section))
+		last = piece[0]
+		var into := fposmod(last, 4.0)
+		if into > 0.3 and into < 1.8:
 			heard[place.section] = maxf(heard[place.section], audio.get_layer_levels()[0])
-	_check(heard[0] > 0.01 and heard[1] < 0.2 * heard[0] and wrong == 0, "Al dar a Play suena en su beat y solo en su seccion (%.3f y %.4f)" % heard)
+		elif into > 3.2:
+			silent = maxf(silent, audio.get_layer_levels()[0])
+	_check(minf(heard[0], heard[1]) > 0.01 and silent < 0.2 * minf(heard[0], heard[1]) and wrong == 0, "Al dar a Play suena en su beat de cada compas, en la A y en la B (%.3f y %.3f; entre medias, %.4f)" % [heard[0], heard[1], silent])
 	audio.set_bow_mask(3, 0x0000FFFF)
 	audio.set_playing(false)
 
@@ -510,7 +513,7 @@ func _check_bows() -> void:
 	var second := func(bytes: PackedByteArray, from: float, to: float) -> int:
 			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
 	var photo: PackedByteArray = await save.call(func() -> bool: return audio.start_export(path))
-	_check(second.call(photo, 0.1, 0.5) > 300 and second.call(photo, 0.1, 0.5) > 4 * second.call(photo, 1.2, 1.9), "Al exportar, el arco esta en su beat y sin lo borrado")
+	_check(second.call(photo, 0.1, 0.5) > 300 and second.call(photo, 2.1, 2.5) > 300 and second.call(photo, 0.1, 0.5) > 4 * second.call(photo, 1.2, 1.9), "Al exportar, el arco esta en cada compas y sin lo borrado")
 
 	# En la partitura, a mano en el beat 5 y después en el suyo, el 0 de la A.
 	var score: Node = audio.new_score()
@@ -525,15 +528,14 @@ func _check_bows() -> void:
 		score.advance(1.0 / 30.0)
 	score.lift_bow()
 	_check(score.set_bow(7, 0, 0, 0.0, 0, points), "  y escribe el arco con su gesto")
-	var passes: Array = score.get_section_place().passes
-	var here: float = score.get_clock_beat()
-	_check(absf(passes[0][0] - here) < 1e-6 and absf(passes[1][0] - (here - 4.0)) < 1e-6 and passes[0].size() == 2 and passes[1].size() == 2, "  y cuando empezo cada seccion %s" % [passes])
+	var piece: PackedFloat64Array = score.get_section_place().piece
+	_check(absf(piece[0] - score.get_clock_beat()) < 1e-6 and piece.slice(1) == PackedFloat64Array([8.0, 0.0, 4.0]), "  y sabe su sitio en la pieza %s" % [piece])
 	while score.get_clock_beat() < 15.99:
 		score.advance(1.0 / 30.0)
 	score.finish(16.0)
 	var tape: PackedByteArray = await save.call(func() -> bool: return audio.start_score_export(score, path))
-	var spots := [second.call(tape, 0.0, 2.4), second.call(tape, 2.6, 3.4), second.call(tape, 4.1, 4.9), second.call(tape, 6.5, 7.9)]
-	_check(spots[0] == 0 and spots[1] > 300 and spots[2] > 300 and spots[3] < spots[2] / 4, "  que suena al pintarse y vuelve en su sitio %s" % [spots])
+	var spots := [second.call(tape, 0.0, 2.4), second.call(tape, 2.6, 3.4), second.call(tape, 4.1, 4.9), second.call(tape, 5.5, 5.9), second.call(tape, 6.1, 6.9)]
+	_check(spots[0] == 0 and spots[1] > 300 and spots[2] > 300 and spots[3] < spots[2] / 4 and spots[4] > 300, "  que suena al pintarse y vuelve en su sitio %s" % [spots])
 	score.free()
 
 	audio.clear_bow(3)
@@ -713,8 +715,8 @@ func _check_painted_bow() -> void:
 	var second := func(from: float, to: float) -> int:
 			return _loudest_in(bytes.slice(0, 44 + 6 * int(48000 * to)).slice(44 + 6 * int(48000 * from) - 44))
 	var start: float = 0.5 * bow.beat
-	var parts := [second.call(0.0, start - 0.05), second.call(start + 0.2, start + 0.7), second.call(3.3, 3.9), second.call(4.0 + start + 0.2, 4.0 + start + 0.7)]
-	_check(began_writing and parts[0] < 30 and parts[1] > 300 and parts[2] < parts[1] / 4 and parts[3] > 300, "  y en la partitura suena al pintarse, calla en la B y vuelve en la A %s" % [parts])
+	var parts := [second.call(0.0, start - 0.05), second.call(start + 0.2, start + 0.7), second.call(start + 1.3, start + 1.9), second.call(start + 2.2, start + 2.7), second.call(start + 4.2, start + 4.7)]
+	_check(began_writing and parts[0] < 30 and parts[1] > 300 and parts[2] < parts[1] / 4 and parts[3] > 300 and parts[4] > 300, "  y en la partitura suena al pintarse y vuelve en cada compas %s" % [parts])
 
 	# La que se ve, que es también la del vídeo: el arco se recorre en la vuelta en la que suena, y solo ahí.
 	var deaf: Node = load("res://scripts/replay_audio.gd").new()
@@ -731,12 +733,12 @@ func _check_painted_bow() -> void:
 		shown.advance(1.0 / 30.0)
 		var passing: Variant = shown.strokes[0]._light.get_instance_shader_parameter(&"passing") if not shown.strokes.is_empty() else null
 		var on: bool = passing != null and passing.x > 0.1
-		var into := fposmod(deaf.beat - bow.beat, 8.0)
-		var due: bool = deaf.beat > 8.0 and deaf.beat < reel.beats
+		var into := fposmod(deaf.beat - bow.beat, 4.0)
+		var due: bool = deaf.beat > bow.beat + 3.9 and deaf.beat < reel.beats
 		lit[0] += int(on and due and into < bow.points[-5])
 		lit[1] += int(not on and due and into > 0.35 and into < bow.points[-5])
 		lit[2] += int(on and (not due or into > bow.points[-5] + 0.5))
-	_check(lit[0] > 15 and lit[1] == 0 and lit[2] == 0, "  y se recorre justo entonces, en cada vuelta de la A menos la primera %s" % [lit])
+	_check(lit[0] > 15 and lit[1] == 0 and lit[2] == 0, "  y se recorre justo entonces, en cada compas menos en el que se pinto %s" % [lit])
 	audio.close_replay()
 	shown.get_parent().free()
 	deaf.free()

@@ -8,6 +8,7 @@ const Quiet := preload("res://tests/quiet.gd")
 const Replay := preload("res://scripts/replay.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Film := preload("res://scripts/film.gd")
+const Bow := preload("res://scripts/bow.gd")
 const Brushes := preload("res://scripts/brushes.gd")
 
 const SIZE := Vector2i(1152, 648)
@@ -153,8 +154,9 @@ func _film() -> void:
 	var shots := _shots
 	var while_minimized := 0.0
 	var walked := Vector2(INF, -INF) # El recorrido del arco, en px de la pincelada, y cuántos beats se ha visto
-	var seen_at := Vector2(INF, -INF) # beats de la pieza; y el último, contado desde su A
+	var seen_at := Vector2(INF, -INF) # beats de la pieza; y el último, contado desde que le tocó
 	var latest := 0.0
+	var bow := {}
 	var pictured := false
 	while film.is_running:
 		var before := Time.get_ticks_usec()
@@ -167,7 +169,8 @@ func _film() -> void:
 				var head: float = light.get_instance_shader_parameter(&"trail").x
 				walked = Vector2(minf(walked.x, head), maxf(walked.y, head))
 				seen_at = Vector2(minf(seen_at.x, film._deaf.beat), maxf(seen_at.y, film._deaf.beat))
-				latest = maxf(latest, fposmod(film._deaf.beat, 16.0))
+				bow = film._painting.strokes[0].bow
+				latest = maxf(latest, fposmod(film._deaf.beat - bow.beat + 0.1, 4.0) - 0.1)
 				if head > 500.0 and not pictured and not shots.is_empty():
 					pictured = true
 					Image.create_from_data(film.size.x, film.size.y, false, Image.FORMAT_RGBA8, _last).save_png(shots.path_join("fotograma_arco.png"))
@@ -184,7 +187,7 @@ func _film() -> void:
 		if Time.get_ticks_usec() - began > 90.0e6:
 			film.cancel()
 	_check(_audio.get_video_state() == Film.State.DONE, "  y acaba: %d fotogramas en %.1f s; la app no se para mas de %.0f ms" % [film.frames, (Time.get_ticks_usec() - began) * 1.0e-6, worst])
-	_check(walked.x < 250.0 and walked.y > 800.0 and seen_at.x > 15.9 and latest < 4.0, "  con el arco recorrido entero cada vez que vuelve la A (de %.0f a %.0f px; beats %.1f a %.1f, y nunca pasado el %.1f)" % [walked.x, walked.y, seen_at.x, seen_at.y, latest])
+	_check(walked.x < 250.0 and walked.y > 800.0 and seen_at.x > bow.beat + 3.9 and seen_at.y > 40.0 and latest < Bow.length(bow) + 0.5, "  con el arco recorrido entero en cada compas (de %.0f a %.0f px; beats %.1f a %.1f, y nunca pasados %.1f de los %.1f que dura)" % [walked.x, walked.y, seen_at.x, seen_at.y, latest, Bow.length(bow)])
 	_check(while_minimized >= 0.8, "  tambien con la ventana minimizada")
 	_check(FileAccess.file_exists(_out) and not FileAccess.file_exists(_out + ".parte") and DisplayServer.window_get_vsync_mode() == vsync, "  con su archivo, sin restos y con la pantalla como estaba")
 	_write_grid(film.size, film.frames / 30.0)

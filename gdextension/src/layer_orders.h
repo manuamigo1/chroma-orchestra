@@ -61,10 +61,7 @@ inline godot::PackedFloat32Array make_plucks(const chroma::Scene& scene, int rol
     godot::PackedFloat32Array list;
     if (stroke.count == 0) return list;
     const chroma::HarmonyEngine& harmony = scene.harmony;
-    double start = 0.0; // Donde empieza su sección por primera vez
-    for (std::size_t i = harmony.order_size(); i-- > 0;) {
-        if (harmony.span(i).section == stroke.section) start = harmony.span(i).start;
-    }
+    const double start = harmony.first_start(stroke.section);
     const float* const from = points.ptr();
     std::size_t next = 1; // El primer punto que queda por delante: los cruces casi siempre avanzan
     const double rate = scene.bpm / 60.0;
@@ -84,33 +81,19 @@ inline godot::PackedFloat32Array make_plucks(const chroma::Scene& scene, int rol
     return list;
 }
 
-// Una vuelta de una sección: cuál es, los beats que hace que empezó y lo que dura.
-struct SectionPass {
-    int section;
-    double since, length;
-};
-
-// Dónde se está: la sección y lo que lleva. `passes` dice además cuándo han empezado las últimas vueltas, para saber por dónde
-// va un trazo de arco: para los de la A y para los de la B, [beats que hace, duración] de cada una, de la más reciente a la
-// más antigua. Los de una sección que la escena no tiene suenan en la primera, como en Engine::follow_bows().
-inline godot::Dictionary make_place(int section, double beat, const chroma::HarmonyEngine* harmony, const std::vector<SectionPass>& recent) {
+// Dónde se está. `section` y `beat` es lo que guarda un gesto que empiece ahora (chroma::BowStroke). `piece` es el sitio en la
+// pieza, para saber por dónde va cada uno (chroma::BowCycle): los beats que lleva la escena, lo que dura la pieza y dónde empiezan
+// por primera vez la A y la B. Sin escena, vacío.
+inline godot::Dictionary make_place(double scene_beat, const chroma::HarmonyEngine* harmony) {
+    const int section = harmony ? harmony->span_at(scene_beat).section : 0;
+    godot::PackedFloat64Array piece;
+    if (harmony) {
+        for (const double number : {scene_beat, harmony->length_beats(), harmony->first_start(0), harmony->first_start(1)}) piece.push_back(number);
+    }
     godot::Dictionary place;
     place["section"] = section;
-    place["beat"] = beat;
-    godot::Array passes;
-    for (int own = 0; own < static_cast<int>(chroma::HarmonyEngine::kMaxSections); ++own) {
-        bool known = false;
-        for (std::size_t i = 0; harmony && i < harmony->order_size(); ++i) known |= harmony->span(i).section == own;
-        const int home = known || !harmony ? own : harmony->span(0).section;
-        godot::PackedFloat64Array numbers;
-        for (const SectionPass& pass : recent) {
-            if (pass.section != home) continue;
-            numbers.push_back(pass.since);
-            numbers.push_back(pass.length);
-        }
-        passes.push_back(numbers);
-    }
-    place["passes"] = passes;
+    place["beat"] = harmony ? scene_beat - harmony->first_start(section) : 0.0;
+    place["piece"] = piece;
     return place;
 }
 

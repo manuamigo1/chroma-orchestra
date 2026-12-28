@@ -61,6 +61,21 @@ bool BowStroke::is_open(double beat) const noexcept {
     return (phase_mask >> bit) & 1u;
 }
 
+BowCycle::BowCycle(const BowStroke& stroke, const HarmonyEngine& harmony, bool plucked) noexcept {
+    constexpr double kRounding = 1.0e-9;
+    while (plucked ? stroke.length() >= cycle : stroke.length() > cycle + kBowOverrun) cycle *= 2.0;
+    block = harmony.length_beats() * std::ceil(cycle / harmony.length_beats() - kRounding);
+    phase = std::fmod(std::fmod(harmony.first_start(stroke.section) + stroke.start_beat, block), cycle);
+    if (cycle - phase < 1.0e-6) phase = 0.0; // Justo en la barra, por muy poco antes: si no, faltaría una vuelta
+    passes = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil((block - phase) / cycle - kRounding)));
+}
+
+std::int64_t BowCycle::last_at(double beat) const noexcept {
+    const double blocks = std::floor(beat / block);
+    const auto within = static_cast<std::int64_t>(std::floor((beat - blocks * block - phase) / cycle));
+    return static_cast<std::int64_t>(blocks) * passes + std::min(within, passes - 1); // -1: la última del bloque anterior
+}
+
 bool limit_bow(BowStroke& stroke, bool tap) noexcept {
     if (!(stroke.start_beat >= 0.0) || !std::isfinite(stroke.start_beat)) return false;
     const std::size_t given = std::min<std::size_t>(stroke.count, BowStroke::kMaxPoints);

@@ -12,7 +12,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 19c — Bucle de los arcos y orden del paisaje
 
-**Diseño aprobado (2026-12-28), sin empezar.** Va antes del 20b, en dos commits.
+**Diseño aprobado (2026-12-28).** Va antes del 20b, en dos commits. El bucle está completado, aprobado de oído y probado con la Wacom. Lo siguiente es el orden del paisaje, sin empezar.
 
 **Bucle de 1, 2 o 4 compases, para arcos y gotas sueltas:**
 - **Ciclo:** el menor de 4, 8 o 16 beats en el que cabe el gesto; si dura más, 8, 16… compases, entero. Se deduce del beat de su último punto: `FORMAT` no sube.
@@ -59,7 +59,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 **Decidido:**
 - **Instrumentos:** arpa y celesta, con Gotas/Puntos; con un pigmento claro, la celesta, como hasta ahora. Sus voces ya existen y no se tocan. El clarinete necesita antes un timbre soplado: queda fuera.
-- **Notas:** la altura (Y) elige la nota y el color, entre cuáles, con la regla de los arcos (`bow_note()`): tierras, fundamental y quinta; cuerpo, la tríada; luces, también la 7.ª y la 9.ª. Se guarda la altura, nunca la nota. El gesto vuelve cada 1, 2 o 4 compases (Slice 19c), así que la melodía **no se repite idéntica**: conserva el ritmo y el dibujo, y sus notas se adaptan al acorde vigente en cada vuelta, dentro de una sección y al cruzar de A a B. También cambia con la escena.
+- **Notas:** la altura (Y) elige la nota y el color, entre cuáles, con la regla de los arcos (`bow_note()`): tierras, fundamental y quinta; cuerpo, la tríada; luces, también la 7.ª y la 9.ª. Se guarda la altura, nunca la nota. El gesto vuelve cada 4 compases (véase el 20b), así que la melodía **no se repite idéntica**: conserva el ritmo y el dibujo, y sus notas se adaptan al acorde vigente en cada vuelta, dentro de una sección y al cruzar de A a B. También cambia con la escena.
 - **Ritmo:** en directo, el de la mano. Al volver, el trazo entero se acerca a la semicorchea más próxima y se corrigen tres cuartas partes del desvío. Dentro del trazo no se ajusta nada: un *glissando* conserva su forma.
 - **Un solo lienzo:** convive con bucles y arcos. Los dos modos siguen en «Futuro, a discutir».
 
@@ -115,6 +115,8 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 #### Slice 20b — En el lienzo
 
 La fila «toque», las gotas, la capa, la grabación, la goma, Deshacer y Rehacer, la simetría, la cinta, el archivo y la exportación.
+- **Ciclo base de 4 compases, decidido (2026-12-28):** con la regla del 19c, cada toque suelto es un bucle de 1 compás, y una melodía de varios compases hecha a toques se amontona en uno. En las gotas sueltas, el ciclo pasa a ser de 16 beats como poco; un gesto más largo sigue subiendo a 8, 16… compases. Los arcos no cambian: 1, 2 o 4.
+  - Se cambia a la vez en `BowCycle` (`bow.h`) y en `Bow.cycle()` (`bow.gd`), los dos con `plucked`, y en los tests `arcos`, `pulso`, `vuelta` y `audio_bridge_check.gd`. `test_slice19c_bucle.wav` cambia con ello.
 - **Tests:** grupo `gotas` del lienzo, con ventana también el dibujo; que un arrastre cuente como un trazo y un Deshacer; gotas sueltas en la pieza de `cinta`, `obras` y `rehacer`; una obra sin ellas se escribe igual que antes. `audio_bridge_check.gd`, con una obra guardada y exportada.
 - **Con la Wacom:** pintar una melodía sobre los bucles, borrarla a trozos, guardarla y abrirla. Aquí se ve si los 128 trazos se quedan cortos.
 

@@ -188,10 +188,10 @@ int ScoreRecorder::section_at(double seconds) const noexcept {
     return span ? span->section : 0;
 }
 
-double ScoreRecorder::section_beat_at(double seconds) const noexcept {
+double ScoreRecorder::scene_beat_at(double seconds) const noexcept {
     double scene_beat = 0.0;
-    const auto span = span_at(seconds, scene_beat);
-    return span ? scene_beat - span->start : 0.0;
+    span_at(seconds, scene_beat);
+    return scene_beat;
 }
 
 std::uint32_t ScoreRecorder::scene_tag_at(double seconds) const noexcept {

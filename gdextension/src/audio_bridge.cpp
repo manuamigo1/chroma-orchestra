@@ -334,13 +334,7 @@ int AudioBridge::get_section() const {
 Dictionary AudioBridge::get_section_place() const {
     double scene_beat = 0.0;
     const chroma::HarmonyEngine& harmony = current_harmony(scene_beat);
-    const chroma::HarmonyEngine::Span span = harmony.span_at(scene_beat);
-    std::vector<SectionPass> recent;
-    for (std::uint64_t back = 0; back <= std::min<std::uint64_t>(span.index, harmony.order_size()); ++back) {
-        const chroma::HarmonyEngine::Span pass = harmony.span(span.index - back);
-        recent.push_back({pass.section, scene_beat - pass.start, pass.length});
-    }
-    return make_place(span.section, scene_beat - span.start, &harmony, recent);
+    return make_place(scene_beat, &harmony);
 }
 
 bool AudioBridge::start_export(const String& path) {

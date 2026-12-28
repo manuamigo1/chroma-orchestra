@@ -13,7 +13,7 @@
 namespace chroma {
 
 // Gotas sueltas: el lápiz pulsa cuerdas. Cada toque es una nota y, al arrastrar, suena cada cuerda que cruza. El gesto es el de
-// un arco (BowStroke) y vuelve en su beat, pero aquí la mano solo decide cuándo se pulsa cada cuerda: después, la nota se
+// un arco (BowStroke) y vuelve en su ciclo (BowCycle), pero aquí la mano solo decide cuándo se pulsa cada cuerda: después, la nota se
 // apaga sola. Se guarda la altura, nunca la nota: la altura elige la cuerda y el color, cuáles hay (bow_colour).
 //
 // La cuenta de qué cuerda suena, cuándo y con qué fuerza es una sola, PluckHand: la siguen el lápiz en vivo, lo grabado y quien

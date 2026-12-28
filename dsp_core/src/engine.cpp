@@ -999,30 +999,14 @@ std::uint64_t Engine::follow_bows(std::size_t layer_index) noexcept {
             continue;
         }
         // Las dos vueltas que rodean al reloj: la última que ha empezado y la siguiente.
-        const auto here = static_cast<std::int64_t>(harmony_.span_at(scene_beat()).index);
-        const auto around = static_cast<std::int64_t>(harmony_.order_size()) + 1;
-        bool known = false;
-        for (std::size_t i = 0; i < harmony_.order_size(); ++i) known |= harmony_.span(i).section == bow.stroke.section;
-        const int section = known ? bow.stroke.section : harmony_.span(0).section;
+        const BowCycle cycle(bow.stroke, harmony_, plucked);
         // Con signo: tras un cambio de tempo, el principio de una vuelta puede caer antes de la muestra 0.
         const auto sample_of = [&](double beat) { return static_cast<std::int64_t>(clock_.sample_at(origin_ + beat)); };
         const auto position = static_cast<std::int64_t>(now);
-        const auto start_in = [&](std::int64_t index) { // Negativo si no es de los suyos
-            if (index < 0) return -1.0;
-            const HarmonyEngine::Span span = harmony_.span(static_cast<std::uint64_t>(index));
-            return span.section == section ? span.start + std::fmod(bow.stroke.start_beat, span.length) : -1.0;
-        };
-        std::int64_t latest = -1, coming = -1;
-        double latest_start = 0.0, next_start = 0.0;
-        for (std::int64_t index = here - around; index <= here + 2 * around; ++index) {
-            const double start = start_in(index);
-            if (start < 0.0) continue;
-            next_start = start;
-            coming = index;
-            if (sample_of(start) > position) break;
-            latest = index;
-            latest_start = start;
-        }
+        std::int64_t coming = std::max<std::int64_t>(cycle.last_at(scene_beat()) - 1, 0); // Una menos, por el redondeo
+        while (sample_of(cycle.start(coming)) <= position) ++coming;
+        const std::int64_t latest = coming - 1;
+        const double latest_start = latest >= 0 ? cycle.start(latest) : 0.0, next_start = cycle.start(coming);
         const std::int64_t next = sample_of(next_start);
         bow.next = static_cast<std::uint64_t>(next);
         if (latest >= 0) {
@@ -1033,9 +1017,11 @@ std::uint64_t Engine::follow_bows(std::size_t layer_index) noexcept {
                 bow.pass = pass;
                 bow.start = latest_start;
                 const auto shortest = static_cast<std::int64_t>(kMinJoinSeconds * sample_rate_);
+                // Solo calla la que se ha tocado a mano. Si el gesto se ha pasado un poco de su ciclo, la siguiente ya va por ahí.
+                const bool heard = bow.lifted && origin_ + latest_start < bow.touched + cycle.cycle - kBowOverrun;
                 if (plucked) {
-                    if (!bow.lifted) start_run(slot, position - begin);
-                } else if (!bow.lifted && (position == begin || end > position + shortest)) {
+                    if (!heard) start_run(slot, position - begin);
+                } else if (!heard && (position == begin || end > position + shortest)) {
                     start_bow(slot, layer_index, played(bow.stroke, scene_beat() - latest_start), bow.stroke.tone, position == begin ? 0.0f : kReentrySeconds);
                 }
             }

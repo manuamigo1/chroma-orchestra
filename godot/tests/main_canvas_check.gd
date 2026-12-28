@@ -7654,11 +7654,15 @@ func _lit_bows() -> Array:
 func _check_bow_passes() -> void:
 	var points := PackedFloat32Array([0.0, 0.5, 0.2, 0.0, 0.0, 1.0, 0.5, 0.8, 0.0, 10.0, 3.0, 0.5, 0.8, 0.0, 10.0, 4.0, 0.5, 0.0, 0.0, 30.0])
 	var bow := {section = 0, beat = 14.0, points = points}
-	var none := PackedFloat64Array()
-	_check(Bow.since_start(bow, [PackedFloat64Array([15.0, 16.0]), none]) == 1.0, "Un arco va por donde vaya su seccion")
-	_check(Bow.since_start(bow, [PackedFloat64Array([1.0, 16.0, 17.0, 16.0]), none]) == 3.0, "  tambien al cruzar a la vuelta siguiente")
-	_check(Bow.since_start(bow, [none, PackedFloat64Array([15.0, 16.0])]) == INF and Bow.since_start(bow, [PackedFloat64Array([3.0, 16.0]), none]) == INF, "  y si aun no le ha tocado, nada")
-	_check(Bow.since_start(bow, [PackedFloat64Array([7.0, 8.0]), none]) == 1.0, "En una seccion mas corta suena donde le toque, como en el motor")
+	var place := func(beat: float, whole := 64.0) -> PackedFloat64Array: return PackedFloat64Array([beat, whole, 0.0, 0.5 * whole])
+	var starts := func(gesture: Dictionary, piece: PackedFloat64Array, back: float) -> Array: return Array(Bow.since_start(gesture, piece, back))
+	_check(starts.call(bow, place.call(15.0), 9.0) == [1.0, 5.0, 9.0] and starts.call(bow, place.call(15.0), INF) == [1.0, 5.0, 9.0, 13.0], "Un arco vuelve en cada compas, desde el principio de la pieza")
+	_check(starts.call(bow, place.call(1.0), INF) == [] and starts.call(bow, PackedFloat64Array(), INF) == [], "  y si aun no le ha tocado, nada")
+	_check(starts.call(bow, place.call(65.0), 7.0) == [3.0, 7.0], "  tambien al cruzar a la vuelta siguiente")
+	var longer := func(beats: float, section := 0) -> Dictionary: return {section = section, beat = 13.0, points = PackedFloat32Array([0.0, 0.5, 0.5, 0.0, 0.0, beats, 0.5, 0.5, 0.0, 10.0])}
+	_check([1.0, 4.2, 4.3, 8.2, 9.0, 17.0].map(func(beats: float) -> float: return Bow.cycle(longer.call(beats))) == [4.0, 4.0, 8.0, 8.0, 16.0, 32.0] and Bow.cycle(longer.call(4.2), true) == 8.0, "Cada 1, 2, 4 u 8 compases, el menor en el que cabe")
+	_check(starts.call(longer.call(12.0), place.call(15.0, 6.0), INF) == [2.0], "Si no cabe en la pieza, cada varias vueltas")
+	_check(starts.call(longer.call(12.0, 1), place.call(106.0, 104.0), 40.0) == [1.0, 9.0, 25.0], "En una de 26 compases, la rejilla empieza otra vez en cada vuelta")
 	_check(Bow.pen_at(bow, 0.5).is_equal_approx(Vector2(5.0, 0.5)) and Bow.pen_at(bow, 2.0).is_equal_approx(Vector2(10.0, 0.8)) and Bow.pen_at(bow, 3.5).is_equal_approx(Vector2(20.0, 0.4)), "El lapiz esta donde estuvo, tambien quieto, con su presion")
 	_check(Bow.pen_at(bow, -1.0).is_equal_approx(Vector2(0.0, 0.2)) and Bow.pen_at(bow, 9.0).is_equal_approx(Vector2(30.0, 0.0)), "  sin salirse de la pincelada")
 	_check(Bow.is_open(bow, 0xFFFF, 1.9) and not Bow.is_open(bow, 0xFFFF, 2.1) and Bow.is_open(bow, 0x80000000, 4.0), "Un tramo borrado calla en su instante")
@@ -7682,8 +7686,8 @@ func _check_bow_return() -> void:
 	_audio.beat = 1.95
 	await _frames(3)
 	_check(_lit_bows() == [false] and _passing(_painting().strokes[0])[2] < 0.05, "Recien pintado no se recorre: esa vuelta ya ha sonado")
-	_audio.beat = 5.0
-	await _rub(Vector2(200, 350), Vector2(800, 350), 0.3, 0.5) # 5 a 6
+	_audio.beat = 7.0
+	await _rub(Vector2(200, 350), Vector2(800, 350), 0.3, 0.5) # 7 a 8
 	_hold_loop()
 	_line(Vector2(200, 560), Vector2(800, 560), 0.6)
 	var first := _painting().strokes[0]
@@ -7697,31 +7701,32 @@ func _check_bow_return() -> void:
 	var pen := Bow.pen_at(bow, 33.5 - 32.0 - bow.beat)
 	var seen := _passing(first)
 	_check(_lit_bows() == [true, false, false], "En su beat se enciende el arco que suena, y solo el %s" % [_lit_bows()])
+	print("       el gesto dura %.3f beats" % Bow.length(bow))
 	_check(absf(seen[3] - 8.0 * pen.x) < 0.5 and seen[3] > 100.0 and seen[3] < 550.0, "  por donde iba el lapiz (%.0f px)" % seen[3])
 	_check(seen[0] > 0.7 and seen[2] > 0.95 and first._shown.x > 0.6 and second._shown.x < 0.2, "  con su fuerza, y el otro sigue apagado (%.2f; %.2f y %.2f)" % [seen[0], first._shown.x, second._shown.x])
 	await _play_on(34.5)
 	await _dwell(0.4)
 	_check(_lit_bows() == [false, false, false] and _passing(first)[2] > 0.5, "Al acabar suelta el lapiz, y su rastro tarda un poco en irse")
-	await _play_on(37.5)
+	await _play_on(35.5)
 	seen = _passing(second)
-	_check(_lit_bows() == [false, true, false] and _passing(first)[2] == 0.0 and absf(seen[0] - 0.3) < 0.05, "Despues, el otro, con la suya (%.2f)" % seen[0])
+	_check(_lit_bows() == [false, true, false] and _passing(first)[1] > 1.2 and absf(seen[0] - 0.3) < 0.05, "Despues, el otro, con la suya (%.2f)" % seen[0])
 
 	# En pausa se apaga y, al volver, sigue por donde iba.
 	_canvas.toggle_playing()
 	await _seconds(1.2)
 	_check(_passing(second)[2] == 0.0, "En pausa no se recorre nada")
 	_canvas.toggle_playing()
-	await _play_on(37.6)
+	await _play_on(35.6)
 	await _dwell(0.2)
 	_check(_passing(second)[0] > 0.15 and _passing(second)[3] > seen[3], "  y al dar a Play sigue por donde iba")
 	await _seconds(1.0) # El reloj no avanza: la cola
 	_check(_passing(second)[2] < 0.01, "Con la pieza acabada tampoco, aunque siga en marcha")
 
-	# La B: los de la A callan.
+	# En la B, igual.
 	_audio.section = 1
-	_audio.beat = 65.5
-	await _frames(4)
-	_check(_lit_bows() == [false, false, false], "En la otra seccion no se enciende ninguno")
+	_audio.beat = 97.4
+	await _dwell(0.3)
+	_check(_lit_bows() == [true, false, false], "En la otra seccion se recorre igual %s" % [_lit_bows()])
 	_audio.section = 0
 
 	# Los huecos de la goma.
@@ -7742,6 +7747,23 @@ func _check_bow_return() -> void:
 	_audio.beat = 96.0 + first.bow.beat + 31.0 * span_beats
 	await _dwell(0.2)
 	_check(_passing(first)[0] > 0.5, "  y detras del hueco, si")
+
+	# Uno que casi llena su compás: al volver a empezar, el final de la vuelta anterior aún se está secando.
+	await _start_blank()
+	_audio.beat = 0.0
+	_hold_bow(6)
+	await _rub(Vector2(200, 200), Vector2(1000, 200), 0.7, 1.8) # 0 a 3,6
+	_audio.beat = 7.0
+	await _play_on(8.2)
+	await _dwell(0.2)
+	var busy := _painting().strokes[0]
+	var before: Vector4 = busy._light.get_instance_shader_parameter(&"trail_before")
+	var lifted: float = busy._light.get_instance_shader_parameter(&"passing").w
+	seen = _passing(busy)
+	_check(seen[0] > 0.6 and seen[2] > 0.95 and seen[3] > 10.0 and seen[3] < 100.0 and before.x > 750.0 and before.w > 300.0 and absf(lifted - (8.2 - 4.0 - Bow.length(busy.bow))) < 0.01,
+			"El que casi llena su compas empieza otra vez mientras se seca el final (%.0f px; %.0f px hace %.2f beats)" % [seen[3], before.x, lifted])
+	await _play_on(10.5)
+	_check(busy._light.get_instance_shader_parameter(&"trail_before") == MusicalStroke.NO_TRAIL and _passing(busy)[2] > 0.95, "  y a mitad de la vuelta solo queda la suya")
 
 	# Un acorde de ocho en pausa: solo suenan seis.
 	await _start_blank()
@@ -7798,16 +7820,16 @@ func _check_bow_return_replayed() -> void:
 			return made.strokes.map(func(stroke: MusicalStroke) -> Array: return _passing(stroke))
 	var lit_at := {}
 	var early := 0.0
-	for i in int(35.0 * 30.0):
+	for i in 12 * 30:
 		var seen: Array = step.call(i / 30.0)
 		lit_at[i] = seen
-		if i < 31 * 30:
+		if i / 15.0 < 3.9: # Beats: ninguno ha llegado a su segundo compás
 			for each: Array in seen:
 				early = maxf(early, each[2])
 	_check(made.strokes.size() == 2 and early == 0.0, "Al volver a ver, mientras se pinta no se recorre nada (%.2f)" % early)
-	var back := 32 * 30 + 9 # Beat 64,6: la A otra vez
-	_check(lit_at[back][0][0] > 0.7 and lit_at[back][1][0] < 0.01 and lit_at[back][0][3] > 100.0, "  y cuando vuelve la A, el primero (%s)" % [lit_at[back][0]])
-	for path: Array in [[34.9, "hacia atras"], [0.0, "de un salto"]]:
+	var back := 4 * 30 + 9 # Beat 8,6: dos compases después
+	_check(lit_at[back][0][0] > 0.7 and lit_at[back][1][0] < 0.02 and lit_at[back][0][3] > 100.0, "  y despues, cada uno en su sitio del compas (%s)" % [lit_at[back][0]])
+	for path: Array in [[11.9, "hacia atras"], [0.0, "de un salto"]]:
 		step.call(path[0])
 		var there: Array = []
 		for i in range(back - 12, back + 1):
@@ -7875,7 +7897,7 @@ func _check_bow_return_look() -> void:
 		root.add_child(ballast)
 		var creep := func() -> void: _audio.beat += 1e-6
 		process_frame.connect(creep)
-		_audio.beat = 60.0
+		_audio.beat = 63.7 # Ya secos, y antes del compás siguiente
 		await _seconds(4.0)
 		var idle := (await _gpu_time(ballast)).x
 		_audio.beat = 68.4
@@ -7889,6 +7911,25 @@ func _check_bow_return_look() -> void:
 		await _seconds(4.0)
 		var after := _change(rest, _screen(), Rect2i(150, 235, 500, 235))
 		_check(_painting().strokes.all(func(stroke: MusicalStroke) -> bool: return _passing(stroke)[2] == 0.0) and (night or after < 0.012), "  y despues queda como estaba (%.4f)" % after) # De noche, el fondo se mueve
+		# Uno que casi llena su compás: se ven a la vez el principio de una vuelta y el final de la anterior.
+		await _start_blank()
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_audio.beat = 0.0
+		_hold_bow(6)
+		await _rub(Vector2(150, 300), Vector2(1000, 300), 0.8, 1.8)
+		_hold_loop()
+		_audio.playing = false
+		_audio.beat = 6.0
+		await _seconds(1.5)
+		var dry := _screen()
+		_audio.beat = 7.0
+		await _play_on(8.15 if night else 8.5) # La luz se apaga antes que la tinta
+		await _shot("vuelta_%s_dos" % ("noche" if night else "papel"))
+		var both := _screen()
+		var parts := [_change(dry, both, Rect2i(155, 290, 30, 20)), _change(dry, both, Rect2i(480, 290, 120, 20)), _change(dry, both, Rect2i(930, 290, 60, 20))]
+		_check(parts[0] > 3.0 * parts[1] and parts[2] > 1.5 * parts[1], "%s: el principio se enciende mientras el final se apaga, y en medio nada %s" % [title, parts])
+		_audio.playing = true
 	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
 	await _start_blank()
 

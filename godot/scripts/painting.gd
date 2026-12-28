@@ -615,7 +615,7 @@ func _take_bow_place(stroke: MusicalStroke) -> void:
 		bows[stroke.bow_slot] = stroke
 
 
-## Deja el gesto en su beat: desde ahora vuelve con su sección.
+## Deja el gesto en su beat: desde ahora vuelve cada 1, 2 o 4 compases (Bow.cycle).
 func _put_bow(stroke: MusicalStroke) -> void:
 	if stroke.bow_slot < 0:
 		_take_bow_place(stroke)
@@ -650,38 +650,60 @@ func _follow_bows(delta: float) -> void:
 	_last_place = place
 	var is_running := playing and _stopped < STOPPED_TIME
 	var now: float = audio.get_clock_beat()
-	var since := PackedFloat64Array()
+	var seen: Array[PackedFloat64Array] = [] # Las vueltas de cada uno que aún se ven
 	var oldest := INF
 	for stroke: MusicalStroke in placed:
-		var beats := Bow.since_start(stroke.bow, place.passes) if stroke.bow_mask != 0 else INF
-		if now - beats < stroke.bow_up:
-			beats = INF
-		since.append(beats)
-		if beats < Bow.length(stroke.bow) + Bow.INK_AGES[-1]:
-			oldest = minf(oldest, now - beats)
-	var silenced := _let_go_by_engine(placed, since, now, oldest)
+		seen.append(_passes_of(stroke, now, place.piece, Bow.length(stroke.bow) + Bow.INK_AGES[-1]))
+		if not seen[-1].is_empty():
+			oldest = minf(oldest, now - seen[-1][-1])
+	var silenced := _let_go_by_engine(placed, now, place.piece, oldest)
 	for i in placed.size():
-		placed[i].follow_bow(delta, since[i], since[i] < INF and placed[i] not in silenced, is_running)
+		var beats := seen[i][0] if not seen[i].is_empty() else INF
+		var before := Vector2(INF, 0.0) # La vuelta anterior, que sigue secándose, y lo que llegó a durar
+		if seen[i].size() > 1 and not silenced.has(Vector2i(i, 1)):
+			before = Vector2(seen[i][1], minf(Bow.length(placed[i].bow), seen[i][1] - seen[i][0]))
+		placed[i].follow_bow(delta, beats, not silenced.has(Vector2i(i, 0)), before, is_running)
 
 
-## Los que han callado porque ya no cabían (Bow.let_go). `oldest` es cuándo empezó el primero de los que se ven.
-func _let_go_by_engine(placed: Array, since: PackedFloat64Array, now: float, oldest: float) -> Array:
-	var voices := [] # [desde, sitio en el motor, hasta, trazo]
+## Las vueltas que ha tocado el motor en los últimos `back` beats, de la más reciente a la más antigua: la que se frotó a mano no
+## cuenta. Igual que `lifted` en Engine::follow_bows().
+func _passes_of(stroke: MusicalStroke, now: float, piece: PackedFloat64Array, back: float) -> PackedFloat64Array:
+	if stroke.bow_mask == 0:
+		return PackedFloat64Array()
+	var list := Bow.since_start(stroke.bow, piece, back)
+	var by_hand := minf(stroke.bow_up, stroke.bow_down + Bow.cycle(stroke.bow) - Bow.OVERRUN)
+	while not list.is_empty() and now - list[-1] < by_hand:
+		list.remove_at(list.size() - 1)
+	return list
+
+
+## Las vueltas que han callado porque ya no cabían (Bow.let_go): el sitio del trazo en `placed` y cuántas hace. `oldest` es cuándo
+## empezó la primera de las que se ven.
+func _let_go_by_engine(placed: Array, now: float, piece: PackedFloat64Array, oldest: float) -> Dictionary[Vector2i, bool]:
+	var silenced: Dictionary[Vector2i, bool] = {}
+	if oldest == INF or placed.size() + int(_bow_is_down) <= Bow.AT_ONCE:
+		return silenced
+	var voices := [] # [desde, sitio en el motor, hasta, cuál]
 	for i in placed.size():
 		var stroke: MusicalStroke = placed[i]
-		if since[i] < INF and now - since[i] >= oldest:
-			voices.append([now - since[i], stroke.bow_slot, now - since[i] + Bow.length(stroke.bow), stroke])
-		elif since[i] == INF and stroke.bow_up > oldest and stroke.bow_down <= now: # Lo que se tocó a mano también ocupó su voz
-			voices.append([stroke.bow_down, stroke.bow_slot, stroke.bow_up, stroke])
+		var list := _passes_of(stroke, now, piece, now - oldest)
+		var until := INF
+		for k in list.size():
+			voices.append([now - list[k], stroke.bow_slot, minf(now - list[k] + Bow.length(stroke.bow), until), Vector2i(i, k)])
+			until = now - list[k]
+		if stroke.bow_up > oldest and stroke.bow_down <= now: # Lo que se tocó a mano también ocupó su voz
+			voices.append([stroke.bow_down, stroke.bow_slot, stroke.bow_up, Vector2i(i, -1)])
 	if drawing != null and _bow_is_down:
-		voices.append([drawing.bow_down, drawing.bow_slot, INF, drawing])
+		voices.append([drawing.bow_down, drawing.bow_slot, INF, Vector2i(-1, -1)])
 	if voices.size() <= Bow.AT_ONCE:
-		return []
+		return silenced
 	voices.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or a[0] == b[0] and a[1] < b[1])
 	var spans: Array[Vector2] = []
 	for voice: Array in voices:
 		spans.append(Vector2(voice[0], voice[2]))
-	return Array(Bow.let_go(spans)).map(func(i: int) -> MusicalStroke: return voices[i][3])
+	for i in Bow.let_go(spans):
+		silenced[voices[i][3]] = true
+	return silenced
 
 
 ## Abre la capa en el motor. False si no puede.

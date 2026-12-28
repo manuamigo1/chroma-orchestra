@@ -3,7 +3,7 @@
 // lienzo, escenas, escena1 a escena4, densa, cambio, respira, tacto, minuto0, minuto3,
 // gesto, compas, borrar, contraste, mezcla7, actividad, pedal, color, acorde, motivo, mascara, huecos,
 // herramientas, slice11, agua, eco, brisa, matices, slice12, espejo, reflejo, slice12b, secciones, costuras, suite, slice13, sala, mono, ataque, arco,
-// niveles, exportar, partitura, pieza, frotar, arcos y slice19a. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
+// niveles, exportar, partitura, pieza, frotar, arcos, slice19a y slice19c. Sin grupo se ejecutan todos. Para escuchar una escena importada, tal como está escrita o un minuto
 // con respiración: dsp_test salida.wav escena|minuto archivo.chroma-scene
 //
 // Los detectores (afinación, clicks, asignaciones) se prueban también con una
@@ -5981,6 +5981,18 @@ std::unique_ptr<Engine> make_bow_engine(double beats = 64.0) {
     return engine;
 }
 
+// Para oír cada trazo una sola vez, en su beat: se pone justo antes y se quita al acabar. Se llama en cada paso de la rejilla.
+void play_once(Engine& engine, const std::vector<BowStroke>& strokes, std::size_t first_slot = 0) {
+    const double now = engine.feedback().scene_beat;
+    for (std::size_t i = 0; i < strokes.size(); ++i) {
+        const double since = now - strokes[i].start_beat, over = strokes[i].length() + 0.2;
+        const double step = kGrid / kSampleRate * 4.0; // Más de lo que avanza el reloj en un paso, hasta 240 BPM
+        if (since >= -2.0 * step && since < -step) engine.set_bow(first_slot + i, 0, strokes[i]);
+        if (now == 0.0 && since > -2.0 * step) engine.set_bow(first_slot + i, 0, strokes[i]);
+        if (since >= over && since < over + 2.0 * step) engine.clear_bow(first_slot + i);
+    }
+}
+
 std::vector<float> play_bow(const BowStroke& stroke, double seconds) {
     auto engine = make_bow_engine();
     engine->set_bow(0, 0, stroke);
@@ -6198,35 +6210,84 @@ void test_bow_passes() {
         for (std::size_t i = 0; right && i < 3; ++i) right = std::abs(spans[i][0] - (4.0 * static_cast<double>(i) + 1.0)) < 0.06 && std::abs(spans[i][1] - spans[i][0] - 1.6) < 0.3;
         check(right, "Vueltas: el trazo vuelve en su beat, con su duracion", spans_text(spans));
     }
-    // A A B B: solo en su sección.
+    // El ciclo: el menor en el que cabe, con un poco de margen, y en el punto del compás en el que se tocó.
+    {
+        constexpr double kCases[][3] = {{5.0, 1.5, 4.0}, {5.0, 4.0, 4.0}, {5.0, 4.24, 4.0}, {5.0, 4.3, 8.0}, {5.0, 8.2, 8.0}, {21.0, 10.0, 16.0}, {21.0, 16.3, 32.0}, {40.0, 33.0, 64.0}};
+        bool right = true;
+        HarmonyEngine harmony;
+        const ProgressionStep steps[] = {{HarmonyEngine::kAMinorProgression[0].chord, 64.0}};
+        harmony.set_progression(steps, Mode::AMinor);
+        for (const auto& [start, beats, cycle] : kCases) {
+            const BowCycle own(steady_bow(start, beats, 0.5f, 0.6f), harmony, false);
+            right &= own.cycle == cycle && own.phase == std::fmod(start, cycle) && own.last_at(start) >= 0 && own.start(own.last_at(start + 0.001)) == start;
+        }
+        const auto plucked = [&](double beats) { return BowCycle(steady_bow(0.0, beats, 0.5f, 0.6f), harmony, true).cycle; };
+        check(right && plucked(3.9) == 4.0 && plucked(4.0) == 8.0 && plucked(4.2) == 8.0, "Bucle: 1, 2, 4 u 8 compases, el menor en el que cabe; en las gotas, sin margen");
+    }
+    // Vueltas numeradas sin huecos, y la rejilla empieza con cada vuelta de la pieza. Con 26 compases, 4 no caben justos.
+    {
+        bool right = true;
+        std::string worst;
+        for (const double whole : {4.0, 6.0, 16.0, 64.0, 104.0}) {
+            HarmonyEngine harmony;
+            const ProgressionStep steps[] = {{HarmonyEngine::kAMinorProgression[0].chord, whole}};
+            harmony.set_progression(steps, Mode::AMinor);
+            for (const double beats : {1.0, 6.0, 12.0, 20.0}) {
+                for (double start = 0.3; start < 2.5 * whole; start += 1.7) {
+                    const BowCycle own(steady_bow(start, beats, 0.5f, 0.6f), harmony, false);
+                    bool found = false, fine = std::abs(std::remainder(own.block, whole)) < 1.0e-9 && own.block >= own.cycle && own.start(0) < own.cycle;
+                    for (std::int64_t i = 0; i < 80; ++i) {
+                        const double at = own.start(i), next = own.start(i + 1);
+                        found |= std::abs(at - start) < 1.0e-6;
+                        fine &= next > at && next - at < 2.0 * own.cycle && own.last_at(at + 1.0e-6) == i && own.last_at(next - 1.0e-6) == i;
+                        const bool wraps = std::floor(next / own.block) > std::floor(at / own.block);
+                        fine &= wraps || std::abs(next - at - own.cycle) < 1.0e-9;
+                    }
+                    if ((!fine || !found) && worst.empty()) worst = text("pieza de %.0f, gesto de %.0f en %.1f", whole, beats, start);
+                    right &= fine && found;
+                }
+            }
+        }
+        check(right, "Bucle: suena donde se toco, y la rejilla empieza con cada vuelta de la pieza", worst);
+    }
+    // A A B B: en las dos, siempre en el mismo punto del compás.
     std::string error;
     const Scene suite = *arrange_scene(suite_spec({}), error);
-    const double section = suite.harmony.section_length(0) * 60.0 / suite.bpm, beat = 60.0 / suite.bpm;
-    const auto with_section = [&](int which) {
+    const double section = suite.harmony.section_length(0), beat = 60.0 / suite.bpm;
+    const auto with_section = [&](int which, double beats) {
         auto engine = std::make_unique<Engine>();
         engine->prepare();
         engine->set_scene(suite);
         engine->modulation(0).reverb_send = 0.0f;
         engine->set_layer(0, bow_layer(0));
-        BowStroke stroke = steady_bow(2.0, 3.0, 0.5f, 0.6f);
+        BowStroke stroke = steady_bow(6.0, beats, 0.5f, 0.6f);
         stroke.section = which;
         engine->set_bow(0, 0, stroke);
         engine->set_playing(true);
-        return heard_spans(channel(render(*engine, static_cast<std::uint32_t>(4.0 * section * kSampleRate), {512}), 0));
+        return heard_spans(channel(render(*engine, static_cast<std::uint32_t>(4.0 * section * beat * kSampleRate), {512}), 0));
     };
-    const auto in_a = with_section(0), in_b = with_section(1);
-    const auto starts = [&](const std::vector<std::array<double, 2>>& spans, double first, double second) {
-        return spans.size() == 2 && std::abs(spans[0][0] - first * section - 2.0 * beat) < 0.08 && std::abs(spans[1][0] - second * section - 2.0 * beat) < 0.08;
+    const auto every = [&](const std::vector<std::array<double, 2>>& spans, double first, double cycle) {
+        bool right = spans.size() == static_cast<std::size_t>(4.0 * section / cycle);
+        for (std::size_t i = 0; right && i < spans.size(); ++i) right = std::abs(spans[i][0] - (first + cycle * static_cast<double>(i)) * beat) < 0.08;
+        return right;
     };
-    check(starts(in_a, 0, 1) && starts(in_b, 2, 3), "Vueltas: el de la A, en las dos A; el de la B, en las dos B", spans_text(in_a) + "| " + spans_text(in_b));
+    const auto in_a = with_section(0, 1.5), in_b = with_section(1, 1.5), longer = with_section(1, 5.0);
+    check(every(in_a, 2.0, 4.0) && every(in_b, 2.0, 4.0) && every(longer, 6.0, 8.0), "Vueltas: en la A y en la B, cada compas o cada dos, lo pintado en cualquiera de ellas", spans_text(longer));
 
-    // Más largo que su sección: la vuelta nueva sustituye a la anterior y nunca se pisa a sí mismo.
+    // Más largo que la pieza: vuelve cada tantas vueltas como haga falta y nunca se pisa a sí mismo.
     {
         auto engine = make_bow_engine(4.0);
         engine->set_bow(0, 0, steady_bow(1.0, 9.0, 0.5f, 0.6f));
+        const auto spans = heard_spans(channel(render(*engine, 32 * 48000, {512}), 0));
+        check(spans.size() == 2 && std::abs(spans[0][0] - 1.0) < 0.06 && std::abs(spans[0][1] - 10.1) < 0.4 && std::abs(spans[1][0] - 17.0) < 0.06, "Vueltas: uno mas largo que la pieza suena entero, cada varias", spans_text(spans));
+    }
+    // Si se pasa un poco de su ciclo, la cola se suelta al volver a empezar.
+    {
+        auto engine = make_bow_engine();
+        engine->set_bow(0, 0, steady_bow(1.0, 4.2, 0.5f, 0.6f));
         int most = 0;
-        render(*engine, 16 * 48000, {512}, [&](Engine& e, std::uint32_t frame) { if (frame % 24064 == 0 && (std::fmod(frame / kSampleRate, 4.0) < 0.9 || std::fmod(frame / kSampleRate, 4.0) > 2.2)) most = std::max(most, e.feedback().active_voices.load()); });
-        check(most == 1, "Vueltas: un trazo mas largo que su seccion sigue siendo una voz", text("%d", most));
+        render(*engine, 12 * 48000, {512}, [&](Engine& e, std::uint32_t frame) { if (std::fmod(frame / kSampleRate + 3.0, 4.0) > 1.5) most = std::max(most, e.feedback().active_voices.load()); });
+        check(most == 1, "Vueltas: el que se pasa un poco de su ciclo sigue siendo una voz", text("%d", most));
     }
 
     // Lo tocado en vivo: calla al levantar, el gesto grabado no repite esa vuelta y sí la siguiente.
@@ -6234,7 +6295,7 @@ void test_bow_passes() {
         const auto pressure_at = [](double t) { return static_cast<float>(0.75 * std::sin(std::numbers::pi * std::clamp((t - 1.0) / 2.0, 0.0, 1.0))); };
         auto engine = make_bow_engine(8.0);
         BowStroke taken;
-        const auto out = channel(render(*engine, 12 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+        const auto out = channel(render(*engine, 8 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
             const double t = frame / kSampleRate;
             const auto down = static_cast<std::uint32_t>(94 * kGrid), up = static_cast<std::uint32_t>(281 * kGrid);
             e.bow_hand().height = 0.5f;
@@ -6247,9 +6308,27 @@ void test_bow_passes() {
         }), 0);
         const auto spans = heard_spans(out);
         double apart = 0.0;
-        for (double t = 1.3; t < 2.8; t += 0.1) apart = std::max(apart, std::abs(db(rms(out, t, t + 0.1) / rms(out, t + 8.0, t + 8.1))));
-        check(spans.size() == 2 && std::abs(spans[1][0] - spans[0][0] - 8.0) < 0.06 && std::abs(spans[1][1] - spans[0][1] - 8.0) < 0.15, "En vivo: calla al levantar el lapiz y vuelve en la vuelta siguiente", spans_text(spans));
+        for (double t = 1.3; t < 2.8; t += 0.1) apart = std::max(apart, std::abs(db(rms(out, t, t + 0.1) / rms(out, t + 4.0, t + 4.1))));
+        check(spans.size() == 2 && std::abs(spans[1][0] - spans[0][0] - 4.0) < 0.06 && std::abs(spans[1][1] - spans[0][1] - 4.0) < 0.15, "En vivo: calla al levantar el lapiz y vuelve en la vuelta siguiente", spans_text(spans));
         check(apart < 2.0, "  con la misma presion con la que se toco", text("%.1f dB de diferencia como mucho", apart));
+    }
+
+    // Tocado algo más largo que su ciclo: al levantar, la vuelta siguiente ya va por ahí y entra en rampa. Si no llega, calla.
+    for (const double beats : {4.2, 3.8}) {
+        auto engine = make_bow_engine();
+        const double down = 94.0 * kGrid / kSampleRate;
+        const auto lift = static_cast<std::uint32_t>((down + beats) * kSampleRate / kGrid) * kGrid;
+        const auto both = render(*engine, 8 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+            e.bow_hand().height = 0.5f;
+            e.bow_hand().pressure = 0.6f;
+            if (frame == 94 * kGrid) e.lower_bow(0, 0, Tone::Natural);
+            if (frame == lift) e.lift_bow();
+            if (frame == lift + kGrid) e.set_bow(0, 0, steady_bow(down, beats, 0.5f, 0.6f));
+        });
+        const auto out = channel(both, 0);
+        const double after = db(rms(out, down + 4.4, down + 5.0) / rms(out, down + 2.0, down + 3.0)), gap = db(rms(out, down + 3.95, down + 4.0) / rms(out, down + 2.0, down + 3.0));
+        check(std::abs(after) < 3.0 && (beats > 4.0 || gap < -6.0), beats > 4.0 ? "En vivo: pasarse un poco del ciclo no se come la vuelta siguiente" : "  y sin pasarse, calla hasta ella", text("%+.1f dB; antes de empezar, %+.1f", after, gap));
+        check_no_clicks(both, "  sin clicks");
     }
 
     // La goma: el tramo borrado calla y lo demás sigue en su sitio.
@@ -6258,7 +6337,7 @@ void test_bow_passes() {
         BowStroke stroke = steady_bow(0.0, 4.0, 0.5f, 0.6f);
         stroke.phase_mask = 0xFF0000FFu; // Falta la mitad de en medio
         engine->set_bow(0, 0, stroke);
-        const auto spans = heard_spans(channel(render(*engine, 6 * 48000, {512}), 0));
+        const auto spans = heard_spans(channel(render(*engine, 4 * 48000, {512}), 0));
         check(spans.size() == 2 && std::abs(spans[0][1] - 1.0) < 0.4 && std::abs(spans[1][0] - 3.0) < 0.08 && std::abs(spans[1][1] - 4.0) < 0.4, "Goma: calla solo el tramo borrado", spans_text(spans));
     }
 }
@@ -6454,11 +6533,11 @@ void test_bow_editing() {
     // La goma, en marcha: calla lo borrado sin volver a empezar la nota, y lo devuelve.
     {
         auto engine = make_bow_engine();
-        const auto untouched = [&] { auto e = make_bow_engine(); e->set_bow(0, 0, steady_bow(0.0, 4.0, 0.5f, 0.6f)); return channel(render(*e, 6 * 48000, {512}), 0); }();
+        const auto untouched = [&] { auto e = make_bow_engine(); e->set_bow(0, 0, steady_bow(0.0, 4.0, 0.5f, 0.6f)); return channel(render(*e, 4 * 48000, {512}), 0); }();
         const bool early = engine->set_bow_mask(0, 1u);
         engine->set_bow(0, 0, steady_bow(0.0, 4.0, 0.5f, 0.6f));
         bool sent = true;
-        const auto both = render(*engine, 6 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
+        const auto both = render(*engine, 4 * 48000, {512}, [&](Engine& e, std::uint32_t frame) {
             if (frame == 47 * kGrid) sent &= e.set_bow_mask(0, 0x000FFFFFu); // En 0,5 s: falta del 2,5 en adelante
             if (frame == 140 * kGrid) sent &= e.set_bow_mask(0, 0xF00FFFFFu);  // En 1,5 s: vuelve en el 3,5
         });
@@ -6559,8 +6638,9 @@ void test_bow_score(const std::string& folder) {
     check(ordered && tape == play_score(recorder.score(), {64}) && tape == play_score(recorder.score(), {1, 37, 211, 480, 7, 128}), "Partitura: identica bit a bit con bloques de 64, 512 e irregulares");
     const double beat = 60.0 / scene.bpm;
     const auto spans = heard_spans(channel(tape, 0));
-    const double expected[] = {down, 6.0, turn + 6.0, 2.0 * turn + 6.0, 3.0 * turn + 6.0};
-    bool placed = spans.size() == std::size(expected);
+    std::vector<double> expected{down};
+    for (double at = 6.0; at < beats; at += 4.0) expected.push_back(at); // Cada compás
+    bool placed = spans.size() == expected.size();
     for (std::size_t i = 0; placed && i < spans.size(); ++i) placed = std::abs(spans[i][0] - expected[i] * beat) < 0.1;
     check(placed && spans.back()[1] - spans.back()[0] < 0.75 * (spans[1][1] - spans[1][0]), "Partitura: suena al pintarse, vuelve en su beat y la goma lo recorta", spans_text(spans));
 
@@ -6595,9 +6675,9 @@ void test_bow_score(const std::string& folder) {
     map.set_scene(suite);
     for (int i = 0; i < 1800; ++i) map.advance(step);
     const double section = suite.harmony.section_length(0);
-    const auto place = [&](double at) { return map.section_beat_at(map.seconds_at(at)); };
-    check(std::abs(place(3.25) - 3.25) < 1.0e-6 && std::abs(place(section + 2.0) - 2.0) < 1.0e-6 && std::abs(place(2.0 * section + 1.5) - 1.5) < 1.0e-6 && ScoreRecorder().section_beat_at(1.0) == 0.0,
-          "Partitura: sabe cuanto lleva la seccion que suena");
+    const auto place = [&](double at) { return map.scene_beat_at(map.seconds_at(at)); };
+    check(std::abs(place(3.25) - 3.25) < 1.0e-6 && std::abs(place(section + 2.0) - section - 2.0) < 1.0e-6 && map.section_at(map.seconds_at(2.0 * section + 1.5)) == 1 && ScoreRecorder().scene_beat_at(1.0) == 0.0,
+          "Partitura: sabe cuanto lleva la escena que suena, y en que seccion");
 
     // Todo lo que puede cruzarse con un arco a medias: otro, su goma, su capa y el final.
     Score crossed;
@@ -6635,9 +6715,10 @@ void render_bows(const std::string& wav_path) {
         const auto lap = static_cast<std::uint32_t>(engine->harmony().length_beats() * 60.0 / bpm * kSampleRate);
         const auto part = render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), {512}, [&](Engine& e, std::uint32_t frame) {
             for (std::size_t i = 0; i < strokes.size(); ++i) {
-                const std::uint32_t at = steps.size() > 1 ? static_cast<std::uint32_t>(i) * lap : 0;
-                if (frame == (at + kGrid - 1) / kGrid * kGrid) e.set_bow(i, 0, strokes[i]);
+                const std::uint32_t at = static_cast<std::uint32_t>(i) * lap;
+                if (steps.size() > 1 && frame == (at + kGrid - 1) / kGrid * kGrid) e.set_bow(i, 0, strokes[i]);
             }
+            if (steps.size() == 1) play_once(e, strokes);
             if (steps.size() > 1 && frame == (4 * lap - 4800) / kGrid * kGrid) e.set_playing(false); // Cuatro vueltas y se acaba
         });
         out.insert(out.end(), part.begin(), part.end());
@@ -7238,7 +7319,7 @@ void test_pluck_pulse() {
         (void)out;
     }
 
-    // A A B B: el de la A, en las dos A.
+    // A A B B: suena en las dos.
     std::string error;
     const Scene suite = *arrange_scene(suite_spec({}), error);
     const double section = suite.harmony.section_length(0) * 60.0 / suite.bpm;
@@ -7253,8 +7334,10 @@ void test_pluck_pulse() {
         engine->set_bow(0, 0, stroke);
         engine->set_playing(true);
         const auto heard = attacks_in(channel(render(*engine, static_cast<std::uint32_t>(4.0 * section * kSampleRate), {512}), 0));
-        const double lead = 2.0 * 60.0 / suite.bpm;
-        check(heard.size() == 2 && std::abs(heard[0] - (2 * which * section + lead)) < 0.005 && std::abs(heard[1] - ((2 * which + 1) * section + lead)) < 0.005, which == 0 ? "Vueltas: el de la A, en las dos A" : "  y el de la B, en las dos B", times_text(heard));
+        const double pulse = 60.0 / suite.bpm;
+        bool right = heard.size() == static_cast<std::size_t>(std::lround(section / pulse)); // 4 secciones, uno por compás
+        for (std::size_t i = 0; right && i < heard.size(); ++i) right = std::abs(heard[i] - (4.0 * static_cast<double>(i) + 2.0) * pulse) < 0.005;
+        check(right, which == 0 ? "Vueltas: el de la A, en todos los compases" : "  y el de la B, tambien", times_text(heard));
     }
 
     // La cinta: suena como se tocó y vuelve ajustado, igual que en directo. Los pasos de quien repite no se notan.
@@ -7264,8 +7347,8 @@ void test_pluck_pulse() {
     recorder.set_scene(scene);
     recorder.add_layer(0, pluck_layer(4), 0.0f); // La celesta se apaga antes: así se ve cada ataque
     recorder.modulation(0)->reverb_send = 0.0f;
-    const double touches[] = {1.43, 3.10, 5.06};
-    std::array<double, 3> down{};
+    const double touches[] = {1.43, 3.44};
+    std::array<double, 2> down{};
     std::size_t next = 0;
     bool holding = false, taken = true;
     while (recorder.beat() < 2.0 * turn) {
@@ -7283,8 +7366,14 @@ void test_pluck_pulse() {
     recorder.finish(2.0 * turn);
     const auto tape = play_score(recorder.score(), {512});
     const auto heard = attacks_in(channel(tape, 0));
-    bool placed = heard.size() == 6;
-    for (std::size_t i = 0; placed && i < 3; ++i) placed = std::abs(heard[i] - down[i] * beat) < 0.005 && std::abs(heard[i + 3] - (turn + settle_pluck(down[i])) * beat) < 0.005;
+    std::vector<double> expected;
+    for (const double at : down) {
+        expected.push_back(at);
+        for (double again = settle_pluck(at) + 4.0; again < 2.0 * turn; again += 4.0) expected.push_back(again);
+    }
+    std::sort(expected.begin(), expected.end());
+    bool placed = heard.size() == expected.size();
+    for (std::size_t i = 0; placed && i < heard.size(); ++i) placed = std::abs(heard[i] - expected[i] * beat) < 0.005;
     check(taken && placed, "Partitura: suena como se toco, vuelve ajustado, y ni un toque sin duracion se pierde", times_text(heard));
     check(tape == play_score(recorder.score(), {64}) && tape == play_score(recorder.score(), {1, 37, 211, 480, 7, 128}), "  identica bit a bit con bloques de 64, 512 e irregulares");
     check_no_clicks(tape, "  sin clicks");
@@ -7295,14 +7384,19 @@ void test_pluck_pulse() {
 void render_plucks(const std::string& wav_path) {
     std::vector<float> out;
     std::string marks;
+    std::vector<BowStroke> strokes; // Los del capítulo
     const auto chapter = [&](const char* name, double seconds, double bpm, const std::function<void(Engine&)>& setup, const Automation& moves = {}) {
         marks += text("; %s %.1f s ", name, static_cast<double>(out.size()) / 2.0 / kSampleRate);
         auto engine = std::make_unique<Engine>();
         engine->set_variation(true, 7);
         engine->prepare(kSampleRate, bpm);
+        strokes.clear();
         setup(*engine);
         engine->set_playing(true);
-        auto part = render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), {512}, moves);
+        auto part = render(*engine, static_cast<std::uint32_t>(seconds * kSampleRate), {512}, [&](Engine& e, std::uint32_t frame) {
+            play_once(e, strokes);
+            if (moves) moves(e, frame);
+        });
         const std::size_t fade = 2 * 12000; // Lo que aún resuene no se corta en seco
         for (std::size_t i = 0; i < fade; ++i) part[part.size() - 1 - i] *= static_cast<float>(i / 2) / 12000.0f;
         marks += text("(%.1f dBFS) ", db(peak(part)));
@@ -7321,9 +7415,9 @@ void render_plucks(const std::string& wav_path) {
             engine.harmony().set_progression(still, Mode::AMinor);
             add_layer(engine, 0, role);
             constexpr float kPressures[] = {0.04f, 0.10f, 0.20f, 0.35f, 0.55f, 0.75f, 0.95f};
-            for (std::size_t i = 0; i < std::size(kPressures); ++i) engine.set_bow(i, 0, tap(0.2 + 0.7 * static_cast<double>(i), height_on(instrument, role == 2 ? 69 : 81), kPressures[i]));
+            for (std::size_t i = 0; i < std::size(kPressures); ++i) strokes.push_back(tap(0.2 + 0.7 * static_cast<double>(i), height_on(instrument, role == 2 ? 69 : 81), kPressures[i]));
             constexpr int kSteps[] = {0, 3, 7, 12, 7, 3, 0};
-            for (std::size_t i = 0; i < std::size(kSteps); ++i) engine.set_bow(10 + i, 0, tap(5.2 + 0.18 * static_cast<double>(i), height_on(instrument, (role == 2 ? 69 : 81) + kSteps[i]), 0.35f + 0.06f * static_cast<float>(i % 4)));
+            for (std::size_t i = 0; i < std::size(kSteps); ++i) strokes.push_back(tap(5.2 + 0.18 * static_cast<double>(i), height_on(instrument, (role == 2 ? 69 : 81) + kSteps[i]), 0.35f + 0.06f * static_cast<float>(i % 4)));
         });
     }
     // Un arpegio lento de ida y vuelta, un barrido de un segundo que crece, uno de 0,3 s y un latigazo de 60 ms.
@@ -7335,10 +7429,10 @@ void render_plucks(const std::string& wav_path) {
             slow.add({3.4f, 0.15f, 0.35f, -0.6f});
             BowStroke grows = sweep_of(4.4, 1.0, 0.05f, 0.95f, 0.10f, tone, -0.7f, 0.7f);
             grows.points[1].pressure = 0.85f;
-            engine.set_bow(0, 0, slow);
-            engine.set_bow(1, 0, grows);
-            engine.set_bow(2, 0, sweep_of(6.6, 0.3, 0.95f, 0.1f, 0.5f, tone, 0.7f, -0.7f));
-            engine.set_bow(3, 0, sweep_of(8.0, 0.06, 0.05f, 0.95f, 0.6f, tone, -0.7f, 0.7f));
+            strokes.push_back(slow);
+            strokes.push_back(grows);
+            strokes.push_back(sweep_of(6.6, 0.3, 0.95f, 0.1f, 0.5f, tone, 0.7f, -0.7f));
+            strokes.push_back(sweep_of(8.0, 0.06, 0.05f, 0.95f, 0.6f, tone, -0.7f, 0.7f));
         };
     };
     chapter("barridos de arpa, cuerpo", 10.0, 60.0, sweeps(2, Tone::Middle));
@@ -7352,9 +7446,9 @@ void render_plucks(const std::string& wav_path) {
         add_layer(engine, 0, 2);
         for (std::size_t i = 0; i < 4; ++i) {
             const double bar = 4.0 * static_cast<double>(i);
-            engine.set_bow(3 * i, 0, tap(bar + 1.5, height_on(Instrument::Harp, 64), 0.5f));
-            engine.set_bow(3 * i + 1, 0, tap(bar + 2.0, height_on(Instrument::Harp, 69), 0.5f));
-            engine.set_bow(3 * i + 2, 0, tap(bar + 3.90, height_on(Instrument::Harp, 81), 0.6f));
+            strokes.push_back(tap(bar + 1.5, height_on(Instrument::Harp, 64), 0.5f));
+            strokes.push_back(tap(bar + 2.0, height_on(Instrument::Harp, 69), 0.5f));
+            strokes.push_back(tap(bar + 3.90, height_on(Instrument::Harp, 81), 0.6f));
         }
     });
     // Tocada a mano con hasta 50 ms de desvío.
@@ -7368,7 +7462,7 @@ void render_plucks(const std::string& wav_path) {
             add_layer(engine, 0, 4);
             constexpr double kBeats[] = {0.05, 1.08, 1.44, 2.07, 3.56, 4.06, 5.42, 6.09, 7.43, 8.07, 9.06, 9.58, 10.05, 11.44, 12.08, 13.57, 14.06};
             constexpr float kHeights[] = {0.35f, 0.45f, 0.55f, 0.65f, 0.55f, 0.45f, 0.40f, 0.60f, 0.70f, 0.75f, 0.65f, 0.55f, 0.50f, 0.40f, 0.45f, 0.55f, 0.35f};
-            for (std::size_t i = 0; i < std::size(kBeats); ++i) engine.set_bow(i, 0, tap(settle_pluck(kBeats[i], pulse), kHeights[i], i % 3 == 0 ? 0.65f : 0.4f, Tone::Middle, 0.05, 0.3f));
+            for (std::size_t i = 0; i < std::size(kBeats); ++i) strokes.push_back(tap(settle_pluck(kBeats[i], pulse), kHeights[i], i % 3 == 0 ? 0.65f : 0.4f, Tone::Middle, 0.05, 0.3f));
         }, [&](Engine& engine, std::uint32_t frame) {
             if (frame == static_cast<std::uint32_t>(16.0 * 60.0 / scene.bpm * kSampleRate) / kGrid * kGrid - 4 * kGrid) engine.set_playing(false);
         });
@@ -7380,6 +7474,64 @@ void render_plucks(const std::string& wav_path) {
     check(all_finite(out) && peak(out) < 0.7f, "Render: sin NaN ni saturacion", text("pico %.1f dBFS", db(peak(out))));
     std::printf("[INFO] %s\n", marks.c_str());
     check(write_wav(wav_path, out), "WAV: gotas sueltas", wav_path);
+}
+
+// Para escuchar: una pieza A A B B con la orquesta. Se van sumando un arco de un compás, otro de dos, otro de cuatro y, al final,
+// gotas de arpa y de celesta. Cada uno vuelve en su ciclo y sus notas siguen al acorde, también en la B.
+void render_loops(const std::string& wav_path) {
+    std::string error;
+    const Scene scene = *arrange_scene(suite_spec({}), error);
+    const double beat = 60.0 / scene.bpm, whole = scene.harmony.length_beats();
+    // Un arco que nace, crece y se apaga; `lean`, hacia dónde se mueve la altura.
+    const auto swell = [](double start, double beats, int midi, float lean, float strength, float pan, Tone tone) {
+        BowStroke stroke;
+        stroke.start_beat = start;
+        stroke.tone = tone;
+        for (double t = 0.0; t <= beats; t += 0.05) {
+            const double shape = std::min({1.0, t / 0.35, (beats - t) / 0.8});
+            const float hand = 0.004f * static_cast<float>(std::sin(7.1 * t) + 0.6 * std::sin(17.3 * t + 1.0));
+            stroke.add({static_cast<float>(t), height_of(midi) + lean * static_cast<float>(std::sin(std::numbers::pi * t / beats)) + hand, strength * static_cast<float>(std::max(0.0, shape) * (0.65 + 0.35 * std::sin(std::numbers::pi * t / beats))), pan});
+        }
+        return stroke;
+    };
+    struct Entry {
+        double beat; // Cuándo se oye por primera vez
+        std::size_t layer;
+        BowStroke stroke;
+    };
+    const Instrument harp = Instrument::Harp, celesta = Instrument::Celesta;
+    std::vector<Entry> entries{{0.0, 8, swell(1.0, 2.6, 45, 0.10f, 0.62f, -0.3f, Tone::Dark)},
+                               {16.0, 8, swell(16.0, 6.5, 57, 0.18f, 0.58f, 0.35f, Tone::Middle)},
+                               {32.0, 8, swell(34.0, 13.0, 52, 0.30f, 0.60f, 0.0f, Tone::Light)}};
+    entries.push_back({whole, 9, sweep_of(3.0, 0.8, height_on(harp, 57), height_on(harp, 84), 0.4f, Tone::Middle, -0.5f, 0.4f)});
+    for (const auto& [at, midi] : {std::pair{0.5, 84}, {1.75, 88}, {2.5, 81}}) entries.push_back({whole + 16.0, 10, tap(at, height_on(celesta, midi), 0.45f, Tone::Light, 0.05, 0.4f)});
+    entries.push_back({whole + 16.0, 9, sweep_of(5.0, 5.5, height_on(harp, 72), height_on(harp, 52), 0.35f, Tone::Light, 0.4f, -0.4f)});
+
+    const auto play = [&](const std::vector<std::uint32_t>& blocks) {
+        auto engine = make_breathing_engine(scene);
+        return render(*engine, static_cast<std::uint32_t>((2.0 * whole * beat + 3.0) * kSampleRate), blocks, [&](Engine& e, std::uint32_t frame) {
+            if (frame == 0) {
+                fx_layer(e, 1, 1, 0.25f);
+                fx_layer(e, 2, 3, -0.2f);
+                for (const std::size_t layer : {8, 9, 10}) { // Los valores de reposo de role_sound.gd
+                    e.modulation(layer).filter_cutoff = layer == 8 ? 0.85f : 0.90f;
+                    e.modulation(layer).reverb_send = 0.34f;
+                    e.modulation(layer).expression = 0.7f;
+                    e.set_layer(layer, layer == 8 ? bow_layer(0) : pluck_layer(layer == 9 ? 2 : 4));
+                }
+            }
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                const auto at = static_cast<std::uint32_t>(entries[i].beat * beat * kSampleRate) / kGrid * kGrid;
+                if (frame == at) e.set_bow(i, entries[i].layer, entries[i].stroke);
+            }
+            if (frame == static_cast<std::uint32_t>(2.0 * whole * beat * kSampleRate) / kGrid * kGrid) e.set_playing(false);
+        });
+    };
+    const auto out = play({512});
+    check(all_finite(out) && peak(out) < 0.98f, "Render: sin NaN ni saturacion", text("pico %.1f dBFS; ", db(peak(out))) + text("una vuelta de la pieza, %.0f s", whole * beat));
+    check(play({1, 37, 211, 480, 7, 128}) == out, "  identico bit a bit con bloques irregulares");
+    check_no_clicks(out, "  sin clicks al volver cada gesto");
+    check(write_wav(wav_path, out), "WAV: gestos en bucle de 1, 2 y 4 compases", wav_path);
 }
 
 int main(int argc, char** argv) {
@@ -7431,7 +7583,7 @@ int main(int argc, char** argv) {
         !runs("secciones") && !runs("costuras") && !runs("suite") && !runs("slice13") &&
         !runs("sala") && !runs("mono") && !runs("ataque") && !runs("arco") &&
         !runs("niveles") && !runs("exportar") && !runs("partitura") && !runs("pieza") &&
-        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a") && !runs("pulsar") && !runs("pulso") && !runs("slice20a")) {
+        !runs("frotar") && !runs("arcos") && !runs("mano") && !runs("slice19a") && !runs("pulsar") && !runs("pulso") && !runs("slice20a") && !runs("slice19c")) {
         std::printf("Grupo desconocido: %s\n", group.c_str());
         return EXIT_FAILURE;
     }
@@ -7589,6 +7741,7 @@ int main(int argc, char** argv) {
     }
     if (runs("pulso")) test_pluck_pulse();
     if (runs("slice20a")) render_plucks(folder + "test_slice20a_gotas.wav");
+    if (runs("slice19c")) render_loops(folder + "test_slice19c_bucle.wav");
     if (runs("borrar")) test_gesture_audio();
     // Los dos trazos de arpa del mismo color, primero por separado y luego a la vez.
     if (runs("contraste")) {

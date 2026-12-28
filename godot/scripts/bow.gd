@@ -1,7 +1,7 @@
 extends RefCounted
-## Un trazo de arco: el lápiz frota la cuerda y el gesto vuelve en su beat (bow.h, en dsp_core). Aquí está su gesto, que se
+## Un trazo de arco: el lápiz frota la cuerda y el gesto vuelve cada 1, 2 o 4 compases (bow.h, en dsp_core). Aquí está su gesto, que se
 ## mide una sola vez, mientras se dibuja, y va igual en el trazo, en la cinta y en el archivo:
-##   section, beat  dónde se apoyó el lápiz
+##   section, beat  dónde se apoyó el lápiz: beats desde que esa sección empezó por primera vez
 ##   points         cinco números por punto: beat desde el principio, altura, presión, paneo y sitio, en puntos de la cinta
 
 const NUMBERS := 5
@@ -9,6 +9,7 @@ const PLACE := 4
 const SPANS := 32 # En los que se reparte su duración para callar lo borrado: un bit cada uno
 const SAMPLE_TIME := 1.0 / 30.0 # s entre dos puntos. Como kPointsPerSecond, en bow_take.h
 const QUIET_TIME := 0.25 # s: un toque más largo cuenta, aunque el lápiz no se mueva
+const OVERRUN := 0.25 # Beats que puede pasarse de su ciclo sin ir al siguiente. Como kBowOverrun, en bow.h
 const AT_ONCE := 6 # Los que suenan a la vez. Como kMaxBowsPerLayer, en bow.h
 # La vuelta, cuando suena solo: beats que hace de los cuatro sitios del lápiz que conoce el shader. El último es lo que tarda en
 # apagarse. Igual que en ribbon.gdshaderinc.
@@ -91,15 +92,38 @@ static func spread_over(bow: Dictionary, last: int) -> Dictionary:
 	return {section = bow.section, beat = bow.beat, points = points}
 
 
-## Beats que hace que le tocó empezar por última vez; infinito si aún no le ha tocado. `passes` son las últimas vueltas de cada
-## sección, tal como las da get_section_place(). Es la cuenta de Engine::follow_bows().
-static func since_start(bow: Dictionary, passes: Array) -> float:
-	var own: PackedFloat64Array = passes[bow.section]
-	for i in range(0, own.size(), 2):
-		var since := own[i] - fmod(bow.beat, own[i + 1])
-		if since >= 0.0:
-			return since
-	return INF
+## Cada cuántos beats vuelve: el menor de 1, 2, 4, 8… compases en el que cabe. Unas gotas sueltas (`plucked`) no pueden pasarse.
+static func cycle(bow: Dictionary, plucked := false) -> float:
+	var beats := 4.0
+	while length(bow) >= beats if plucked else length(bow) > beats + OVERRUN:
+		beats *= 2.0
+	return beats
+
+
+## Beats que hace que empezó cada una de sus vueltas, de la más reciente a la más antigua, sin pasar de `back`. `piece` es el
+## sitio en la pieza, tal como lo da get_section_place(). Es la cuenta de BowCycle, en bow.h: si cambia una, cambian las dos.
+static func since_start(bow: Dictionary, piece: PackedFloat64Array, back: float, plucked := false) -> PackedFloat64Array:
+	var list := PackedFloat64Array()
+	if piece.is_empty():
+		return list
+	var turn := cycle(bow, plucked)
+	var block := piece[1] * ceilf(turn / piece[1] - 1e-9) # Lo que tarda la rejilla en volver a empezar
+	var phase := fmod(fmod(piece[2 + bow.section] + bow.beat, block), turn)
+	if turn - phase < 1e-6:
+		phase = 0.0
+	var passes := maxi(1, ceili((block - phase) / turn - 1e-9)) # En cada bloque
+	var home := block * floorf(piece[0] / block)
+	var i := mini(floori((piece[0] - home - phase) / turn), passes - 1)
+	while true:
+		if i < 0:
+			home -= block
+			i = passes - 1
+		var since := piece[0] - home - phase - i * turn
+		if home < 0.0 or since > back:
+			return list
+		list.append(since)
+		i -= 1
+	return list
 
 
 ## Lo que dura, en beats.

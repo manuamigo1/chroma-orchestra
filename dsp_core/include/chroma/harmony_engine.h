@@ -143,6 +143,13 @@ public:
         for (std::size_t i = 0; i < place; ++i) start += sections_[order_[i]].length;
         return {index, order_[place], start, sections_[order_[place]].length};
     }
+    // Donde empieza por primera vez; 0 si la escena no la tiene, que es donde empieza la que suena en su lugar.
+    double first_start(int section) const noexcept {
+        for (std::size_t i = 0; i < order_count_; ++i) {
+            if (order_[i] == section) return span(i).start;
+        }
+        return 0.0;
+    }
     Span span_at(double beat) const noexcept {
         Span at = span(static_cast<std::uint64_t>(std::floor(beat / length_beats_)) * order_count_);
         while (beat >= at.end()) at = span(at.index + 1);

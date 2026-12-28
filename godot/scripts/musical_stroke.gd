@@ -80,6 +80,8 @@ const SETTLE_TIME := 0.35
 const BOW_RISE_TIME := 0.03 # El recorrido de un arco que suena solo: al apretar,
 const BOW_FALL_TIME := 0.10 # al soltar
 const BOW_LEAVE_TIME := 0.16 # y al pararse la música con el rastro a la vista
+const NO_TRAIL := Vector4(-10000.0, -10000.0, -10000.0, -10000.0)
+const LONG_AGO := 100.0 # Beats: ya no queda nada
 const BOW_ACTIVITY := Vector2(0.30, 0.75) # La del trazo entero mientras suena, del roce a fondo
 const BOW_ACTIVITY_TIME := Vector2(0.06, 0.45) # Al subir y al bajar
 const BOW_CALM_TIME := Vector2(0.20, 0.90)
@@ -379,15 +381,19 @@ func show_activity(activity: float, spark: float, strike: float, calm: float) ->
 
 
 ## Un arco que suena solo se recorre: el lápiz que lo pintó vuelve a pasar, con su fuerza, y su rastro se apaga detrás.
-## `beat`, los que hace que le tocó empezar (Bow.since_start); `sounds`, si el motor lo está tocando o acaba de hacerlo.
-func follow_bow(delta: float, beat: float, sounds: bool, playing: bool) -> void:
+## `beat`, los que hace que le tocó empezar (Bow.since_start); `sounds`, si el motor lo está tocando o acaba de hacerlo. `before`
+## es su vuelta anterior, si aún se ve: los beats que hace que empezó y los que duró.
+func follow_bow(delta: float, beat: float, sounds: bool, before: Vector2, playing: bool) -> void:
 	var length := Bow.length(bow)
+	var drying := before.x < before.y + Bow.INK_AGES[-1]
+	if not sounds and drying: # Lo que calla no se recorre, pero la otra acaba de secarse
+		beat = INF
 	var rubbing := sounds and playing and beat < length
 	var pen := Bow.pen_at(bow, beat) if rubbing else Vector2.ZERO
 	var target := pen.y if rubbing and Bow.is_open(bow, bow_mask, beat) else 0.0
 	_bow_glow = lerpf(_bow_glow, target, 1.0 - exp(-delta / (BOW_RISE_TIME if target > _bow_glow else BOW_FALL_TIME)))
-	var trailing: bool = sounds and beat < length + Bow.INK_AGES[-1]
-	var seen := 1.0 if trailing and playing else 0.0
+	var trailing := beat < length + Bow.INK_AGES[-1]
+	var seen := 1.0 if (sounds and trailing or drying) and playing else 0.0
 	_bow_lit = lerpf(_bow_lit, seen, 1.0 - exp(-delta / (BOW_RISE_TIME if seen > 0.0 else BOW_LEAVE_TIME)))
 
 	var active := (lerpf(BOW_ACTIVITY.x, BOW_ACTIVITY.y, target) if target > 0.0 else 0.0) if playing else REST_ACTIVITY
@@ -397,20 +403,30 @@ func follow_bow(delta: float, beat: float, sounds: bool, playing: bool) -> void:
 
 	if _unseen or pace == Pace.BLIND:
 		return
-	var shows := _bow_lit > 0.004 and beat < length + Bow.INK_AGES[-1]
+	var shows := _bow_lit > 0.004 and (trailing or drying)
 	if shows:
-		var light := PackedFloat32Array()
-		var ink := PackedFloat32Array()
-		for k in Bow.LIGHT_AGES.size():
-			light.append(SPACING * Bow.pen_at(bow, beat - Bow.LIGHT_AGES[k]).x)
-			ink.append(_travel_at(Bow.pen_at(bow, beat - Bow.INK_AGES[k]).x))
-		_light.set_instance_shader_parameter(&"trail", Vector4(light[0], light[1], light[2], light[3]))
-		_tell_ink(&"trail", Vector4(ink[0], ink[1], ink[2], ink[3]))
+		_show_trail(&"trail", beat, length)
+		_show_trail(&"trail_before", before.x, before.y)
 	if shows or _bow_shown:
-		var pass_by := Vector3(_bow_glow, maxf(beat - length, 0.0), _bow_lit) if shows else Vector3.ZERO
+		var pass_by := Vector4(_bow_glow, clampf(beat - length, 0.0, LONG_AGO), _bow_lit, clampf(before.x - before.y, 0.0, LONG_AGO)) if shows else Vector4.ZERO
 		_light.set_instance_shader_parameter(&"passing", pass_by)
 		_tell_ink(&"passing", pass_by)
 	_bow_shown = shows
+
+
+## Por dónde iba el lápiz en una vuelta que empezó hace `beat` beats y duró `lasted`; infinito si no la hay.
+func _show_trail(parameter: StringName, beat: float, lasted: float) -> void:
+	if beat == INF:
+		_light.set_instance_shader_parameter(parameter, NO_TRAIL)
+		_tell_ink(parameter, NO_TRAIL)
+		return
+	var light := Vector4()
+	var ink := Vector4()
+	for k in Bow.LIGHT_AGES.size():
+		light[k] = SPACING * Bow.pen_at(bow, minf(beat - Bow.LIGHT_AGES[k], lasted)).x
+		ink[k] = _travel_at(Bow.pen_at(bow, minf(beat - Bow.INK_AGES[k], lasted)).x)
+	_light.set_instance_shader_parameter(parameter, light)
+	_tell_ink(parameter, ink)
 
 
 func _tell_ink(parameter: StringName, value: Variant) -> void:

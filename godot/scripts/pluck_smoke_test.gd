@@ -2,6 +2,7 @@ extends Control
 ## Prueba manual del Slice 20a: pulsar cuerdas de arpa y celesta con el lápiz, ajustar el tacto y oír volver lo tocado.
 ## No es el lienzo: ni guarda, ni tiene goma, ni comparte nada con él salvo stylus_input.gd.
 
+const Bow := preload("res://scripts/bow.gd")
 const SLOTS := 128
 const HARP := 0 # Capas del motor
 const CELESTA := 1
@@ -220,22 +221,24 @@ func _reset_knobs() -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.035, 0.04, 0.06))
-	var passes: Array = _audio.get_section_place().passes
+	var piece: PackedFloat64Array = _audio.get_section_place().piece
 	for drop in _drops:
-		_draw_drop(drop, passes[drop.section])
+		_draw_drop(drop, piece)
 	if _live:
 		_draw_path(_live.path, COLOURS[_live.layer], 0.5)
 		draw_circle(_last, 5.0 + 20.0 * _stylus.current.pressure, Color(COLOURS[_live.layer], 0.35))
 
 
-func _draw_drop(drop: Drop, passes: PackedFloat64Array) -> void:
+func _draw_drop(drop: Drop, piece: PackedFloat64Array) -> void:
 	var colour := COLOURS[drop.layer]
 	_draw_path(drop.path, colour, 0.16)
 	var bpm: float = _bpm()
+	var bow := {section = drop.section, beat = drop.placed, points = drop.points}
+	var passes := Bow.since_start(bow, piece, Bow.length(bow) + RING_TIME * bpm / 60.0, true) if _playing else PackedFloat64Array()
 	for i in range(0, drop.notes.size(), 4):
 		var glow := 0.0
-		for k in range(0, passes.size() if _playing else 0, 2):
-			var since := (passes[k] - drop.placed - drop.notes[i]) * 60.0 / bpm
+		for started in passes:
+			var since := (started - drop.notes[i]) * 60.0 / bpm
 			if since >= 0.0 and since < RING_TIME:
 				glow = 1.0 - since / RING_TIME
 		var at := _along(drop.path, drop.notes[i + 1])

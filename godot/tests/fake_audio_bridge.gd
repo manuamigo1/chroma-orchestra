@@ -219,19 +219,16 @@ var bow_masks := 0 # Veces que ha cambiado una
 var section_beat := -1.0 ## Lo que lleva la sección, según el test; si no, sale del reloj
 
 
-## Solo la vuelta en curso, de 32 beats.
+## Una A y una B de 32 beats cada una.
 func get_section_place() -> Dictionary:
 	var at := section_beat if section_beat >= 0.0 else fposmod(beat, 32.0)
-	var passes := [PackedFloat64Array(), PackedFloat64Array()]
-	passes[section] = PackedFloat64Array([at, 32.0])
-	return {"section": section, "beat": at, "passes": passes}
+	var here := 32.0 * section + section_beat if section_beat >= 0.0 else beat
+	return {"section": section, "beat": at, "piece": PackedFloat64Array([here, 64.0, 0.0, 32.0])}
 
 
-## A y B, de 32 beats cada una, como section_at().
 func section_place_at(seconds: float) -> Dictionary:
 	var at := beat_at(seconds)
-	var passes := [PackedFloat64Array([fposmod(at, 64.0), 32.0]), PackedFloat64Array([fposmod(at - 32.0, 64.0), 32.0]) if at >= 32.0 else PackedFloat64Array()]
-	return {"section": section_at(seconds), "beat": fposmod(at, 32.0), "passes": passes}
+	return {"section": section_at(seconds), "beat": fposmod(at, 32.0), "piece": PackedFloat64Array([at, 64.0, 0.0, 32.0])}
 
 
 func _is_bow_layer(id: int) -> bool:

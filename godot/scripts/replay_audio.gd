@@ -6,7 +6,7 @@ const LAYERS := 12
 
 var beat := 0.0
 var section := 0
-var place := {section = 0, beat = 0.0, passes = [PackedFloat64Array(), PackedFloat64Array()]} ## Como AudioBridge.get_section_place()
+var place := {section = 0, beat = 0.0, piece = PackedFloat64Array()} ## Como AudioBridge.get_section_place()
 var levels := PackedFloat32Array() ## Lo que suena cada capa
 
 

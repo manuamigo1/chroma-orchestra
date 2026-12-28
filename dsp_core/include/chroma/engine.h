@@ -89,7 +89,7 @@ public:
     // la capa quita también los suyos.
 
     // Un gesto ya grabado, nuevo o en lugar del que hubiera. Si el reloj está a mitad del trazo, entra en rampa; si se acaba de
-    // tocar en vivo en ese mismo sitio, no se repite hasta la vuelta siguiente. En pausa no hay nada que repetir: al dar a Play
+    // tocar en vivo en ese mismo sitio, calla la vuelta en la que se tocó, y solo esa. En pausa no hay nada que repetir: al dar a Play
     // suena desde donde esté el reloj, que en lo pintado ahí es su principio.
     bool set_bow(std::size_t slot, std::size_t layer, const BowStroke& stroke) noexcept;
     // Lo que la goma deja de él (BowStroke::phase_mask), sin cortar la nota ni empezarla de nuevo. Con 0, como clear_bow().
@@ -206,7 +206,7 @@ private:
         Tone tone = Tone::Natural;
     };
 
-    // Un trazo de arco. Se toca una vez por cada vuelta de su sección: `pass` dice cuál fue la última.
+    // Un trazo de arco. Se toca una vez en cada vuelta de su ciclo (BowCycle): `pass` dice cuál fue la última.
     struct Bow {
         BowStroke stroke;
         bool used = false;   // Tiene un gesto grabado

@@ -44,7 +44,7 @@ public:
     void set_layer_gesture(int layer_id, int register_shift, float gesture_density, bool held, float cycle_beats, int tone, int voicing, bool mirror_voice);
     // Los 32 tramos del ciclo de la capa que siguen sonando, uno por bit; con 0 queda libre.
     void set_layer_mask(int layer_id, std::int64_t mask);
-    // Trazos de arco (chroma/bow.h): el lápiz frota la cuerda y el gesto vuelve en su beat. Todos los de un papel comparten una
+    // Trazos de arco (chroma/bow.h): el lápiz frota la cuerda y el gesto vuelve cada 1, 2 o 4 compases. Todos los de un papel comparten una
     // capa, que se añade con add_bow_layer(); hoy, solo el cello. `slot`, de 0 a 127, lo elige quien llama.
     //   height    0 la nota más grave, 1 la más aguda; `pressure`, en [0, 1]; `pan`, en [-1, 1]
     //   tone      como en set_layer_gesture(); es de todo el trazo
@@ -106,7 +106,7 @@ public:
     int get_active_scene() const;  // La que suena
     int get_pending_scene() const; // La que espera al compás, o -1
     int get_section() const; // La sección que suena de la escena activa: 0 = A, 1 = B
-    // {section, beat, passes}: la sección, lo que lleva, en beats, y las últimas vueltas de cada una (make_place, en
+    // {section, beat, piece}: la sección, los beats desde que empezó por primera vez y el sitio en la pieza (make_place, en
     // layer_orders.h). Todo a la vez, para que no lo separe un cambio.
     godot::Dictionary get_section_place() const;
 

@@ -11,8 +11,8 @@
 
 namespace chroma {
 
-// Trazos de arco: el lápiz frota la cuerda. Suenan mientras se dibujan, callan al levantarlo y vuelven en su mismo beat cada
-// vez que vuelve su sección, con la presión y la duración con las que se tocaron. Un trazo es una voz, así que varios
+// Trazos de arco: el lápiz frota la cuerda. Suenan mientras se dibujan, callan al levantarlo y vuelven cada 1, 2 o 4 compases,
+// en el mismo punto en el que se tocaron (BowCycle), con su presión y su duración. Un trazo es una voz, así que varios
 // apilados hacen un acorde. Todos los de un papel comparten una sola capa (LayerConfig::bowed).
 //
 // La altura elige la nota y el color, entre cuáles. Nunca se guarda una nota, solo la altura: se resuelve con el acorde
@@ -31,8 +31,8 @@ struct BowStroke {
 
     std::array<BowPoint, kMaxPoints> points{};
     std::uint32_t count = 0;
-    int section = 0;         // En la que se dibujó: 0 = A, 1 = B. Si la escena no la tiene, suena en la que haya
-    double start_beat = 0.0; // Desde el principio de su sección
+    int section = 0;         // En la que se dibujó: 0 = A, 1 = B. Solo dice desde dónde se cuenta `start_beat`
+    double start_beat = 0.0; // Desde la primera vez que empieza esa sección. Puede pasar de lo que dura
     Tone tone = Tone::Natural;
     // 32 tramos del trazo, del bit 0 en adelante. En uno borrado el arco se levanta, sin mover los demás.
     std::uint32_t phase_mask = 0xFFFFFFFFu;
@@ -44,6 +44,25 @@ struct BowStroke {
     std::size_t add(const BowPoint& point) noexcept;
     BowPoint at(double beat) const noexcept;    // Entre dos puntos, en línea recta
     bool is_open(double beat) const noexcept;   // ¿Sigue pintado ese tramo?
+};
+
+// Cada cuánto vuelve un gesto: el menor de 1, 2, 4, 8… compases en el que cabe. Suena en A y en B, en el punto del compás en el
+// que se tocó, y el resto del ciclo calla. La rejilla empieza con cada vuelta de la pieza o, si el ciclo no cabe en una, cada
+// tantas como hagan falta. Bow.since_start(), en Godot, hace la misma cuenta para dibujarlo: si cambia una, cambian las dos.
+inline constexpr double kBowOverrun = 0.25; // Beats que un arco puede pasarse de su ciclo sin ir al siguiente: esa cola se suelta
+
+struct BowCycle {
+    // Un barrido de gotas no tiene ese margen: perdería la última nota.
+    BowCycle(const BowStroke& stroke, const HarmonyEngine& harmony, bool plucked) noexcept;
+
+    double cycle = 4.0; // Beats
+    double block = 4.0; // Lo que tarda la rejilla en volver a empezar
+    double phase = 0.0; // Dónde suena por primera vez
+    std::int64_t passes = 1; // En cada bloque
+
+    // Las vueltas se numeran desde el principio de la escena.
+    double start(std::int64_t pass) const noexcept { return static_cast<double>(pass / passes) * block + phase + static_cast<double>(pass % passes) * cycle; }
+    std::int64_t last_at(double beat) const noexcept; // La última que ha empezado, o -1
 };
 
 // Lo que el motor puede tocar de `stroke`: valores en su rango y puntos en orden. false si no queda nada. Un arco sin duración

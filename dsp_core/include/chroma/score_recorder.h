@@ -47,7 +47,7 @@ public:
     double beat_at(double seconds) const noexcept;
     double seconds_at(double beat) const noexcept;
     int section_at(double seconds) const noexcept;
-    double section_beat_at(double seconds) const noexcept; // Lo que lleva esa sección
+    double scene_beat_at(double seconds) const noexcept; // Los beats que lleva la escena
     std::uint32_t scene_tag_at(double seconds) const noexcept; // Scene::tag
 
 private:
