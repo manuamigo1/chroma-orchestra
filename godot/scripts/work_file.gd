@@ -30,10 +30,11 @@ extends RefCounted
 ## su toma, el `touch` de pulsar. Son cosas aparte: una obra puede llevar una, otra o las dos. Cada obra se escribe en el menor que le
 ## vale.
 ##
-## Formato 5: solo si algún arco es de viola, también si ya está borrado. Es como el del cello, con su propio material (Brushes.SILK).
+## Formato 5: solo si algún arco es de viola o de clarinete, también si ya está borrado. Son como el del cello, con su propio material
+## (Brushes.SILK y Brushes.BREATH).
 
 const EXTENSION := "chroma-obra"
-const FORMAT := 5 ## El último que se sabe leer, y el de una obra con arcos de viola
+const FORMAT := 5 ## El último que se sabe leer, y el de una obra con arcos de viola o de clarinete
 const MUTED := 4 ## Con algo apagado o con gotas sueltas, y nada de lo anterior
 const BOWED := 3 ## Con arcos de cello y nada de lo anterior
 const PLAIN := 2 ## Sin nada de eso

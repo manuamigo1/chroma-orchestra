@@ -62,6 +62,67 @@ float swept_by(vec4 path, float lifted, float u, float wide, vec4 ages) {
 	return left_by(path, lifted, u, wide, ages) * smoothstep(path.x + 4.0, path.x - 12.0 - 1.9 * wide, u);
 }
 
+// El vaho de un soplo de clarinete. Sale solo de por dónde iba el lápiz y de cuánto hace.
+// Los beats que hace que pasó por `u`; negativo si aún no ha llegado. Es la cuenta de left_by(), sin su apagado. `path` viene prolongado
+// hacia atrás (Bow.run_up): si no, el principio de la cinta tendría siempre la edad del rastro entero.
+float since(vec4 path, float lifted, float u, vec4 ages) {
+	if (u > path.x) {
+		return -1.0;
+	}
+	float age = u > path.y ? ages.y * (path.x - u) / max(path.x - path.y, 0.01)
+			: (u > path.z ? mix(ages.y, ages.z, (path.y - u) / max(path.y - path.z, 0.01))
+			: mix(ages.z, ages.w, clamp((path.z - u) / max(path.z - path.w, 0.01), 0.0, 1.0)));
+	return max(age, lifted);
+}
+
+// x: por dónde va su vida, de 0 a 1; y: cuánto vaho hay; z: lo que sale por la punta ahora mismo. Con más aire (`press`) dura más.
+vec3 breath(float u, float y, float wide, float press, vec4 ages, float rise) {
+	if (passing.z <= 0.0) {
+		return vec3(1.0, 0.0, 0.0);
+	}
+	float life = ages.w * mix(0.42, 1.0, press);
+	float age = since(trail, passing.y, u, ages);
+	if (age < 0.0 || age > life) {
+		age = since(trail_before, passing.w, u, ages);
+	}
+	float t = age < 0.0 ? 1.0 : clamp(age / life, 0.0, 1.0);
+	float there = age < 0.0 ? 0.0 : smoothstep(0.0, rise, age) * pow(1.0 - t, 1.35);
+	float ahead = u - trail.x;
+	float r = 5.0 + 0.62 * wide;
+	float tip = exp(-(ahead * ahead * (ahead > 0.0 ? 2.6 : 0.7) + 0.8 * y * y) / (r * r)) * passing.x;
+	return vec3(t, there * passing.z, tip * passing.z);
+}
+
+// El vaho no sabe que la cinta se cierra en las puntas: conserva su ancho (este) y se deshace antes de llegar al contorno. Así una nota
+// corta es redonda. `whole`, 0 en la punta de la cinta y 1 donde ya tiene todo su ancho.
+float open_room(float wide, float whole) {
+	return wide / max(whole, 0.05);
+}
+
+float melt(float y, float wide, float whole) {
+	return whole * whole * smoothstep(0.42, 0.0, abs(y) / max(wide, 0.5) - 1.0);
+}
+
+// En papel, una nube pegada a la línea, y en las dos pieles, lo que queda en reposo: cuánto cubre en `y` si está abierta `open`. El borde
+// ondula, distinto a cada lado; con `calm` a 0, no.
+float cloud(float u, float y, float room, float open, float s, float calm) {
+	float side = sign(y) * 3.0 + 8.0;
+	float reach = room * mix(0.30, 1.10, open) * (1.03 + calm * (0.40 * (noise(vec2(u * 0.019 + s, side)) - 0.5) + 0.18 * (noise(vec2(u * 0.061 + s, side)) - 0.5)));
+	float r = y / max(reach, 1.0);
+	return exp(-1.9 * r * r);
+}
+
+// De noche, jirones que se despegan de la línea: `off`, hasta dónde han llegado, en veces `room`, y `t`, su vida. La figura se estira con ellos.
+float curls(float u, float y, float room, float off, float t, float s) {
+	float far = abs(y) / max(room, 1.0) / max(off, 0.05);
+	float side = sign(y) * 5.0 + 11.0;
+	float lean = u + 0.80 * abs(y); // Quedan atrás, como el humo de algo que se mueve
+	float swirl = noise(vec2(lean * 0.018 + s, side + far)) - 0.5;
+	float fold = noise(vec2(lean * 0.021 + 1.9 * swirl + s, side + 1.7 * far - 0.9 * t + 1.6 * swirl));
+	float wisp = smoothstep(0.45, 1.0, 1.0 - abs(2.0 * fold - 1.0));
+	return smoothstep(1.25, 0.40, far) * smoothstep(0.02, 0.40, far) * 1.25 * (0.22 + 1.05 * wisp);
+}
+
 // Las cerdas de un trazo de arco: hebras paralelas a lo largo de toda la cinta, que la presión junta y engorda. `y` y `wide`,
 // en px: distancia al eje y medio ancho; `full`, lo que engorda a fondo. Devuelve cuánto hay de hebra ahí y su azar. Lo bastante ancho, siempre hay varias; en
 // las puntas, donde la cinta se cierra, solo queda la del eje.

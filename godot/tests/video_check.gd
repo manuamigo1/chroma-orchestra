@@ -96,7 +96,9 @@ func _paint() -> void:
 	await _draw(func(t: float) -> Vector2: return Vector2(640 + 210 * t, 250 - 130 * t + 34 * sin(9 * t)), 0.6, 0.8)
 	_canvas._fold = 1
 	_pick(2, 8)
+	_canvas._touches[Brushes.PENCIL] = Brushes.Touch.BOW
 	await _draw(func(t: float) -> Vector2: return Vector2(700 + 330 * t, 150 + 38 * sin(12 * t)), 0.65, 1.1)
+	_canvas._touches[Brushes.PENCIL] = Brushes.Touch.LOOP
 	_canvas._set_shades(true)
 	await _draw(func(t: float) -> Vector2: return Vector2(200 + 380 * t, 330 - 70 * sin(PI * t)), 0.85, 0.7)
 	_canvas._set_shades(false)

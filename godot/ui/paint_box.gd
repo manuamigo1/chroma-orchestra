@@ -48,6 +48,7 @@ var _recolor: Tween
 var _picked := 0
 var _nib := 0
 var _touch := 0
+var _blows := false # Su arco es un soplo
 var _opening := 0.0
 var _pans: Array[Button] = [] # Por pigmento
 var _nibs: Array[Button] = []
@@ -137,8 +138,9 @@ func touch_of(id: int) -> Button:
 	return _touches[id]
 
 
-## El toque de la herramienta en uso y el que tiene además del bucle, si tiene otro. Con -1, ninguno.
-func show_touch(id: int, other := Brushes.Touch.LOOP) -> void:
+## El toque de la herramienta en uso y el que tiene además del bucle, si tiene otro. Con -1, ninguno. `blows`: su arco es un soplo.
+func show_touch(id: int, other := Brushes.Touch.LOOP, blows := false) -> void:
+	_blows = blows
 	%Touches.visible = id >= 0 and other != Brushes.Touch.LOOP
 	for touch in _touches.size():
 		_touches[touch].visible = touch == Brushes.Touch.LOOP or touch == other
@@ -251,7 +253,7 @@ func _draw_nib(sample: Button, id: int) -> void:
 		_circle(sample, Vector2(36.0, 17.5), id)
 
 
-## El bucle, una línea que vuelve sobre sí misma; el arco, sus cerdas, que se juntan en las puntas; y las gotas sueltas, ensartadas en su
+## El bucle, una línea que vuelve sobre sí misma; el arco, sus cerdas, que se juntan en las puntas; el soplo, una línea y su vaho; y las gotas sueltas, ensartadas en su
 ## hilo.
 func _draw_touch(sample: Button, id: int) -> void:
 	var middle := 0.5 * sample.size
@@ -259,6 +261,9 @@ func _draw_touch(sample: Button, id: int) -> void:
 	if id == Brushes.Touch.PLUCK:
 		_draw_beads(sample, middle, wide)
 	var lines: int = [1, HAIRS, 0][id]
+	if id == Brushes.Touch.BOW and _blows:
+		_draw_breath(sample, middle, wide)
+		lines = 0
 	for hair in lines:
 		var line := PackedVector2Array()
 		for i in 49:
@@ -272,6 +277,24 @@ func _draw_touch(sample: Button, id: int) -> void:
 		sample.draw_polyline(line, _tints[_picked], (1.5 if id == 1 else 3.0) * wide, true)
 	if id == _touch:
 		_circle(sample, Vector2(46.0, 17.5), id)
+
+
+## Capas cada vez más estrechas: juntas se deshacen hacia fuera.
+func _draw_breath(sample: Button, middle: Vector2, wide: float) -> void:
+	var line := PackedVector2Array()
+	for i in 49:
+		var t := i / 48.0
+		line.append(middle + Vector2(lerpf(-33.0, 33.0, t), (4.5 * cos(PI * (t - 0.5)) - 3.0) * wide))
+	for layer in 6:
+		var above := PackedVector2Array()
+		var below := PackedVector2Array()
+		for i in range(4, 45):
+			var half := (1.6 + 1.7 * (5 - layer)) * pow(sin(PI * (i - 4) / 40.0), 0.7) * (0.85 + 0.25 * sin(0.37 * i + 1.3)) * wide + 0.05
+			above.append(line[i] - Vector2(0.0, half))
+			below.append(line[i] + Vector2(0.0, half))
+		below.reverse()
+		sample.draw_colored_polygon(above + below, Color(_tints[_picked], 0.10))
+	sample.draw_polyline(line, _tints[_picked], 1.6 * wide, true)
 
 
 func _draw_beads(sample: Button, middle: Vector2, wide: float) -> void:

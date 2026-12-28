@@ -248,8 +248,8 @@ func _is_bow_layer(id: int) -> bool:
 
 
 func add_bow_layer(id: int, role: int) -> bool:
-	if role not in [0, 1] or not add_stroke(id, role, 0.0):
-		errors += int(role not in [0, 1])
+	if role not in [0, 1, 3] or not add_stroke(id, role, 0.0):
+		errors += int(role not in [0, 1, 3])
 		return false
 	layers[id].is_bowed = true
 	return true

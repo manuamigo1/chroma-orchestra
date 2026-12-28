@@ -1,5 +1,5 @@
 // Los trazos en papel: carboncillo (cello), acuarela (viola), plumilla (arpa), lápiz (clarinete), gotas de
-// gouache (celesta) y, en los que se tocan a mano, carbón peinado, gotas sueltas, una por nota, que se erizan al sonar, y seda.
+// gouache (celesta) y, en los que se tocan a mano, carbón peinado, gotas sueltas, una por nota, que se erizan al sonar, seda y soplo.
 //
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
 // trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
@@ -11,7 +11,7 @@ uniform float swell = 0.0; // Onda suave que da una vuelta por beat, en [0, 1]
 uniform float softness = 0.5; // Borde de la acuarela en este bioma (Biome.matter.x)
 
 instance uniform vec3 pigment : source_color = vec3(0.17, 0.30, 0.44);
-instance uniform float medium = 0.0; // De 0 a 7, en ese orden
+instance uniform float medium = 0.0; // De 0 a 8, en ese orden
 instance uniform float fresh = 0.0; // 1 mientras está húmeda
 
 varying float hw; // Medio ancho, en px
@@ -19,12 +19,15 @@ varying float gather; // 1 en el centro de un giro tan cerrado que el agua se ju
 varying float pivot; // 1 en el pivote de un giro, que se deshace hacia fuera
 varying vec2 brink; // Lo que falta, en px, para la costura con el otro brazo de una vuelta, a cada lado
 varying float load; // Cuánta tinta deja la presión, en [0, 1]
+varying float fullness; // En un soplo, 0 en la punta de la cinta y 1 donde ya tiene todo su ancho
 varying vec2 spot; // Y px desde su centro: las repeticiones del Eco cambian el grano, no su sitio
 varying float echoed; // Cuánto Eco lleva pintado; solo lo leen sus repeticiones (echo.gdshaderinc)
 
 const float FAR = 1024.0; // Como en musical_stroke.gd, igual que SEAM
 const float SEAM = 2.4;
-const vec4 INK_AGES = vec4(0.0, 0.35, 1.1, 2.6); // Como en bow.gd
+const vec4 INK_AGES = vec4(0.0, 0.35, 1.1, 2.6); // Como en bow.gd, igual que BREATH_INK_AGES
+const vec4 BREATH_INK_AGES = vec4(0.0, 0.25, 0.8, 2.2);
+const float WHOLE_STEPS = 500.0; // Como en musical_stroke.gd
 
 float pad_of(int kind) { // INK_PAD de musical_stroke.gd: px de aire alrededor, por material
 	return kind == 2 || kind == 4 ? 15.0 : (kind == 0 ? 7.0 : 6.0);
@@ -35,6 +38,7 @@ void vertex() {
 	facing = vec4(0.0);
 	pulse = vec4(0.0);
 	spot = CUSTOM0.xy;
+	fullness = 1.0;
 	if (CUSTOM0.w > DROP_FLAG - 0.5) { // El cuadro de una gota suelta: viaja entero con su centro
 		vec2 ignored = vec2(1.0, 0.0);
 		float unused = 0.0;
@@ -63,6 +67,11 @@ void vertex() {
 		echoed = COLOR.a;
 		hw = CUSTOM1.x;
 		load = CUSTOM1.y;
+		if (medium > 7.5) { // Viaja sumado a la carga
+			float steps = floor(0.5 * load);
+			load -= 2.0 * steps;
+			fullness = steps / WHOLE_STEPS;
+		}
 		float kept = fit(hw, curvature);
 		hw *= kept;
 		// CUSTOM1.z: hasta dónde llega este lado sin pisar el otro brazo de una curva. La cinta se corta ahí
@@ -261,6 +270,42 @@ vec2 silk(float u, float yy, float wet) {
 	float a = inside * max(0.12, mix(0.17, 0.46, load) + 0.24 * (b - 0.45) + 0.10 * (tooth(px) - 0.5) + fold * mix(0.18, 0.36, load))
 			+ rim * 0.20 + damp * inside * (0.10 + 0.24 * max(1.0 - r * r, 0.0)) * mix(0.7, 1.0, load);
 	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 7.0, hw) * seam(), 1.12 + 0.55 * rim + 0.25 * fold + 0.35 * wet);
+}
+
+// Soplo, el del clarinete: una línea nítida de grafito con un difumino leve, corrido con el dedo. Al sonar se abre una nube pegada a ella
+// que se recoge; con `passing` a 0 no queda nada. `other`, px que se corre el grano.
+vec2 blown(float u, float yy, float other) {
+	float s = seed * 13.0;
+	float along = u + other;
+	vec2 px = vec2(along, yy) + seed * vec2(977.0, 331.0);
+	float t = 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0);
+	float air = clamp((load - 0.36) / 0.55, 0.0, 1.0); // Lo que se apretó
+	float calm = smoothstep(1.0, 0.45, pivot); // En un pivote se juntan muchas longitudes
+	vec3 b = breath(u, yy, hw, air, BREATH_INK_AGES, 0.16);
+	float blow = max(b.y, 0.9 * b.z);
+	float line_width = mix(0.75, 1.75, air) * smoothstep(0.0, 0.35, fullness);
+	float axis = yy - 1.3 * (noise(vec2(along * 0.021 + s, 5.0)) - 0.5) - 0.7 * (noise(vec2(along * 0.11 + s, 9.0)) - 0.5);
+	float speck = smoothstep(0.40, 0.74, t + mix(0.06, 0.26, load));
+	float line = (1.0 - smoothstep(line_width - 0.55, line_width + 0.75, abs(axis))) * mix(0.56, 1.0, speck) * mix(0.74, 0.97, load);
+	line += (1.0 - line) * 0.22 * blow * exp(-axis * axis / 3.0);
+	float room = open_room(hw, fullness);
+	float edge = melt(yy, hw, fullness);
+	float a = cloud(along, yy, room, 0.0, s, calm) * mix(0.20, 0.30, air) * edge;
+	if (blow > 0.002) { // Tarda más en abrirse que en verse: así el frente acaba en punta
+		float open = max(sqrt(b.y) * smoothstep(0.0, 0.30, b.x), 0.45 * b.z);
+		a = max(a, cloud(along, yy, room, open, s, calm) * blow * edge * mix(0.46, 0.76, air));
+	}
+	a *= 0.45 + smoothstep(0.30, 0.78, t);
+	a = clamp(line + (1.0 - line) * a, 0.0, 1.0);
+	return vec2(a * smoothstep(0.05, 0.75, hw) * seam(), 1.05);
+}
+
+// Lo que tapa: el soplo o cualquiera de los secos. `other`, como en watercolour().
+vec2 drawn(float u, float yy, float other) {
+	if (medium > 7.5) {
+		return blown(u, yy, other);
+	}
+	return material(int(medium), u + other, yy, wetness(u, yy));
 }
 
 // La acuarela de los bucles o la seda. `other`, px que se corre el grano.

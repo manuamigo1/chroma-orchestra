@@ -55,8 +55,8 @@ static func capture(painting: Painting, tape: Tape, audio: Node, biomes: Diction
 	var any_has := func(field: String) -> bool: return facts.any(func(data: Dictionary) -> bool: return data.has(field))
 	var any_loose := facts.any(func(data: Dictionary) -> bool: return data.has("bow") and data.bow.has("drops"))
 	# Un trazo lleva su material; su toma, la herramienta con la que se hizo.
-	var any_silk := facts.any(func(data: Dictionary) -> bool: return data.has("bow") and (data.get("medium", -1) == Brushes.SILK or data.get("brush", -1) == Brushes.WATERCOLOR))
-	if any_silk:
+	var any_newer := facts.any(func(data: Dictionary) -> bool: return data.has("bow") and (data.get("medium", -1) in [Brushes.SILK, Brushes.BREATH] or data.get("brush", -1) in [Brushes.WATERCOLOR, Brushes.PENCIL]))
+	if any_newer:
 		file.format = WorkFile.FORMAT
 	elif any_has.call("muted") or any_loose:
 		file.format = WorkFile.MUTED

@@ -7,8 +7,10 @@ render_mode unshaded, blend_add;
 const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde. Es LIGHT_REACH en musical_stroke.gd
 const float KEPT_APART = 0.995; // Como en musical_stroke.gd, igual que SPACING
 const float SPACING = 8.0;
-const vec4 LIGHT_AGES = vec4(0.0, 0.12, 0.4, 1.0); // Como en bow.gd, igual que SILK_AGES
+const vec4 LIGHT_AGES = vec4(0.0, 0.12, 0.4, 1.0); // Como en bow.gd, igual que SILK_AGES y BREATH_AGES
 const vec4 SILK_AGES = vec4(0.0, 0.3, 0.9, 2.0);
+const vec4 BREATH_AGES = vec4(0.0, 0.2, 0.7, 1.8);
+const float MIN_LOAD = 0.16; // Como en musical_stroke.gd
 
 uniform float seconds = 0.0; // El reloj de la obra (painting.gd), no TIME: a paso fijo sale lo mismo
 uniform float beat_pulse = 0.0; // 1 en cada beat y decae hasta el siguiente
@@ -20,10 +22,11 @@ uniform vec4 matter = vec4(0.35, 1.0, 0.7, 0.5);
 instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
 instance uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
 
-instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo; 2 en unas gotas sueltas, que no llevan cinta; 3 en uno de viola: un velo
+instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo; 2 en unas gotas sueltas, que no llevan cinta; 3 en uno de viola: un velo; 4 en uno de clarinete: una línea y su vaho
 
 varying float half_width;
 varying float pressure;
+varying float fullness; // En un soplo, 0 en la punta de la cinta y 1 donde ya tiene todo su ancho
 varying float heat; // Cercanía a los campos activos
 // Lo que solo cambia a lo largo del trazo, y despacio, se calcula por vértice: por píxel
 // costaría el doble y no se notaría.
@@ -65,6 +68,7 @@ void vertex() {
 	bead = 0.0;
 	facing = vec4(0.0);
 	pulse = vec4(0.0);
+	fullness = 1.0;
 	if (CUSTOM0.w > DROP_FLAG - 0.5) { // El cuadro de una gota suelta: viaja entero con su centro
 		vec2 ignored = vec2(1.0, 0.0);
 		float unused = 0.0;
@@ -98,8 +102,13 @@ void vertex() {
 		float whole = half_width * REACH;
 		float reach = min(part(whole, VERTEX - offset, center, out_dir, CUSTOM1.xy), part(whole, VERTEX - offset, center, out_dir, CUSTOM1.zw));
 		VERTEX = center + out_dir * reach;
-		UV.y = side * reach;
 		pressure = CUSTOM0.w;
+		if (bristles > 3.5) { // Aquí cuenta lo que se apretó, no la carga: se deshace LOAD_CURVE
+			fullness = abs(UV.y) - 1.0;
+			pressure = max(pressure / mix(0.85, 1.0, fullness) - MIN_LOAD, 0.0) / (1.0 - MIN_LOAD);
+			pressure *= pressure;
+		}
+		UV.y = side * reach;
 
 		float u = UV.x;
 		float s = seed * 13.0;
@@ -177,6 +186,10 @@ void fragment() {
 	vec3 core_color = mix(flame_color, mix(pure, vec3(1.0, 0.96, 0.90), 0.42), 0.50); // Claro, pero de su color
 	vec3 light = vec3(0.0);
 	vec2 veil = vec2(0.0);
+	float aside = 0.0; // De un soplo: la distancia a la línea, lo que se ve de ella, hasta dónde llega el vaho y dónde se deshace
+	float line = 0.0;
+	float room = 1.0;
+	float edge = 0.0;
 	if (bristles < 0.5) { // El pincel de los bucles; los demás no lo pagan
 		// El cuerpo se mece despacio y el borde no es una línea: respira y se deshilacha.
 		float w = v + sway * smoothstep(1.4, 0.6, abs(v));
@@ -196,6 +209,15 @@ void fragment() {
 		float second = filament(w, 0.16 - vein.x * 2.1, 0.07) * smoothstep(0.35, 0.9, pressure) * vein.z;
 		light = core_color * (nerve + 0.45 * second) + flame_color * bristle * body * tooth * wander * 0.60
 				+ edge_color * exp(-2.3 * w * w) * mix(0.16, 0.34, matter.x);
+	} else if (bristles > 3.5) { // El soplo del clarinete: un hilo fino con un vaho tenue
+		aside = UV.y - 8.0 * vein.x * fullness;
+		float line_width = mix(0.95, 1.75, pressure);
+		line = exp(-aside * aside / (line_width * line_width)) * smoothstep(0.0, 0.40, fullness);
+		float mist = 0.55 + 0.9 * noise(vec2(u * 0.017 + s - time * 0.05, 2.2 * v + 20.0 + time * 0.06));
+		room = open_room(half_width, fullness);
+		edge = melt(UV.y, half_width, fullness);
+		light = core_color * line * (0.4125 + 0.75 * vein.y) * mix(0.75, 1.05, pressure)
+				+ (0.7 * flame_color + 0.3 * edge_color) * cloud(u, UV.y, room, 0.12, s, 1.0) * mist * edge * mix(0.07, 0.13, pressure);
 	} else if (bristles > 2.5) {
 		veil = silk(u, v, s);
 		light = flame_color * veil.x * mix(0.07, 0.18, pressure) + mix(flame_color, core_color, 0.55) * veil.y * mix(0.36, 0.72, pressure)
@@ -209,7 +231,17 @@ void fragment() {
 				+ flame_color * glow * mix(0.05, 0.20, pressure) + edge_color * glow * 0.12;
 	}
 	vec3 thread = vec3(0.0);
-	if (passing.z > 0.0 && bristles > 2.5) { // Una onda a todo lo ancho, que enciende el velo y tarda en irse
+	if (passing.z > 0.0 && bristles > 3.5) { // El aire se despega en jirones que se rizan, se van y se deshacen: no vuelven
+		vec3 b = breath(u, UV.y, half_width, pressure, BREATH_AGES, 0.13);
+		float blow = max(b.y, 0.9 * b.z);
+		if (blow > 0.002) {
+			float off = 1.25 * (1.0 - exp(-3.4 * b.x)) + 0.25 * b.z;
+			float w = curls(u, UV.y, room, off, b.x, s) * b.y * edge;
+			thread = mix(flame_color, edge_color, 0.5 * b.x) * w * mix(0.32, 0.74, pressure)
+					+ flame_color * 0.22 * b.z * edge * cloud(u, UV.y, room, 0.40, s, 1.0)
+					+ mix(pure, vec3(1.0, 0.96, 0.90), 0.62) * line * blow * mix(0.35, 0.95, pressure);
+		}
+	} else if (passing.z > 0.0 && bristles > 2.5) { // Una onda a todo lo ancho, que enciende el velo y tarda en irse
 		float bow_front = u + 0.75 * half_width * v * v; // Redondo, como en left_behind()
 		float wake = max(swept_by(trail, passing.y, bow_front, half_width, SILK_AGES), swept_by(trail_before, passing.w, bow_front, half_width, SILK_AGES)) * passing.z;
 		float ahead = (bow_front - trail.x + 0.4 * half_width) / (10.0 + 0.9 * half_width);
@@ -230,7 +262,7 @@ void fragment() {
 
 	// Lo que toca su capa: atenuado si calla, vivo si suena y con chispas al atacar. Un arco calla casi siempre: más atenuado.
 	if (pulse.w < 0.5) {
-		light *= mix(bristles > 1.5 ? 0.62 : 0.42, 1.0, pressure) * mix(bristles > 2.5 || bristles > 0.5 && bristles < 1.5 ? 0.26 : 0.42, 1.0, activity)
+		light *= mix(bristles > 1.5 ? 0.62 : 0.42, 1.0, pressure) * mix(bristles > 3.5 ? 0.30 : (bristles > 2.5 || bristles > 0.5 && bristles < 1.5 ? 0.26 : 0.42), 1.0, activity)
 				* (1.0 + 0.12 * beat_pulse * activity);
 	}
 	light *= 1.0 + 0.60 * heat;
@@ -242,7 +274,7 @@ void fragment() {
 		light += mix(flame_color, vec3(1.0), 0.7) * step(0.52, hash(cell + 2.0)) * star * spark * matter.z * 1.6;
 	}
 	light += thread;
-	// Las puntas se afinan hasta desaparecer, y nada llega al borde de la cinta.
-	light *= bead > 0.0 ? 1.0 : smoothstep(0.0, 2.6, half_width) * smoothstep(REACH, 1.05, abs(v));
+	// Las puntas se afinan hasta desaparecer, y nada llega al borde de la cinta. El vaho ya se deshace antes (melt).
+	light *= bead > 0.0 ? 1.0 : smoothstep(0.0, 2.6, half_width) * (bristles > 3.5 ? 1.0 : smoothstep(REACH, 1.05, abs(v)));
 	COLOR = vec4(light * hdr_gain * brightness, 1.0);
 }

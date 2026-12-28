@@ -1,6 +1,6 @@
 # Historia de Chroma Orchestra
 
-Detalle de diseño de los slices ya hechos, del 11 al 20, tal como estaba en el roadmap. Los slices 1 a 10 no llegaron a tenerlo aquí. Lo que hay que saber para trabajar está resumido en [`CLAUDE.md`](../CLAUDE.md), y lo que sigue pendiente, en [`ROADMAP.md`](ROADMAP.md): este archivo solo se consulta cuando hace falta el porqué de una decisión antigua.
+Detalle de diseño de los slices ya hechos, del 11 al 21, tal como estaba en el roadmap. Los slices 1 a 10 no llegaron a tenerlo aquí. Lo que hay que saber para trabajar está resumido en [`CLAUDE.md`](../CLAUDE.md), y lo que sigue pendiente, en [`ROADMAP.md`](ROADMAP.md): este archivo solo se consulta cuando hace falta el porqué de una decisión antigua.
 
 ### Slice 11 — Herramientas de paisaje y paleta cromática armónica
 
@@ -493,3 +493,51 @@ La fila «toque», las gotas, la capa, la grabación, la goma, Deshacer y Rehace
 - Sirve para los dos: `muted` en el trazo y su toma en la cinta (19d), y `drops` y el toque suelto (20b). Los dos están ya escritos. Son campos distintos y opcionales; una obra puede llevar uno, otro o los dos, y cada uno se lee por su cuenta. Si falta, vale lo de siempre: encendido y sin gotas.
 - **Se escribe el menor que haga falta:** 4 si hay algo apagado (también si solo queda en la cinta) o gotas sueltas; 3 si solo hay arcos; 2 si no hay nada de eso. Los arcos tienen su propia constante, `WorkFile.BOWED`.
 - **Condición:** que no se publique ninguna versión entre los dos cortes. Si se publicase con solo el 19d, no sabría leer las gotas, y el 20b tendría que ser el 5.
+
+### Slice 21 — Toque continuo para la Acuarela/Spray y el Lápiz
+
+**Completado: diseño del 2026-12-28, probado con la Wacom el 2026-12-29.** Fueron cuatro cortes, cada uno en su commit. Cómo ha quedado, en `CLAUDE.md`.
+
+Eran los dos pinceles sin toque a mano en el lienzo. Los dos se tocan como el Carbón, con lo que ya hay de los Slices 19a a 19d: una voz por trazo, la presión sostiene, y el gesto vuelve cada 1, 2 o 4 compases y se puede borrar, apagar, guardar y volver a ver.
+
+| Pincel | Instrumento | Toque | Registro | Voces a la vez |
+|---|---|---|---|---|
+| Carbón / Tiza | cello | arco, sin cambios | 36–64 | 6 |
+| Acuarela / Spray | viola | arco | 50–84 | 4 |
+| Lápiz | clarinete | soplo | 55–89 | 2 |
+
+**Decidido para los dos:**
+- **Límites:** 6 + 4 + 2, la mitad de las 24 voces. Lo continuo es lo último que se roba, así que el resto queda para bucles y gotas. `Bow.let_go()` cuenta por instrumento, como el motor.
+- **Capas:** una por instrumento y toque, aparte de sus bucles y dentro de las 12.
+- **Sus bucles no se tocan,** ni el timbre ni el dibujo.
+- **Versiones:** `kSoundVersion` y `DRAWING_VERSION` no suben. `FORMAT` es 5 solo en las obras con estos trazos, también si solo quedan en la cinta: una versión anterior tiene que rechazarlas, no abrirlas mal.
+- **GPU:** ni mallas ni pasadas nuevas. Como mucho, 0,3 ms más que hoy con 128 trazos, medido con `--only=coste`.
+- **Al acabar la vuelta,** el papel queda idéntico, como en el cello.
+- **Gotas sueltas para el clarinete: no.** Los trazos cortos con golpe de lengua ya dan el *staccato*.
+
+**Cuatro cortes, cada uno con sus tests y su commit:**
+
+1. **21a, viola frotada (`dsp_core`): completado y aprobado de oído (2026-12-28).** Cómo ha quedado, en `CLAUDE.md`.
+   - `BowVoice` saca sus constantes a un `BowPreset`: el del cello, idéntico bit a bit (lo vigilan dos huellas nuevas en `dsp_test`), y el de la viola, con su propia tabla para igualar las notas.
+   - **Timbre:** cálido y algo amaderado y nasal, de viola. Al abrir el corte respecto al cello, sin irse al brillo de un violín.
+   - `test_slice21a_viola.wav`: notas sueltas, crescendo, frase, acorde de 4 y conjunto con el cello.
+2. **21b, viola en el lienzo: completado.** La fila «toque» sale también con Acuarela/Spray.
+   - **En reposo:** en papel, una aguada con 3 o 4 vetas anchas y suaves; de noche, un velo con pocos hilos anchos. El shader de noche no distinguía una herramienta de otra: tiene un aspecto propio.
+   - **La vuelta:** en papel, la aguada se rehumedece: el borde se funde hacia dentro y vuelve al secar, con lo que ya hace una acuarela recién pintada (`fresh`). De noche, una onda de luz a todo lo ancho, más lenta que el hilo del cello.
+   - Se hizo sin boceto, solo con capturas.
+   - **Detalle conocido:** quedan motas oscuras en el pivote de los giros muy cerrados. Dado por bueno al cerrar el slice.
+3. **21c, clarinete soplado (`dsp_core` y puente): completado y aprobado de oído (2026-12-28).** Cómo ha quedado, en `CLAUDE.md`.
+   - Voz nueva (`blown_voice.h`): la presión es el aire, con golpe de lengua al apretar de golpe y 2 clarinetes a la vez.
+   - `test_slice21c_soplo.wav`: notas sueltas, crescendo, frase ligada, *staccato*, *divisi* a 2 y conjunto con cello y viola.
+4. **21d, clarinete en el lienzo: completado.** El toque se llama «soplo».
+   - **Una nota que empieza ya a fondo, de noche:** abre el vaho con un arranque romo. Sale de las fórmulas del boceto y así está aprobado.
+   - **Aspecto, decidido sobre boceto animado (2026-12-28): variante A, «Aliento», en papel; variante B, «Volutas», de noche.**
+   - **Boceto:** animado y con las fórmulas exactas, que están ya en `ribbon.gdshaderinc`, `ink.gdshaderinc` y `stroke_deform.gdshader`. Se borró al cerrar.
+   - **En reposo:** en papel, una línea nítida de grafito con un difumino leve; de noche, un hilo fino con un vaho tenue. La presión abre el vaho; la línea apenas engorda.
+   - **Al sonar, en papel (A):** una nube de grafito pegada a la línea, que se abre a los dos lados y se recoge. Al acabar, el papel queda idéntico.
+   - **Al sonar, de noche (B):** el aire se despega de la línea en jirones que se rizan, se van y se deshacen; no vuelven.
+   - **También en directo:** el vaho sale bajo el lápiz mientras se dibuja, no solo en la vuelta, y se apaga a su paso al levantarlo. Los arcos del cello y la viola solo se recorren en la vuelta.
+   - **Puntas redondas:** cada vértice lleva un dato más, cuánto le falta a la cinta para tener todo su ancho (`whole` en el boceto: 0 en la punta, 1 en el cuerpo). Sin él, un *staccato* sale en rombo. Además, una nota corta nunca es más ancha que larga.
+   - **Apagado:** el aspecto fantasma del 19d, sin vaho.
+   - **GPU, objetivo cumplido:** como mucho 0,3 ms más con 128 trazos. Medido: 0,02 ms más en el peor caso, y en los demás, menos que el bucle.
+   - **Al portarlo:** de noche, el boceto usa la presión tal cual, y el shader de Godot recibe la carga (`_loads`). La cinta es mucho más ancha que la línea: la goma y los matices tienen que medir lo que se ve en reposo, no la cinta.

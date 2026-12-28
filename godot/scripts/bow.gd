@@ -16,12 +16,14 @@ const SAMPLE_TIME := 1.0 / 30.0 # s entre dos puntos. Como kPointsPerSecond, en 
 const QUIET_TIME := 0.25 # s: un toque más largo cuenta, aunque el lápiz no se mueva
 const PLUCK_CYCLE := 16.0 # Beats: el menor ciclo de un gesto de gotas sueltas. Como kPluckCycle, en bow.h
 const OVERRUN := 0.25 # Beats que puede pasarse de su ciclo sin ir al siguiente. Como kBowOverrun, en bow.h
-const AT_ONCE: Dictionary[int, int] = {0: 6, 1: 4} # Los que suenan a la vez, por papel: cello y viola. Como bows_at_once(), en bow.h
+const AT_ONCE: Dictionary[int, int] = {0: 6, 1: 4, 3: 2} # Los que suenan a la vez, por papel: cello, viola y clarinete. Como bows_at_once(), en bow.h
 # La vuelta, cuando suena solo: beats que hace de los cuatro sitios del lápiz que conoce el shader. El último es lo que tarda en
 # apagarse. Igual que en ribbon.gdshaderinc.
 const LIGHT_AGES: Array[float] = [0.0, 0.12, 0.4, 1.0]
 const SILK_AGES: Array[float] = [0.0, 0.3, 0.9, 2.0] # De noche, la onda de la viola: más lenta que el hilo del cello
 const INK_AGES: Array[float] = [0.0, 0.35, 1.1, 2.6]
+const BREATH_AGES: Array[float] = [0.0, 0.2, 0.7, 1.8] # El vaho del clarinete: de noche
+const BREATH_INK_AGES: Array[float] = [0.0, 0.25, 0.8, 2.2] # y en papel
 
 
 ## El que se está dibujando. Las muestras del lápiz entran cuando llegan; quien lo lleva da los pasos.
@@ -211,22 +213,39 @@ static func pen_at(bow: Dictionary, beat: float) -> Vector2:
 	return Vector2(lerpf(points[NUMBERS * low + PLACE], points[NUMBERS * high + PLACE], t), lerpf(points[NUMBERS * low + 2], points[NUMBERS * high + 2], t))
 
 
+## Un rastro (`path`, dónde estaba el lápiz hace `ages` beats) cuando empezó hace solo `beat`: antes no estaba en ningún sitio, así que
+## se prolonga hacia atrás. Así la cuenta de since() (ribbon.gdshaderinc) da al principio de la cinta justo lo que hace.
+static func run_up(path: Vector4, beat: float, ages: Array[float]) -> Vector4:
+	for k in range(1, ages.size()):
+		if ages[k] > beat:
+			var part := (beat - ages[k - 1]) / (ages[k] - ages[k - 1])
+			path[k] = path[k - 1] - maxf(path[k - 1], 0.02) / part if part > 0.001 else -10000.0
+			for j in range(k + 1, ages.size()):
+				path[j] = path[j - 1] - 1.0
+			break
+	return path
+
+
 ## Si ese instante sigue pintado, con la máscara que conoce el motor. Como BowStroke::is_open().
 static func is_open(bow: Dictionary, bits: int, beat: float) -> bool:
 	return bits >> _span_at(bow, beat) & 1
 
 
 ## Cuáles ha soltado el motor para dejar sitio a otros: con uno más de los que caben (`room`), calla el más antiguo
-## hasta su próxima vuelta. `voices`, los de un instrumento: cada una desde qué beat hasta cuál, en el orden en que empiezan.
-static func let_go(voices: Array[Vector2], room: int) -> PackedInt32Array:
+## hasta su próxima vuelta. `voices`, los de un instrumento: cada una desde qué beat hasta cuál, en el orden en que empiezan. Las de
+## `by_hand` las lleva o las llevó el lápiz: ocupan sitio, pero no ceden nunca.
+static func let_go(voices: Array[Vector2], room: int, by_hand := PackedInt32Array()) -> PackedInt32Array:
 	var dropped := PackedInt32Array()
 	var held := PackedInt32Array()
 	for i in voices.size():
 		for k in range(held.size() - 1, -1, -1):
 			if voices[held[k]].y <= voices[i].x:
 				held.remove_at(k)
-		if held.size() == room:
-			dropped.append(held[0])
-			held.remove_at(0)
+		if held.size() >= room:
+			for k in held.size():
+				if held[k] not in by_hand:
+					dropped.append(held[k])
+					held.remove_at(k)
+					break
 		held.append(i)
 	return dropped

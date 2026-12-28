@@ -665,7 +665,7 @@ func _show_brush() -> void:
 	else:
 		_toolbar.show_brush(_brush, _pigments, _nibs[_brush], _touches)
 	_paints.show_nib(nib)
-	_paints.show_touch(-1 if _on_land else _touches[_brush], Brushes.hand_of(_brush))
+	_paints.show_touch(-1 if _on_land else _touches[_brush], Brushes.hand_of(_brush), Brushes.blows(_brush))
 	_paints.show_pigment(_land_pigments[_tool] if _on_land else _pigments[_brush])
 
 

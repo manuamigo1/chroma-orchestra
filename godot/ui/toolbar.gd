@@ -46,6 +46,7 @@ const BRUSH_HINTS: Array[String] = ["los graves; uno largo y bajo lo sostiene to
 		"un fondo cálido: arriba, un hilo; en el centro, lleno; abajo, la raíz",
 		"una melodía; si es corta, se repite", "cascadas de notas; con un color claro, destellos"]
 const BOW_HINT := "frota mientras dibujas: la altura es la nota y la presión, su fuerza; luego vuelve en su sitio"
+const BLOW_HINT := "sopla mientras dibujas: la altura es la nota y la presión, el aire; luego vuelve en su sitio"
 const PLUCK_HINT := "cada toque es una nota y, al arrastrar, suenan las que cruzas; luego vuelven en su sitio"
 const PIGMENT_HINTS: Array[String] = ["tierras, notas firmes; toca para abrir la caja", "cuerpo, notas cálidas; toca para abrir la caja",
 		"luces, notas que brillan; toca para abrir la caja"]
@@ -179,7 +180,7 @@ func _brush_title(brush: int) -> String:
 	var title := (Brushes.NIGHT_TITLES if by_night else Brushes.TITLES)[brush]
 	match _touches[brush]:
 		Brushes.Touch.BOW:
-			title += " · arco"
+			title += " · soplo" if Brushes.blows(brush) else " · arco"
 		Brushes.Touch.PLUCK: # Los puntos y las gotas
 			title += " · sueltos" if by_night else " · sueltas"
 	return title
@@ -187,7 +188,7 @@ func _brush_title(brush: int) -> String:
 
 func _explain_brushes() -> void:
 	for id in BRUSH_HINTS.size():
-		var hint: String = {Brushes.Touch.BOW: BOW_HINT, Brushes.Touch.PLUCK: PLUCK_HINT}.get(_touches[id], BRUSH_HINTS[id])
+		var hint: String = {Brushes.Touch.BOW: BLOW_HINT if Brushes.blows(id) else BOW_HINT, Brushes.Touch.PLUCK: PLUCK_HINT}.get(_touches[id], BRUSH_HINTS[id])
 		_explain(%Swatches.get_child(id), _brush_title(id), hint)
 
 

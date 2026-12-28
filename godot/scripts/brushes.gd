@@ -4,7 +4,7 @@ extends RefCounted
 
 enum { CHARCOAL, WATERCOLOR, PENCIL, DROPS }
 enum Nib { FINE, NORMAL, THICK } ## La punta: entre qué anchos se mueve la presión. No cambia lo que suena
-## El toque: el bucle de siempre o, a mano, lo que dura el gesto (bow.gd): frotando la cuerda o pulsándola. Están en los archivos: lo
+## El toque: el bucle de siempre o, a mano, lo que dura el gesto (bow.gd): frotando la cuerda, que con el lápiz es soplar, o pulsándola. Están en los archivos: lo
 ## nuevo, al final.
 enum Touch { LOOP, BOW, PLUCK }
 
@@ -17,7 +17,8 @@ const MEDIUM: Array[int] = [0, 1, 3, 4] ## El de shaders/strokes/ y el de su dib
 const BRISTLES := 5 ## El arco del cello: cerdas
 const LOOSE := 6 ## Las gotas sueltas
 const SILK := 7 ## El arco de la viola: un velo
-const BY_HAND: Dictionary[int, int] = {CHARCOAL: BRISTLES, WATERCOLOR: SILK, DROPS: LOOSE}
+const BREATH := 8 ## El soplo del clarinete: una línea y su vaho
+const BY_HAND: Dictionary[int, int] = {CHARCOAL: BRISTLES, WATERCOLOR: SILK, PENCIL: BREATH, DROPS: LOOSE}
 ## Con el que empieza cada una: el que suena a ella misma.
 const HOME_PIGMENT: Array[int] = [0, 6, 8, 7]
 
@@ -33,10 +34,15 @@ static func role_of(brush: int, pigment: int) -> int:
 	return _CELESTA if brush == DROPS and Palette.row_of(pigment) == Palette.LIGHTS else _ROLE[brush]
 
 
-## El toque que tiene cada una además del bucle; LOOP si ninguno. Es lo que dicen can_bow(), en bow.h, y can_pluck(), en pluck.h: hoy
-## frotan el cello y la viola, y pulsan el arpa y la celesta.
+## El toque que tiene cada una además del bucle. Es lo que dicen can_bow(), en bow.h, y can_pluck(), en pluck.h: frotan el cello y la
+## viola, sopla el clarinete, y pulsan el arpa y la celesta.
 static func hand_of(brush: int) -> Touch:
-	return Touch.BOW if brush in [CHARCOAL, WATERCOLOR] else (Touch.PLUCK if brush == DROPS else Touch.LOOP)
+	return Touch.PLUCK if brush == DROPS else Touch.BOW
+
+
+## Si tocada a mano se sopla: es un arco en todo, menos en el nombre y en el dibujo.
+static func blows(brush: int) -> bool:
+	return brush == PENCIL
 
 
 ## Si en papel es una aguada: multiplica lo que tiene debajo en lugar de taparlo.

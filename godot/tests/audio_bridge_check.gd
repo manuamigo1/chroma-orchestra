@@ -79,6 +79,7 @@ func _check_bridge() -> void:
 	await _check_blown()
 	await _check_painted_bow(0, 0)
 	await _check_painted_bow(1, 6)
+	await _check_painted_bow(2, 8)
 	await _check_painted_plucks()
 	await _check_plucks()
 	await _check_muting()
@@ -732,7 +733,7 @@ func _check_plucks() -> void:
 
 
 ## Un arco pintado en una obra con el puente de verdad, y su cinta repetida sobre una partitura de verdad. Con el carbón, el cello; con
-## la acuarela, la viola.
+## la acuarela, la viola; y con el lápiz, el clarinete, cuyo vaho se ve ya al pintarlo.
 func _check_painted_bow(brush: int, pigment: int) -> void:
 	var Brushes: GDScript = load("res://scripts/brushes.gd")
 	var MusicalStroke: GDScript = load("res://scripts/musical_stroke.gd")
@@ -775,7 +776,7 @@ func _check_painted_bow(brush: int, pigment: int) -> void:
 	live.finish_drawing()
 	var bow: Dictionary = live.strokes[0].bow
 	_check(most > 0.01 and bow.section == 0 and bow.beat >= 1.0 and absf(bow.points[-5] - 1.6) < 0.15,
-			"%s: pintado en el lienzo, frota de verdad y queda en su beat (%.3f; %.2f + %.2f)" % [["Cello", "Viola"][brush], most, bow.beat, bow.points[-5]])
+			"%s: pintado en el lienzo, frota de verdad y queda en su beat (%.3f; %.2f + %.2f)" % [["Cello", "Viola", "Clarinete"][brush], most, bow.beat, bow.points[-5]])
 	audio.set_playing(false)
 
 	var score: Node = audio.new_score()
@@ -816,14 +817,15 @@ func _check_painted_bow(brush: int, pigment: int) -> void:
 		deaf.move_to(i / 30.0, score, audio)
 		seen_reel.play_to(shown, deaf.beat)
 		shown.advance(1.0 / 30.0)
-		var passing: Variant = shown.strokes[0]._light.get_instance_shader_parameter(&"passing") if not shown.strokes.is_empty() else null
+		var stroke: Node = shown.drawing if shown.strokes.is_empty() else shown.strokes[0]
+		var passing: Variant = stroke._light.get_instance_shader_parameter(&"passing") if stroke != null else null
 		var on: bool = passing != null and passing.x > 0.1
 		var into := fposmod(deaf.beat - bow.beat, 4.0)
-		var due: bool = deaf.beat > bow.beat + 3.9 and deaf.beat < reel.beats
+		var due: bool = deaf.beat > bow.beat + (0.0 if brush == Brushes.PENCIL else 3.9) and deaf.beat < reel.beats
 		lit[0] += int(on and due and into < bow.points[-5])
 		lit[1] += int(not on and due and into > 0.35 and into < bow.points[-5])
 		lit[2] += int(on and (not due or into > bow.points[-5] + 0.5))
-	_check(lit[0] > 15 and lit[1] == 0 and lit[2] == 0, "  y se recorre justo entonces, en cada compas menos en el que se pinto %s" % [lit])
+	_check(lit[0] > 15 and lit[1] == 0 and lit[2] == 0, "  y se recorre justo entonces, en cada compas%s %s" % ["" if brush == Brushes.PENCIL else " menos en el que se pinto", lit])
 	audio.close_replay()
 	shown.get_parent().free()
 	deaf.free()

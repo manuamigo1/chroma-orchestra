@@ -636,6 +636,7 @@ func _start_bow(stroke: MusicalStroke) -> void:
 		stroke.bow_down = _now()
 		audio.lower_bow(stroke.bow_slot, layer.id, stroke.tone(), at.x, _hand.pressure if _hand != null else stroke.pressures[0], at.y)
 		stroke.struck_for = 0.0
+		stroke.blown_for = 0.0
 		if stroke.is_plucked and pace == MusicalStroke.Pace.STEPS: # El gesto ya se sabe entero, y sus notas también
 			stroke.struck = _notes_of(stroke, audio.get_section_place().scene, stroke.bow)
 	_update_layer(layer, 0.0)
@@ -693,7 +694,8 @@ func _follow_bows(delta: float) -> void:
 			(loose if stroke.is_plucked else placed).append(stroke)
 	if drawing != null and drawing.is_plucked:
 		loose.append(drawing)
-	if placed.is_empty() and loose.is_empty():
+	var blowing := _bow_is_down and drawing != null and drawing.medium == Brushes.BREATH
+	if placed.is_empty() and loose.is_empty() and not blowing:
 		return
 	var place: Dictionary = audio.get_section_place()
 	var now: float = audio.get_clock_beat()
@@ -702,6 +704,11 @@ func _follow_bows(delta: float) -> void:
 	var is_running := playing and _stopped < STOPPED_TIME
 	if not placed.is_empty():
 		_follow_rubbed(placed, delta, place, now, is_running)
+	if blowing: # El vaho sale ya bajo el lápiz. Lo que se repite trae su gesto entero; en directo, lo que lleva
+		if _hand != null:
+			drawing.so_far = _hand.so_far()
+		drawing.blown_for = Bow.length(drawing.so_far) if _hand != null else now - drawing.bow_down
+		drawing.follow_bow(delta, drawing.blown_for, true, Vector2(INF, 0.0), is_running, pace == MusicalStroke.Pace.LIVE)
 	var flows := pace == MusicalStroke.Pace.LIVE or now >= _last_beat and now - _last_beat < 0.5 # Si no, se ha saltado por la tira
 	_last_beat = now
 	for stroke in loose:
@@ -744,7 +751,21 @@ func _follow_rubbed(placed: Array[MusicalStroke], delta: float, place: Dictionar
 		var before := Vector2(INF, 0.0) # La vuelta anterior, que sigue secándose, y lo que llegó a durar
 		if seen[i].size() > 1 and not silenced.has(Vector2i(i, 1)):
 			before = Vector2(seen[i][1], minf(Bow.length(placed[i].bow), seen[i][1] - seen[i][0]))
-		placed[i].follow_bow(delta, beats, not silenced.has(Vector2i(i, 0)), before, is_running)
+		var sounds := not silenced.has(Vector2i(i, 0))
+		var by_hand := false
+		if placed[i].medium == Brushes.BREATH: # Lo que se sopló a mano también se apaga detrás del lápiz
+			var stroke := placed[i]
+			stroke.blown_for = stroke.blown_for + delta * place.bpm / 60.0 if pace == MusicalStroke.Pace.LIVE else now - stroke.bow_down
+			var paused := pace == MusicalStroke.Pace.LIVE and not is_running # Entonces va a su paso, y solo
+			if not stroke.muted and stroke.blown_for >= 0.0 and stroke.blown_for < Bow.length(stroke.bow) + Bow.INK_AGES[-1] + (3.0 if paused else 0.0):
+				if beats == INF or paused:
+					beats = stroke.blown_for
+					before = Vector2(INF, 0.0)
+					sounds = true
+					by_hand = paused
+				elif before.x == INF:
+					before = Vector2(stroke.blown_for, Bow.length(stroke.bow))
+		placed[i].follow_bow(delta, beats, sounds, before, is_running, by_hand)
 
 
 ## Las vueltas que ha tocado el motor en los últimos `back` beats, de la más reciente a la más antigua: la que se frotó a mano no
@@ -789,7 +810,8 @@ func _let_go_by_engine(placed: Array[MusicalStroke], role: int, now: float, piec
 	var spans: Array[Vector2] = []
 	for voice: Array in voices:
 		spans.append(Vector2(voice[0], voice[2]))
-	for i in Bow.let_go(spans, room):
+	var by_hand := PackedInt32Array(range(voices.size()).filter(func(i: int) -> bool: return voices[i][3].y < 0))
+	for i in Bow.let_go(spans, room, by_hand):
 		silenced[voices[i][3]] = true
 	return silenced
 
@@ -833,6 +855,7 @@ func _silence(stroke: MusicalStroke) -> void:
 		if pace == MusicalStroke.Pace.LIVE: # Si vuelve, para el motor es nuevo. Una repetición solo lo devuelve yendo hacia atrás
 			stroke.bow_down = INF
 			stroke.bow_up = -INF
+			stroke.blown_for = INF
 			stroke.struck = PackedFloat32Array()
 	_send_cues()
 

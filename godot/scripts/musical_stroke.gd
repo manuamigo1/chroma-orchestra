@@ -27,10 +27,14 @@ const MIN_LOAD := 0.16
 const LIGHT_HALF_WIDTH := Vector2(1.3, 44.0) # De noche, del roce a fondo
 const BRISTLES_HALF_WIDTH := Vector2(6.0, 40.0) # Lo mismo de un trazo de arco: rozando, unas pocas hebras sueltas; la presión las junta
 const SILK_HALF_WIDTH := Vector2(7.0, 46.0) # y de uno de viola: un velo, que ya rozando se ve entero
+const BREATH_HALF_WIDTH := Vector2(6.0, 42.0) # y de uno de clarinete: lo que puede abrirse su vaho. La línea apenas engorda
+const BREATH_AT_REST := Vector2(0.38, 0.30) # Parte de ese ancho que se ve cuando calla, de noche y en papel: la línea y su difumino
+const BREATH_LENGTH := 0.80 # px que puede tener de medio ancho por cada px hasta la punta más próxima: una nota corta no es más ancha que larga
+const WHOLE_STEPS := 500.0 # Con los que viaja al shader lo que le falta a su cinta para tener todo el ancho. Como en ink.gdshaderinc
 const LIGHT_REACH := 1.45 # Lo que sobresale la cinta de luz del cuerpo del trazo. Igual que REACH en stroke_deform.gdshader
 const KEPT_APART := 0.995 # Dos secciones que se cruzarían se quedan justo antes de tocarse. También como en el shader
-# En papel, según el material: carboncillo, acuarela, plumilla, lápiz, gotas, cerdas, gotas sueltas, que miden el radio, y seda.
-const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0), Vector2(5.0, 36.0), Vector2(4.0, 21.0), Vector2(6.0, 48.0)]
+# En papel, según el material: carboncillo, acuarela, plumilla, lápiz, gotas, cerdas, gotas sueltas, que miden el radio, seda y vaho.
+const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0), Vector2(5.0, 36.0), Vector2(4.0, 21.0), Vector2(6.0, 48.0), Vector2(5.0, 34.0)]
 # Gotas sueltas: una por nota, más gorda cuanto más fuerte. Entre ellas no se pinta nada, pero el recorrido del lápiz se guarda: ahí
 # brotan las notas que con otro acorde caen entre dos.
 const DROP_RADIUS := Vector2(5.0, 24.0) # De noche, de la más floja a la más fuerte
@@ -64,7 +68,7 @@ const SEAM := 2.4 # px que se solapan los dos brazos: sin ellos asomaría el pap
 const FAR := 1024.0 # px: más lejos no llega ninguna cinta. Igual que en ink.gdshaderinc
 const FAN_STEP := 0.30 # rad entre dos secciones al girar: una esquina o una vuelta atrás quedan redondas
 const FAN_TRAVEL := 0.35 # Del ancho del material, lo que avanza su grano por radián: sin ello haría anillos
-const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0, 6.0, 6.0, 6.0]
+const INK_PAD: Array[float] = [7.0, 6.0, 15.0, 6.0, 15.0, 6.0, 6.0, 6.0, 6.0]
 const OVERFLOW := 200.0 # px que un campo puede sacar la cinta de su caja
 const BODY := 0.7 # Del medio ancho, lo que está claramente pintado
 const BRUSHED := 0.75 # Y lo que cuenta para un pincel de matices, que es más blando
@@ -128,6 +132,8 @@ var struck_for := 0.0 ## y los segundos que hace que se apoyó
 var bow_mask := 0 ## Lo que sabe el motor de lo borrado; 0 = aún no tiene su gesto
 var bow_down := INF ## El beat del reloj en el que se apoyó, si frotó la cuerda
 var bow_up := -INF ## y en el que se levantó. La vuelta en la que se tocó ya ha sonado: espera a la siguiente
+var so_far := {} ## El gesto de un soplo mientras se mide: lo que lleva hasta ahora (Bow.Hand.so_far)
+var blown_for := INF ## Los beats que hace que el lápiz empezó a soplarlo; INF si no se ha tocado a mano
 var opening := 0.0 ## Del filtro: 0 = reposo de su instrumento, 1 = tope
 var expression := REST_EXPRESSION
 var pan := 0.0 ## Donde está el trazo, en [-1, 1]; lo suaviza su capa
@@ -207,6 +213,7 @@ var _travel := PackedFloat32Array() # Longitud recorrida en cada punto, con lo q
 var _light_widths := PackedFloat32Array() # Medio ancho en cada punto, de noche y en papel
 var _ink_widths := PackedFloat32Array()
 var _loads := PackedFloat32Array()
+var _wholes := PackedFloat32Array() # Solo en un soplo: 0 en la punta de la cinta y 1 donde ya tiene todo su ancho
 var _radii := PackedFloat32Array() # Radio de curvatura en cada punto
 var _headings := PackedFloat32Array() # Rumbo de cada tramo, sin saltos de vuelta
 var _indices := PackedInt32Array()
@@ -316,6 +323,8 @@ func be_made_of(role_id: int, medium_id: int, pigment_id: int, palette: PackedCo
 		_light.set_instance_shader_parameter(&"bristles", 2.0)
 	elif medium == Brushes.SILK:
 		_light.set_instance_shader_parameter(&"bristles", 3.0)
+	elif medium == Brushes.BREATH:
+		_light.set_instance_shader_parameter(&"bristles", 4.0)
 	_halo.tell_ink(&"medium", float(medium))
 	wear(palette, ink)
 
@@ -428,28 +437,33 @@ func show_activity(activity: float, spark: float, strike: float, calm: float) ->
 
 ## Un arco que suena solo se recorre: el lápiz que lo pintó vuelve a pasar, con su fuerza, y su rastro se apaga detrás.
 ## `beat`, los que hace que le tocó empezar (Bow.since_start); `sounds`, si el motor lo está tocando o acaba de hacerlo. `before`
-## es su vuelta anterior, si aún se ve: los beats que hace que empezó y los que duró.
-func follow_bow(delta: float, beat: float, sounds: bool, before: Vector2, playing: bool) -> void:
-	var length := Bow.length(bow)
+## es su vuelta anterior, si aún se ve: los beats que hace que empezó y los que duró. `by_hand`: `beat` es del propio lápiz, que se ve
+## también en pausa.
+func follow_bow(delta: float, beat: float, sounds: bool, before: Vector2, playing: bool, by_hand := false) -> void:
+	var path := _path()
+	var length := Bow.length(path)
+	var runs := playing or by_hand
 	var drying := before.x < before.y + Bow.INK_AGES[-1]
 	if not sounds and drying: # Lo que calla no se recorre, pero la otra acaba de secarse
 		beat = INF
-	var rubbing := sounds and playing and beat < length
-	var pen := Bow.pen_at(bow, beat) if rubbing else Vector2.ZERO
-	var target := pen.y if rubbing and Bow.is_open(bow, bow_mask, beat) else 0.0
+	var rubbing := sounds and runs and (beat < length or not _finished)
+	var pen := Bow.pen_at(path, beat) if rubbing else Vector2.ZERO
+	var target := pen.y if rubbing and (not _finished or by_hand or Bow.is_open(path, bow_mask, beat)) else 0.0
 	_bow_glow = lerpf(_bow_glow, target, 1.0 - exp(-delta / (BOW_RISE_TIME if target > _bow_glow else BOW_FALL_TIME)))
 	var trailing := beat < length + Bow.INK_AGES[-1]
-	var seen := 1.0 if (sounds and trailing or drying) and playing else 0.0
+	var seen := 1.0 if (sounds and trailing or drying) and runs else 0.0
 	_bow_lit = lerpf(_bow_lit, seen, 1.0 - exp(-delta / (BOW_RISE_TIME if seen > 0.0 else BOW_LEAVE_TIME)))
 
-	var active := (lerpf(BOW_ACTIVITY.x, BOW_ACTIVITY.y, target) if target > 0.0 else 0.0) if playing else REST_ACTIVITY
+	var active := lerpf(BOW_ACTIVITY.x, BOW_ACTIVITY.y, target) if target > 0.0 else 0.0
+	if not playing:
+		active = maxf(active, REST_ACTIVITY)
 	_bow_activity = lerpf(_bow_activity, active, 1.0 - exp(-delta / (BOW_ACTIVITY_TIME.x if active > _bow_activity else BOW_ACTIVITY_TIME.y)))
 	_bow_calm = lerpf(_bow_calm, _bow_activity, 1.0 - exp(-delta / (BOW_CALM_TIME.x if _bow_activity > _bow_calm else BOW_CALM_TIME.y)))
 	show_activity(_bow_activity, 0.0, 0.0, _bow_calm)
 
 	if _unseen or pace == Pace.BLIND:
 		return
-	var shows := _bow_lit > 0.004 and (trailing or drying)
+	var shows := _bow_lit > 0.004 and (trailing or drying) and not _travel.is_empty()
 	if shows:
 		_show_trail(&"trail", beat, length)
 		_show_trail(&"trail_before", before.x, before.y)
@@ -468,12 +482,26 @@ func _show_trail(parameter: StringName, beat: float, lasted: float) -> void:
 		return
 	var light := Vector4()
 	var ink := Vector4()
-	var ages := Bow.SILK_AGES if medium == Brushes.SILK else Bow.LIGHT_AGES
+	var path := _path()
+	var blown := medium == Brushes.BREATH
+	var ages := Bow.BREATH_AGES if blown else (Bow.SILK_AGES if medium == Brushes.SILK else Bow.LIGHT_AGES)
+	var ink_ages := Bow.BREATH_INK_AGES if blown else Bow.INK_AGES
 	for k in ages.size():
-		light[k] = SPACING * Bow.pen_at(bow, minf(beat - ages[k], lasted)).x
-		ink[k] = _travel_at(Bow.pen_at(bow, minf(beat - Bow.INK_AGES[k], lasted)).x)
+		light[k] = SPACING * Bow.pen_at(path, minf(beat - ages[k], lasted)).x
+		ink[k] = _travel_at(Bow.pen_at(path, minf(beat - ink_ages[k], lasted)).x)
+	if blown:
+		light = Bow.run_up(light, beat, ages)
+		ink = Bow.run_up(ink, beat, ink_ages)
 	_light.set_instance_shader_parameter(parameter, light)
 	_tell_ink(parameter, ink)
+
+
+## Por dónde se recorre: su gesto o, mientras se mide, lo que lleva. Con el lápiz quieto lo que se ve es la mancha que va a dejar
+## (hold), y se recorre entera, como hará después.
+func _path() -> Dictionary:
+	if not bow.is_empty():
+		return bow
+	return Bow.spread_over(so_far, SPOT - 1) if _spot_shown >= 0.0 else so_far
 
 
 func _tell_ink(parameter: StringName, value: Variant) -> void:
@@ -1107,8 +1135,8 @@ func _rebuild_shades() -> void:
 		_shade_drops(painted)
 		return
 	var until_cut := _until_cut()
-	_halo.rebuild_halo(false, points, _light_widths, _loads, until_cut, painted)
-	_halo.rebuild_halo(true, points, _ink_widths, _loads, until_cut, painted)
+	_halo.rebuild_halo(false, points, _seen_widths(false), _loads, until_cut, painted)
+	_halo.rebuild_halo(true, points, _seen_widths(true), _loads, until_cut, painted)
 	if none or painted[Shades.ECHO].count(0.0) == points.size():
 		_halo.rebuild_echo([], Vector2.ZERO)
 		return
@@ -1120,7 +1148,7 @@ func _rebuild_shades() -> void:
 			amounts[vertex] = amount
 	var arrays := _ink_arrays()
 	arrays[Mesh.ARRAY_COLOR] = amounts
-	_halo.rebuild_echo(arrays, StrokeShades.echo_step(points, _ink_widths, gone))
+	_halo.rebuild_echo(arrays, StrokeShades.echo_step(points, _seen_widths(true), gone))
 
 
 ## Los matices de unas gotas sueltas: cada una lleva los suyos alrededor, y entre ellas no hay nada.
@@ -1236,8 +1264,24 @@ func _is_cut(i: int) -> bool:
 	return _finished and (gone[i] or gone[maxi(i - 1, 0)])
 
 
+## Hasta dónde se ve, en reposo. En un soplo, la cinta es mucho más ancha: deja sitio al vaho.
 func half_width_at(i: int, in_ink: bool) -> float:
-	return _ink_widths[i] if in_ink else _light_widths[i]
+	return (_ink_widths[i] if in_ink else _light_widths[i]) * _part_seen(in_ink)
+
+
+func _part_seen(in_ink: bool) -> float:
+	return (BREATH_AT_REST.y if in_ink else BREATH_AT_REST.x) if medium == Brushes.BREATH else 1.0
+
+
+## Lo mismo, de todos los puntos.
+func _seen_widths(in_ink: bool) -> PackedFloat32Array:
+	var widths := _ink_widths if in_ink else _light_widths
+	if medium != Brushes.BREATH:
+		return widths
+	var seen := widths.duplicate()
+	for i in seen.size():
+		seen[i] *= _part_seen(in_ink)
+	return seen
 
 
 func _tell(parameter: StringName, value: Variant) -> void:
@@ -1326,7 +1370,8 @@ func _rebuild() -> void:
 			var offset := normal * half_width * side
 			var vertex := 2 * i + edge
 			_vertices[vertex] = points[i] + offset
-			_uvs[vertex] = Vector2(i * SPACING, side * half_width)
+			# Del segundo, el shader solo lee el signo; en un soplo, además, lo entera que está ahí la cinta.
+			_uvs[vertex] = Vector2(i * SPACING, side * (1.0 + _wholes[i] if medium == Brushes.BREATH else half_width))
 			_custom[4 * vertex] = offset.x
 			_custom[4 * vertex + 1] = offset.y
 			_custom[4 * vertex + 2] = 1.0 / room
@@ -1378,20 +1423,37 @@ func _measure(first: int, turned := first) -> void:
 	var until_cut := _until_cut() if cut_open else PackedFloat32Array()
 	var ink := INK_HALF_WIDTH[medium]
 	var span := Brushes.NIBS[nib]
-	var light := SILK_HALF_WIDTH if medium == Brushes.SILK else (BRISTLES_HALF_WIDTH if is_bowed else LIGHT_HALF_WIDTH)
+	var blown := medium == Brushes.BREATH
+	if blown:
+		_wholes.resize(count)
+	var light := BREATH_HALF_WIDTH if blown else SILK_HALF_WIDTH if medium == Brushes.SILK else (BRISTLES_HALF_WIDTH if is_bowed else LIGHT_HALF_WIDTH)
 	for i in range(first, count):
 		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
 		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
 		if medium == Brushes.SILK: # Un velo tiene las puntas redondas y sin quiebro
 			into = 1.0 - pow(1.0 - minf((i + 0.3) / entry, 1.0), 2.2)
 			away = 1.0 - pow(1.0 - minf((count - 1 - i) / exit, 1.0), 2.2)
+		if blown: # También, y a cero justo en la punta
+			into = 1.0 - pow(1.0 - minf(i / entry, 1.0), 2.2)
+			away = 1.0 - pow(1.0 - minf((count - 1 - i) / exit, 1.0), 2.2)
 		# El pulso de la mano: nunca dos tramos exactamente iguales.
 		var hand := 1.0 + 0.04 * sin(i * 0.21 + grain * 9.0) + 0.03 * sin(i * 0.57 + grain * 31.0)
 		var end := into * away * (pow(minf(until_cut[i] / CUT_TIP, 1.0), 0.6) if cut_open else 1.0)
+		if blown:
+			if cut_open:
+				end = into * away * (1.0 - pow(1.0 - clampf((until_cut[i] - 1.0) / CUT_TIP, 0.0, 1.0), 2.2))
+			_wholes[i] = end
 		var width := lerpf(span.x, span.y, minf(pressures[i] / FULL_PRESSURE, 1.0)) * hand * end
 		var tip := end if is_bowed else 0.45 + 0.55 * end # El hilo más fino llega casi entero hasta la punta; las cerdas se juntan en ella
 		_light_widths[i] = maxf(light.x * tip + (light.y - light.x) * width, TIP_HALF_WIDTH)
 		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
+		if blown:
+			var to_tip := 0.5 * (count - 1)
+			if cut_open:
+				to_tip = minf(to_tip, maxf(until_cut[i] - 1.0, 0.0))
+			var most := (BREATH_LENGTH * SPACING * to_tip + 5.0) * end
+			_light_widths[i] = clampf(_light_widths[i], TIP_HALF_WIDTH, maxf(most, TIP_HALF_WIDTH))
+			_ink_widths[i] = clampf(_ink_widths[i], 0.02, maxf(most, 0.02))
 		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
 
 
@@ -1518,7 +1580,9 @@ func _add_section(i: int, heading: float, travel: float) -> void:
 		_ink_axis.append(points[i])
 		_ink_uvs.append(Vector2(travel, side * (1.0 + reach[1 - edge] / FAR))) # El signo es el lado; el resto, hasta dónde llega el otro
 		_ink_out.append_array(PackedFloat32Array([out.x, out.y, 0.0, 0.0]))
-		_ink_custom.append_array(PackedFloat32Array([_ink_widths[i], _loads[i], reach[edge], 0.0]))
+		# En un soplo, la carga lleva además lo entera que está ahí la cinta.
+		var carried := _loads[i] + (2.0 * roundf(WHOLE_STEPS * _wholes[i]) if medium == Brushes.BREATH else 0.0)
+		_ink_custom.append_array(PackedFloat32Array([_ink_widths[i], carried, reach[edge], 0.0]))
 
 
 ## Une la última sección con la anterior.
