@@ -18,7 +18,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ### Slice 20 — Dibujar la melodía
 
-**Diseño aprobado (2026-12-28).** El 20a está escrito, pendiente de aprobar de oído y con la Wacom; el 20b está completado y probado con la Wacom; el 20c, sin empezar. Cada toque del lápiz es una nota y, al arrastrar, suena cada cuerda que cruza el trazo. Es otro toque del pincel, en el lienzo de siempre, y aprovecha lo que ya hay de los trazos de arco: gesto grabado, vuelta en su beat, goma, cinta y archivo.
+**Diseño aprobado (2026-12-28).** El 20a está escrito, pendiente de aprobar de oído y con la Wacom; el 20b está completado y probado con la Wacom; el 20c tiene el diseño cerrado y está sin empezar. Cada toque del lápiz es una nota y, al arrastrar, suena cada cuerda que cruza el trazo. Es otro toque del pincel, en el lienzo de siempre, y aprovecha lo que ya hay de los trazos de arco: gesto grabado, vuelta en su beat, goma, cinta y archivo.
 
 **Decidido:**
 - **Instrumentos:** arpa y celesta, con Gotas/Puntos; con un pigmento claro, la celesta, como hasta ahora. Sus voces ya existen y no se tocan. El clarinete necesita antes un timbre soplado: queda fuera.
@@ -41,8 +41,8 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 **Elegirlo y verlo:**
 - **Caja de la gota:** la fila «toque» sale también con Gotas/Puntos, con dos muestras dibujadas: **bucle** (lo de siempre) y **suelto**. Cada herramienta recuerda el suyo. El aviso dice «Gotas · sueltas» o «Puntos · sueltos». Sin rejillas, líneas de altura ni nombres de notas.
-- **Dibujo:** una gota por nota tocada, más gorda cuanto más fuerte, y entre ellas un hilo fino por donde pasó el lápiz. Un toque es una sola gota. La punta cambia el tamaño, no el sonido. Las gotas se fijan al pintar: cambiar de escena no las mueve.
-- **La vuelta:** cada nota enciende el punto del trazo donde suena. De noche, un destello; en papel, la gota se moja y se seca. Si el acorde o la escena son otros y la nota cae entre dos gotas, se enciende ahí el hilo. Se deduce solo del sitio de la pieza, como en los arcos, así que vale hacia atrás y en el vídeo.
+- **Dibujo:** una gota por nota tocada, más gorda cuanto más fuerte. El hilo entre ellas, que puso el 20b, se quita en el 20c. Un toque es una sola gota. La punta cambia el tamaño, no el sonido. Las gotas se fijan al pintar: cambiar de escena no las mueve.
+- **La vuelta:** cada nota eriza su gota (véase el 20c). Si el acorde o la escena son otros y la nota cae entre dos gotas, el pulso brota en ese punto del recorrido. Se deduce solo del sitio de la pieza, como en los arcos, así que vale hacia atrás y en el vídeo.
 
 **Qué guarda el gesto:**
 - **Lo mismo que un arco:** `{section, beat, points}`, medido una vez a 30 Hz, más `drops`: de cada gota pintada, el beat en el que el lápiz pasó por su cuerda, su sitio y su fuerza. El beat hace falta para callar justo la que se borra. `beat` ya va ajustado al pulso, y el primer punto lleva la fuerza con la que sonó el toque.
@@ -87,9 +87,37 @@ La fila «toque», las gotas, la capa, la grabación, la goma, Deshacer y Rehace
 
 #### Slice 20c — La vuelta
 
-El destello de cada nota al volver, también con otra escena, hacia atrás en la tira y en el vídeo.
-- **Dibujo más rico, pedido tras probar el 20b con la Wacom:** solo con el puntito y la línea se ve desangelado. Se resuelve junto con el destello; cómo, por decidir.
-- **Tests:** grupo `vuelta`, con ventana también el dibujo, y gotas sueltas en la pieza de `video_check.gd`. Coste de 128 trazos volviendo a la vez.
+**Diseño cerrado (2026-12-28), aprobado en movimiento sobre `out/boceto_slice20c.html`; sin empezar en Godot.** Cada nota, al tocarla y en cada vuelta, eriza su gota como un ferrofluido: púas que oscilan y se recogen. También con otra escena, hacia atrás en la tira y en el vídeo.
+
+**El boceto** no está en git. De él se portan las fórmulas (`contour`, `swing`, `prong`, `liquid` y lo que pintan `day` y `night`); al cerrar el 20c se borra. Aún dibuja el hilo entre gotas, que se quitó después: no portarlo. Su ruido y su Bloom son imitados, así que el tono se ajusta en Godot.
+
+**En reposo:**
+- **Sin hilo entre las gotas:** ni en reposo ni en movimiento. Un barrido sigue siendo un solo trazo, con un solo Deshacer, y su recorrido se conserva porque de él salen los pulsos.
+- **Gota:** en un barrido se estira un 13 % hacia donde iba el lápiz; un toque queda casi redondo (3 %). En papel, centro claro y saturado, pigmento hacia un lado y borde fino e irregular. De noche, núcleo vivo, velo, contorno encendido por un lado y halo corto (1,6 radios más 9 px).
+- **Salpicaduras:** solo en notas fuertes, hacia un mismo lado: hasta 4 en papel y 3 de noche.
+
+**El pulso.** `R`, el radio; `f`, la fuerza, de 0 a 1; `n`, las púas; `t`, segundos desde la nota. Donde hay dos valores, arpa y celesta:
+- **Púas:** de 3 a 5 anchas en el arpa y de 7 a 10 finas en la celesta, más cuanto más aguda. `n` sale de la nota que da `list_plucks`, así que puede cambiar en cada vuelta. Falta fijar qué nota da cuántas.
+- **Caída:** `tau = (0,46 o 0,27) · mix(0,85, 1,15, f)`. Dura `3,6 · tau`: de 1,4 a 1,9 s y alrededor de 1 s.
+- **Vaivén:** `s = (1 - e^(-t/0,028)) · e^(-t/tau) · (q + (1 - q) · cos(2π · hz · max(t - 0,05, 0)))`, con `q = mix(0,50, 0,16, f)` y `hz` de 2,3 a 3,1 o de 4,6 a 6,2, según `n`, por `mix(0,9, 1,1, f)`.
+- **Contorno:** el de la gota más `largo · |s| · (0,5 + 0,5 · cos(n·a + fase))^p`, con `p` 1,5 o 3,4. La fase es π cuando `s` es negativo: en el rebote salen por los huecos.
+- **Largo:** en papel, `R · mix(0,55, 0,85, f) + 3` px; de noche, `R · mix(0,60, 1,05, f) + 4`. En la celesta, por 0,92.
+- **Noche:** crestas brillantes en las puntas y núcleo encendido, con el resplandor pegado al contorno, sin halo que se abra.
+- **Papel:** una sola masa de tinta, más oscura en el borde y las puntas, con un brillo húmedo. Al recogerse, un anillo capilar fino, desde `1,05 · tau` y durante `1,15 · tau`. Al acabar, el papel queda idéntico.
+- **Tiempos en segundos,** como el sonido, no en beats como los arcos: a otro tempo vibra igual.
+- **Barridos rápidos:** las púas de dos gotas pegadas se cruzan. Está aprobado; no se recortan.
+- **Ojo:** en el boceto un mismo número da el radio y la fuerza. En Godot van aparte: la punta cambia el tamaño, no la vibración.
+
+**Cómo se hace:**
+- **Mallas:** las gotas en reposo siguen en la suya. Los pulsos van en otra, un cuadro por nota con su beat, su fuerza y su `n`, que viaja con su centro al empujar. Se rehace una vez por vuelta, también para lo que aún suena de la anterior; en cada fotograma solo cambia un número por trazo. Fuera de su pulso, el shader reduce el cuadro a un punto.
+- **Solo hacia fuera:** la gota en reposo sigue debajo, así que el pulso nunca la encoge.
+- **`list_plucks` en los dos puentes:** hoy calcula siempre las notas de la primera vuelta. Tiene que recibir en qué beat de la escena empieza la que se pide; `dsp_core` ya lo admite y no cambia. `replay_audio.gd` no la tiene y debe contestar lo mismo, para «Volver a ver» y el vídeo.
+- **Apagados (`muted`):** sin pulso. Uno que se apaga a mitad se desvanece con el trazo, en unos 0,1 s (`GHOST_TIME`).
+- **Al quitar el hilo, revisar:** la goma y el toque de apagar, que hoy también aciertan en él. Una pasada entre dos gotas no debería hacer nada, porque ahí ya no se ve nada; si cambia lo que se lleva la goma, las cintas de antes se repetirían distintas y habría que subir `DRAWING_VERSION`. También los matices, cuya aureola lo sigue.
+- **No cambian** el sonido, `FORMAT` ni `kSoundVersion`.
+
+**Objetivo de coste:** menos de 1 ms más de GPU con 128 trazos volviendo a la vez, medido de día y de noche.
+- **Tests:** grupo `vuelta`, con ventana también el dibujo, y `gotas`, que hoy comprueba el hilo; gotas sueltas en la pieza de `video_check.gd`; y en `audio_bridge_check.gd`, las notas de una vuelta que cae en la B.
 - **Con la Wacom:** que se reconozca qué gota suena, de día y de noche, y «Volver a ver».
 
 ### Después del 20c — El arco de la viola y el del clarinete
