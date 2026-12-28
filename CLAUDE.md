@@ -483,7 +483,8 @@ Dos reglas fijas: el gesto se graba a 30 Hz, nunca por fotograma, y un arco pint
 - **Tests:** grupo `vuelta`, con ventana también el dibujo, `audio_bridge_check.gd` y `video_check.gd`, cuya pieza lleva un arco.
 - **No tocar sin pedirlo:** la vuelta, el contraste de la tinta húmeda y la curva de presión están validados con la Wacom.
 
-## Próximos slices (planificados, sin empezar)
+## Próximos slices (sin empezar)
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **A discutir, sin decidir:** dibujo con MIDI y dos modos de lienzo.
+- **Slice 20, «Dibujar la melodía», con el diseño aprobado:** gotas sueltas de arpa y celesta. Cada toque es una nota y, al arrastrar, suena cada cuerda que se cruza. Tres cortes: 20a (`dsp_core` y puente), 20b (lienzo y obra) y 20c (la vuelta).
+- **A discutir, sin decidir:** dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

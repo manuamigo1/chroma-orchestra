@@ -10,14 +10,84 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-Ninguno planificado. Lo siguiente sale de lo que hay a continuación.
+### Slice 20 — Dibujar la melodía
+
+**Diseño aprobado (2026-12-28), sin empezar.** Cada toque del lápiz es una nota y, al arrastrar, suena cada cuerda que cruza el trazo. Es otro toque del pincel, en el lienzo de siempre, y aprovecha lo que ya hay de los trazos de arco: gesto grabado, vuelta en su beat, goma, cinta y archivo.
+
+**Decidido:**
+- **Instrumentos:** arpa y celesta, con Gotas/Puntos; con un pigmento claro, la celesta, como hasta ahora. Sus voces ya existen y no se tocan. El clarinete necesita antes un timbre soplado: queda fuera.
+- **Notas:** la altura (Y) elige la nota y el color, entre cuáles, con la regla de los arcos (`bow_note()`): tierras, fundamental y quinta; cuerpo, la tríada; luces, también la 7.ª y la 9.ª. Se guarda la altura, nunca la nota. Como el gesto vuelve en el mismo beat de su sección, encuentra el mismo acorde y la melodía se repite igual; solo cambia con la escena.
+- **Ritmo:** en directo, el de la mano. Al volver, el trazo entero se acerca a la semicorchea más próxima y se corrigen tres cuartas partes del desvío. Dentro del trazo no se ajusta nada: un *glissando* conserva su forma.
+- **Un solo lienzo:** convive con bucles y arcos. Los dos modos siguen en «Futuro, a discutir».
+
+**Tocar:**
+- **Fuerza:** al apoyar el lápiz, la presión parte casi de cero, y una cuerda decide su fuerza en el ataque. La nota espera unos 20 ms, o a que se levante el lápiz si es antes, y sale con lo más que se haya apretado. El tiempo exacto se ajusta con la Wacom. En un cruce manda la presión de ese instante. La fuerza y el brillo son de cada nota, no de la capa.
+- **Cruces:** las cuerdas se pulsan de una en una, con 12 ms como poco entre dos. Un salto rápido sale en abanico, nunca como un golpe. No hay permanencia (`kBowDwellSeconds`), porque se saltaría cuerdas.
+- **Anti-rebote:** un temblor de la mano nunca pulsa dos veces. Los valores son de partida y se ajustan con la Wacom.
+  - **Al tocar:** la nota la decide el sitio donde se apoya el lápiz, y mientras se espera la fuerza no cuenta ningún cruce. Un toque corto junto a una frontera da una sola nota.
+  - **En la frontera:** para cruzar hay que pasarse de la mitad (`kBowStickiness`, 0,6 semitonos), y para volver, lo mismo hacia el otro lado.
+  - **La misma cuerda** no se pulsa otra vez hasta pasados 60 ms dentro del mismo trazo. Dos toques seguidos sí la repiten.
+  - **En un barrido:** si el abanico se retrasa más de 100 ms respecto al lápiz, se salta cuerdas de en medio, en vez de amontonarlas al final.
+- **En horizontal** no cruza ninguna: la nota se queda resonando. Un acorde nuevo con el lápiz quieto tampoco pulsa nada. Para repetir una nota, se toca otra vez.
+- **Resonancia:** levantar el lápiz no corta la nota; se apaga sola. Si entra un acorde al que no pertenece, la mano la apaga con suavidad.
+- **Notas anticipadas:** una nota tocada a menos de media semicorchea de un cambio de acorde ya es del acorde nuevo, en directo y al volver. Sin esto, quien se adelanta un poco oiría una nota en directo y otra en la vuelta.
+- **Cualquier toque cuenta,** por corto que sea: ya ha sonado. No se aplica `MIN_LENGTH`.
+
+**Elegirlo y verlo:**
+- **Caja de la gota:** la fila «toque» sale también con Gotas/Puntos, con dos muestras dibujadas: **bucle** (lo de siempre) y **suelto**. Cada herramienta recuerda el suyo. El aviso dice «Gotas · sueltas» o «Puntos · sueltos». Sin rejillas, líneas de altura ni nombres de notas.
+- **Dibujo:** una gota por nota tocada, más gorda cuanto más fuerte, y entre ellas un hilo fino por donde pasó el lápiz. Un toque es una sola gota. La punta cambia el tamaño, no el sonido. Las gotas se fijan al pintar: cambiar de escena no las mueve.
+- **La vuelta:** cada nota enciende el punto del trazo donde suena. De noche, un destello; en papel, la gota se moja y se seca. Si la escena es otra y la nota cae entre dos gotas, se enciende ahí el hilo. Se deduce solo del sitio de la pieza, como en los arcos, así que vale hacia atrás y en el vídeo.
+
+**Qué guarda el gesto:**
+- **Lo mismo que un arco:** `{section, beat, points}`, medido una vez a 30 Hz, más `drops`: el sitio y la fuerza de cada gota pintada. `beat` ya va ajustado al pulso, y el primer punto lleva la fuerza con la que sonó el toque.
+- **Lo recién tocado no suena dos veces:** si el ajuste lleva el trazo un poco hacia delante, su principio cae después de levantar el lápiz. La marca `lifted` tiene que cubrir esa vuelta entera.
+- **En pausa:** suena al tocar y queda en el beat en el que está parado el reloj, sin ajustar. Varios toques en la misma pausa hacen un acorde; para una melodía hay que tocarla con la música en marcha, o arrastrar.
+
+**Capa y voces:**
+- Una capa para todas las gotas sueltas de cada instrumento, aparte de las de sus bucles y con las reglas de los arcos: no se queda con ranuras reservadas y, si no cabe, el trazo no entra y parpadea el contador.
+- 6 notas sostenidas por capa, dentro de las 24 voces; una más apaga la más antigua. En el robo de voces cuentan como cualquier nota: no tienen la protección de los arcos, porque ya se están apagando.
+- **Sitios:** `kMaxBowStrokes` pasa de 64 a 128, el máximo de trazos del lienzo, compartidos con los arcos. Si no, 64 toques agotarían también los del cello. En `audio_device`, los slots de gestos crecen igual.
+- **Un arrastre es un solo trazo:** un barrido gasta 1 de los 128 y un sitio del motor, y se deshace y se rehace de una vez, por muchas gotas que pinte y notas que suenen.
+- **Límite conocido:** cada toque suelto es también un trazo de los 128. Una melodía larga nota a nota gasta muchos; si con la Wacom se queda corto, los toques sueltos tendrían su propio límite, como el Grafito.
+- No respiran, no esperan a los tramos (`play`) de una pieza y no llevan la marca `free`. «Equilibrio» las ajusta con su instrumento.
+
+**Lo demás:**
+- **Goma:** por instantes, como en los arcos (`Bow.mask()`). Una nota borrada no se pulsa; la que ya resuena se apaga sola. Una gota de un solo toque se va entera.
+- **Deshacer y Rehacer:** con el historial de siempre, un toque o un arrastre entero cada vez.
+- **Matices y empuje:** son de la capa, como en los arcos.
+- **Simetría:** se dibujan las copias, pero es una sola nota, en el centro, sin apertura, voz espejo ni Eco mínimo.
+- **Cinta y «Volver a ver»:** el gesto y sus gotas viajan en la toma; al repetir no se vuelve a medir. La primera vez suena con el ritmo de la mano y después, con el ajustado, igual que en directo.
+- **`.wav` y vídeo:** el `.wav` lleva las notas desde el principio, cada una en su beat; el vídeo, lo que se ve en «Volver a ver».
+- **Versiones:** `FORMAT` 4 **solo en las obras con gotas sueltas**; con arcos sigue siendo 3 y, sin nada de eso, 2. `DRAWING_VERSION` y `kSoundVersion` no suben, y «La gran ola» no se rehace. `Touch` está en los archivos: el valor nuevo va al final.
+- **Sin gotas sueltas:** idéntico bit a bit.
+
+**Cortes,** cada uno en su commit, con sus tests y su prueba con la Wacom:
+
+#### Slice 20a — Pulsar
+
+`dsp_core` y el puente. Pulsar, cruzar cuerdas, resonar, adelantarse al acorde y volver ajustado al pulso. La cuenta de qué cuerda toca, dónde y con qué fuerza es una sola, en `dsp_core`; el 20b y el 20c la usan a través del puente.
+- **Tests:** grupos `pulsar` (notas, cruces, anti-rebote con temblor en la frontera, barridos rápidos, fuerza, resonancia, cambio de acorde), `pulso` (ajuste, pausa y que nada suene dos veces) y `slice20a`, que escribe `test_slice20a_gotas.wav`; `audio_device_test` y `audio_bridge_check.gd`. Medir el coste con 128 sitios y con las 12 capas llenas.
+- **Con la Wacom:** una escena de prueba aparte, sin tocar el lienzo, para ajustar la espera del ataque, la respuesta a la presión y los *glissandi*. De oído, el render y cuánto se ajusta al pulso.
+
+#### Slice 20b — En el lienzo
+
+La fila «toque», las gotas, la capa, la grabación, la goma, Deshacer y Rehacer, la simetría, la cinta, el archivo y la exportación.
+- **Tests:** grupo `gotas` del lienzo, con ventana también el dibujo; que un arrastre cuente como un trazo y un Deshacer; gotas sueltas en la pieza de `cinta`, `obras` y `rehacer`; una obra sin ellas se escribe igual que antes. `audio_bridge_check.gd`, con una obra guardada y exportada.
+- **Con la Wacom:** pintar una melodía sobre los bucles, borrarla a trozos, guardarla y abrirla. Aquí se ve si los 128 trazos se quedan cortos.
+
+#### Slice 20c — La vuelta
+
+El destello de cada nota al volver, también con otra escena, hacia atrás en la tira y en el vídeo.
+- **Tests:** grupo `vuelta`, con ventana también el dibujo, y gotas sueltas en la pieza de `video_check.gd`. Coste de 128 trazos volviendo a la vez.
+- **Con la Wacom:** que se reconozca qué gota suena, de día y de noche, y «Volver a ver».
+
+**Fuera del Slice 20, sin fecha:** el clarinete soplado, repetir una nota apretando de nuevo sin levantar el lápiz y mover notas ya pintadas.
 
 ## Futuro, a discutir
 
 Nada de esto está decidido. Se habla antes de planificarlo.
 
-- **Dibujar con MIDI:** el eje vertical, filtrado a las notas de la tonalidad o del acorde activo (*Scale/Chord Fold*). Los trazos de arco del Slice 19 ya eligen así la nota. Usaría los eventos del Slice 17.
-- **Dos modos de lienzo:** Modo Libre, de bucles y texturas, como hoy; y Modo Pieza, lineal, con MIDI. Se dejó para después del Slice 19, ya hecho.
+- **Dos modos de lienzo:** Modo Libre, de bucles y texturas, como hoy; y Modo Pieza, lineal, con MIDI. El Slice 20 dibuja la melodía en el lienzo de siempre: se vuelve a hablar si, con la Wacom, se echa en falta un modo aparte.
 
 ## Ideas sin slice asignado
 
