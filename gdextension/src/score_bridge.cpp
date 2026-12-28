@@ -93,7 +93,7 @@ void ScoreBridge::clear_bow(int slot) { ERR_FAIL_COND_MSG(!recorder_->clear_bow(
 // En la cola se queda en el último beat de la pieza (ScoreRecorder::scene_beat_at).
 Dictionary ScoreBridge::section_place_at(double seconds) const {
     const std::uint32_t tag = recorder_->scene_tag_at(seconds);
-    return make_place(recorder_->scene_beat_at(seconds), tag == 0 ? nullptr : &(*scenes_)[tag - 1].scene.harmony);
+    return make_place(recorder_->scene_beat_at(seconds), static_cast<int>(tag) - 1, tag == 0 ? nullptr : &(*scenes_)[tag - 1].scene);
 }
 
 void ScoreBridge::set_layer_pan(int layer_id, float pan, float spread) {

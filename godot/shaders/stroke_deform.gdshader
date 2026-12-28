@@ -2,6 +2,7 @@ shader_type canvas_item;
 render_mode unshaded, blend_add;
 // Los trazos de noche: luz que se suma. En papel los pinta strokes/dry.gdshader o strokes/water.gdshader.
 #include "res://shaders/strokes/ribbon.gdshaderinc"
+#include "res://shaders/strokes/drops.gdshaderinc"
 
 const float REACH = 1.45; // La cinta sobresale del cuerpo del trazo: ahí se deshilacha el borde. Es LIGHT_REACH en musical_stroke.gd
 const float KEPT_APART = 0.995; // Como en musical_stroke.gd, igual que SPACING
@@ -18,7 +19,7 @@ uniform vec4 matter = vec4(0.35, 1.0, 0.7, 0.5);
 instance uniform vec3 flame_color : source_color = vec3(1.0, 0.52, 0.20);
 instance uniform vec3 edge_color : source_color = vec3(0.85, 0.22, 0.50);
 
-instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo; 2 en unas gotas sueltas, un hilo y sus gotas
+instance uniform float bristles = 0.0; // 1 en un trazo de arco: hilos de luz en lugar de un cuerpo; 2 en unas gotas sueltas, que no llevan cinta
 
 varying float half_width;
 varying float pressure;
@@ -28,7 +29,6 @@ varying float heat; // Cercanía a los campos activos
 varying float sway; // Vaivén del cuerpo
 varying vec2 ragged; // Deshilachado de cada borde
 varying vec3 vein; // Nervio: desvío, brillo y brillo del segundo
-varying float bead; // En una gota suelta, su azar, en (0, 1]; en una cinta, 0
 
 // Hebras a lo ancho del trazo. Donde serían más finas que un píxel se funden en su media: si
 // no, los tramos estrechos salen punteados.
@@ -62,15 +62,22 @@ float part(float reach, vec2 rest, vec2 center, vec2 out_dir, vec2 beside) {
 
 void vertex() {
 	bead = 0.0;
-	if (CUSTOM0.w > 2.5) { // El cuadro de una gota suelta (MusicalStroke._drop_arrays): viaja entero con su centro
+	facing = vec4(0.0);
+	pulse = vec4(0.0);
+	if (CUSTOM0.w > DROP_FLAG - 0.5) { // El cuadro de una gota suelta: viaja entero con su centro
 		vec2 ignored = vec2(1.0, 0.0);
 		float unused = 0.0;
 		float reached;
-		VERTEX = bend_axis(VERTEX - CUSTOM0.xy, ignored, unused, reached) + CUSTOM0.xy;
-		heat = reached;
-		half_width = CUSTOM0.z;
-		pressure = CUSTOM0.w - 3.0;
+		vec4 way;
+		vec4 beat;
+		UV = open_drop(UV, CUSTOM0.x, CUSTOM0, CUSTOM1, vec3(0.60, 1.05, 4.0), way, beat);
 		bead = CUSTOM1.z;
+		facing = way;
+		pulse = beat;
+		VERTEX = bend_axis(VERTEX, ignored, unused, reached) + UV;
+		heat = reached;
+		half_width = CUSTOM0.x;
+		pressure = CUSTOM0.w - (pulse.w > 0.5 ? PULSE_FLAG : DROP_FLAG);
 		sway = 0.0;
 		ragged = vec2(0.0);
 		vein = vec3(0.0);
@@ -103,15 +110,46 @@ void vertex() {
 	}
 }
 
-// Una gota suelta: una cuenta de luz, con el borde encendido y un halo. `d`, px desde su centro.
-vec3 loose_drop(vec2 d, vec3 core_color, vec3 pure) {
+// Una gota suelta en reposo: núcleo vivo, velo, el contorno encendido por un lado y un halo corto. `d`, px desde su centro.
+vec3 loose_drop(vec2 d, vec3 core_color) {
 	float own = bead * 91.0;
-	float r = length(d) * (1.0 + 0.8 * lumps(d, own * TAU)) / half_width;
-	float body = smoothstep(mix(1.0, 1.12, matter.x), mix(0.88, 0.55, matter.x), r);
-	float heart = length(d - half_width * vec2(-0.22, -0.26)) / half_width;
-	float glow = max(1.0 - length(d) / (1.9 * half_width + 9.0), 0.0); // Se apaga antes del borde de su cuadro
-	return core_color * (body * 0.34 + 0.75 * exp(-5.5 * heart * heart) * body) + flame_color * body * 0.30
-			+ mix(flame_color, pure, 0.5) * filament(r, 0.88, 0.13) * 0.55 + (0.6 * flame_color + 0.4 * edge_color) * glow * glow * 0.20;
+	vec2 l = laid(d);
+	float r = length(l) * (1.0 + 0.85 * lumps(l, own * TAU)) / half_width + (noise(d * 0.10 + own) - 0.5) * 0.12;
+	float body = smoothstep(1.12, 0.35, r);
+	float veil = 0.55 + 0.75 * noise(l * 0.13 + own + vec2(0.08 * seconds, 0.0));
+	float heart = length(l - half_width * vec2(0.20, -0.16)) / half_width;
+	float core = exp(-heart * heart / 0.04) + 0.42 * exp(-heart * heart / 0.2116);
+	float lit = 0.30 + 0.70 * smoothstep(-0.6, 1.0, dot(normalize(l + 1e-3), vec2(0.75, -0.66)));
+	float glow = max(1.0 - length(d) / (1.6 * half_width + 9.0), 0.0); // Se apaga antes del borde de su cuadro
+	vec3 light = core_color * core * body * 0.95 + flame_color * body * veil * 0.30
+			+ mix(flame_color, edge_color, 0.22) * filament(r, 0.86, 0.15) * lit * 0.60 + (0.65 * flame_color + 0.35 * edge_color) * glow * glow * 0.15;
+	for (float k = 0.0; k < 3.0; k++) {
+		vec4 at = splashed(k, half_width, 0.5);
+		light += core_color * 0.7 * exp(-dot(d - at.xy, d - at.xy) / (0.7 + 0.03 * half_width)) * smoothstep(0.55 + 0.10 * k, 0.80 + 0.08 * k, pressure);
+	}
+	return light * 1.35;
+}
+
+// Su nota acaba de sonar: las crestas brillan en las puntas y el núcleo se enciende, con el resplandor pegado al contorno.
+vec3 struck_drop(vec2 d) {
+	vec2 l = laid(d);
+	vec2 m = liquid(l, half_width, bead * 91.0 * TAU);
+	float t = pulse.y;
+	float fall = pulse.z;
+	float fine = step(6.5, pulse.w);
+	float r = length(l) / half_width;
+	float inside = smoothstep(0.8, -0.9, m.x);
+	float crest = filament(m.x, -0.7, mix(1.35, 1.05, fine));
+	float spine = pow(m.y / max(abs(pulse.x), 1e-3), mix(9.0, 5.0, fine)) * inside * smoothstep(0.30, 0.85, r) * abs(pulse.x);
+	vec3 hot = mix(flame_color, vec3(1.0, 0.94, 0.84), 0.62);
+	vec3 light = hot * (exp(-r * r / 0.09) * 1.9 + exp(-r * r / 0.34) * 0.55) * exp(-t / (0.55 * fall))
+			+ flame_color * inside * (0.16 + 0.16 * m.y)
+			+ mix(flame_color, hot, clamp(1.6 * m.y, 0.0, 1.0)) * crest * (0.24 + 1.9 * m.y * m.y + 0.35 * m.y)
+			+ hot * spine * 0.75
+			+ flame_color * exp(-max(m.x, 0.0) / 2.4) * mix(0.13, 0.08, fine);
+	float room = 1.12 * (half_width + facing.w) + 5.0;
+	float keep = exp(-t / (1.15 * fall)) * (1.0 - smoothstep(0.7 * LIFE * fall, LIFE * fall, t)) * smoothstep(0.0, 0.02, t);
+	return light * smoothstep(0.0, 5.0, room - max(abs(d.x), abs(d.y))) * keep * mix(0.65, 1.15, pressure) * chime.y * 1.4;
 }
 
 void fragment() {
@@ -144,9 +182,7 @@ void fragment() {
 			+ edge_color * exp(-2.3 * w * w) * mix(0.16, 0.34, matter.x);
 
 	if (bristles > 1.5) {
-		float axis = UV.y - wander * 1.6 * sway;
-		light = bead > 0.0 ? loose_drop(UV, core_color, pure)
-				: (core_color * exp(-axis * axis / 1.3) * 0.62 + flame_color * exp(-axis * axis / 9.0) * 0.22) * (0.7 + 0.4 * vein.y) * smoothstep(0.6, 2.4, half_width);
+		light = pulse.w > 0.5 ? struck_drop(UV) : loose_drop(UV, core_color);
 	} else if (bristles > 0.5) {
 		vec2 hair = comb(u, UV.y - wander * 1.2 * sway * min(half_width, 8.0), half_width, pressure, 1.15, s); // La luz se suma: más gruesas, se harían un bloque
 		float glow = exp(-2.6 * v * v);
@@ -166,8 +202,11 @@ void fragment() {
 	}
 
 	// Lo que toca su capa: atenuado si calla, vivo si suena y con chispas al atacar. Un arco calla casi siempre: más atenuado.
-	light *= mix(bristles > 1.5 ? 0.62 : 0.42, 1.0, pressure) * mix(bristles > 0.5 && bristles < 1.5 ? 0.26 : 0.42, 1.0, activity)
-			* (1.0 + 0.12 * beat_pulse * activity + 0.60 * heat);
+	if (pulse.w < 0.5) {
+		light *= mix(bristles > 1.5 ? 0.62 : 0.42, 1.0, pressure) * mix(bristles > 0.5 && bristles < 1.5 ? 0.26 : 0.42, 1.0, activity)
+				* (1.0 + 0.12 * beat_pulse * activity);
+	}
+	light *= 1.0 + 0.60 * heat;
 	if (spark > 0.01) {
 		vec2 cell = vec2(floor(u / 21.0), strike);
 		vec2 d = abs(vec2(u - (cell.x + 0.2 + 0.6 * hash(cell)) * 21.0,

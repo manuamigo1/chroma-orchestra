@@ -506,7 +506,7 @@ Solo Godot. El cielo y las colinas quedan detrás, se pinten cuando se pinten. D
 - **Tests:** `paisaje` (con ventana, también la forma en curso) y `ola`; la pieza de `cinta`, `obras`, `repeticion` y `rehacer` lleva una colina pintada al final.
 - **No tocar sin pedirlo:** el orden y cómo se ve la forma en curso están validados con la Wacom.
 
-## Slice 20a, escrito («Pulsar»: motor y puente), pendiente de aprobar de oído y con la Wacom
+## Slice 20a, completado («Pulsar»: motor y puente), aprobado de oído y probado con la Wacom
 El lápiz pulsa cuerdas de arpa o celesta: cada toque es una nota y, al arrastrar, suena cada una que cruza. El lienzo es el 20b, y verlas volver, el 20c. En el código, *pluck*.
 - **La cuenta (`pluck.h`):** qué cuerda suena, cuándo y con qué fuerza lo decide solo `PluckHand`, a pasos de tiempo. La siguen el lápiz en vivo, lo grabado (`PluckRun`, cada 1 ms) y quien dibuje las gotas (`list_plucks()`). No repetirla en Godot.
 - **Capa (`pluck_layer()`):** es una capa `bowed` con arpa o celesta (`plucks()`), así que valen las órdenes, la cola, la máscara y la partitura de los arcos. Un toque es un gesto de un solo punto. `bow_layer(2)` sigue sin existir.
@@ -550,23 +550,37 @@ Un toque corto en Deformar apaga un trazo, o lo enciende, sin borrarlo. Donde co
 - **No tocar sin pedirlo:** el toque corto, también con el botón lateral, y el aspecto fantasma están validados con la Wacom.
 
 ## Slice 20b, completado («Gotas sueltas en el lienzo»), probado con la Wacom
-Casi todo es Godot; en `dsp_core` solo cambia el ciclo. Un toque o un barrido entero es un trazo, un sitio del motor y un Deshacer. El destello al volver es el 20c.
+Casi todo es Godot; en `dsp_core` solo cambia el ciclo. Un toque o un barrido entero es un trazo, un sitio del motor y un Deshacer. Donde contradiga al 20c (hilo, dibujo, goma), vale el 20c.
 - **Ciclo de 4 compases:** `kPluckCycle` (`bow.h`) y `PLUCK_CYCLE` (`bow.gd`), 16 beats como poco; si cambia uno, cambian los dos. La rejilla cruza de A a B, así que las notas se adaptan al acorde que toque. Los arcos no cambian.
 - **Elegirlo:** fila «toque» en la caja de la gota, con Gotas/Puntos: bucle o suelto (`Brushes.Touch.PLUCK`). Cada herramienta recuerda el suyo (`_touches`).
 - **Qué trazo es:** `is_bowed` vale para arcos y sueltas; `is_plucked` se deduce de su instrumento. Van en una capa por instrumento, aparte de sus bucles, y cuentan entre las 12. `MAX_BOWS` es 128.
 - **Gotas (`drops`, dentro del gesto):** tres números por gota, el beat en el que el lápiz pasó por su cuerda, su sitio y su fuerza. Salen siempre de `list_plucks()`. Mientras se dibuja se recuentan en cada fotograma con lo medido hasta ahí (`BowTake.peek()`): 2 ms con medio minuto de gesto.
 - **Pulso:** `settle_pluck()` se aplica una sola vez, al levantar el lápiz y solo si la música sonaba al apoyarlo. En pausa, el beat no se toca.
-- **Un toque** son tres puntos y no lleva hilo; por corto que sea, vale. Si el reloj no llega a moverse, la toma lleva `struck`: sin ello, «Volver a ver» lo daría por pintado en pausa y perdería su primera nota.
-- **Dibujo:** una malla de cuadros encima del hilo, que viajan enteros con su centro. Los shaders los reconocen por `CUSTOM0.w` (`DROP_FLAG`); la forma (`lumps()`) está en `ribbon.gdshaderinc`. La punta cambia el tamaño, no el sonido.
-- **Goma:** una gota tocada se va entera, con su nota, y un hilo sin gotas desaparece. Cortar el hilo entre dos no calla ninguna. La máscara tiene 32 tramos: si dos gotas caen en el mismo, la borrada solo calla cuando se van las dos.
+- **Un toque** son tres puntos; por corto que sea, vale. Si el reloj no llega a moverse, la toma lleva `struck`: sin ello, «Volver a ver» lo daría por pintado en pausa y perdería su primera nota.
+- **Dibujo:** una malla de cuadros que viajan enteros con su centro. Los shaders los reconocen por `CUSTOM0.w` (`DROP_FLAG`). La punta cambia el tamaño, no el sonido.
+- **Goma:** una gota tocada se va entera, con su nota, y un trazo sin gotas desaparece. La máscara tiene 32 tramos: si dos gotas caen en el mismo, la borrada solo calla cuando se van las dos.
 - **Apagar (19d):** igual que un arco, de una en una.
 - **Archivo:** `FORMAT` 4 si algún trazo o alguna toma lleva `drops`. Sin ellas, como antes. `DRAWING_VERSION` y `kSoundVersion` no cambian, y la ola no se rehace.
 - **Tests:** grupo `gotas`, con ventana también el dibujo; la pieza de `cinta`, `obras`, `repeticion`, `rehacer` y `ventana` lleva un barrido y un toque; `_check_painted_plucks()` en `audio_bridge_check.gd`.
-- **No tocar sin pedirlo:** la lógica de las gotas, la vuelta cada 4 compases y la goma están validadas con la Wacom. El dibujo no: se enriquece en el 20c.
+- **No tocar sin pedirlo:** la lógica de las gotas, la vuelta cada 4 compases y la goma están validadas con la Wacom.
+
+## Slice 20c, completado («La vuelta de las gotas»), probado con la Wacom
+Cada nota, al tocarla y en cada vuelta, eriza su gota como un ferrofluido. Es Godot y el puente: ni `dsp_core`, ni `FORMAT`, ni `kSoundVersion` cambian. Las fórmulas y sus valores, en `docs/HISTORY.md`.
+- **Sin hilo:** entre las gotas no hay nada que ver, borrar ni tocar. El recorrido se conserva: ahí brotan las notas que con otro acorde o escena caen entre dos gotas.
+- **Dibujo (`drops.gdshaderinc`):** la forma y el pulso, comunes a las dos pieles; cada una pone lo que pinta en `loose_drop()` y `struck_drop()`. Una sola malla para noche y papel. Los `varying` solo se pueden escribir en `vertex()`.
+- **Pulsos (`ring()` en `musical_stroke.gd`):** otra malla, un cuadro por nota (`PULSE_FLAG`), que se rehace una vez por vuelta; en cada fotograma solo cambia `chime`: los segundos que lleva la vuelta y cuánto se ve. `LIFE` y `FALL` se repiten en el shader. La gota en reposo sigue debajo, así que al acabar todo queda idéntico.
+- **Púas (`spikes_of()`):** de 3 a 5 en el arpa y de 7 a 10 en la celesta, repartidas por igual en su `gesture_range()`. Si cambia el registro de un instrumento, hay que cambiar `SPIKES`.
+- **Cuándo (`_follow_plucked()` en `painting.gd`):** sale solo del sitio de la pieza, como en los arcos. La excepción es lo que se toca a mano en directo, que va en segundos reales (`struck_for`) y se eriza también en pausa.
+- **Qué notas:** `list_plucks(…, start)` da las de la vuelta que empieza en ese beat de la escena; sin él, las de la primera. `get_section_place()` trae además `scene` y `bpm`, leídos a la vez que el beat. `replay_audio.gd` le pregunta al puente que ha tocado la pieza.
+- **Otra escena:** lo que aún sonaba acaba a su paso.
+- **Goma:** una gota se lleva toda su parte del recorrido (`_part_of()`), así que con otro acorde no brota nada donde ya no se ve nada. Una cinta del 20b puede repetirse distinta: por eso `DRAWING_VERSION` es 3, y la ola se ha rehecho.
+- **Matices:** cada gota lleva los suyos, enteros (`_shade_drops()`).
+- **Coste en el PC (128 trazos y 384 notas a la vez, sobre los mismos en reposo):** en la GPU, de 0,3 a 0,6 ms de noche y de 0,1 a 0,2 ms en papel. En la CPU, de 1 a 1,4 ms por fotograma y hasta 10 ms, una sola vez, si las 128 empiezan en el mismo. Se mide con `--only=coste,gotas`.
+- **Tests:** grupo `gotas`, con ventana también el dibujo; `audio_bridge_check.gd`, que compara el pulso con el sonido de la partitura; y `video_check.gd`, cuya pieza lleva un barrido.
+- **No tocar sin pedirlo:** las gotas en reposo, las púas y sus tiempos están validados con la Wacom.
 
 ## Próximos slices
 Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. Orden orientativo:
-- **Slice 20, «Dibujar la melodía», con el diseño aprobado:** gotas sueltas de arpa y celesta. Cada toque es una nota y, al arrastrar, suena cada cuerda que se cruza. Queda un corte, el 20c: la vuelta y un dibujo más rico, que hoy, solo con el puntito y la línea, se ve desangelado.
-- **Después del 20c:** el arco de la viola y el del clarinete, cada uno con su timbre.
+- **Toque continuo para los pinceles que faltan:** el Lápiz (clarinete, soplado) y la Acuarela/Spray (viola, frotada), cada uno con su timbre, como ya lo tiene el Carbón con el cello.
 - **A discutir, sin decidir:** dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

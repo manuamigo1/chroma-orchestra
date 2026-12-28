@@ -161,11 +161,11 @@ bool AudioBridge::add_pluck_layer(int layer_id, int role) {
 
 double AudioBridge::settle_pluck(double beat) const { return chroma::settle_pluck(beat, feel_.pulse); }
 
-PackedFloat32Array AudioBridge::list_plucks(int scene_id, int role, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask) const {
+PackedFloat32Array AudioBridge::list_plucks(int scene_id, int role, int section, double beat, int tone, const PackedFloat32Array& points, std::int64_t mask, double start) const {
     ERR_FAIL_INDEX_V_MSG(scene_id, static_cast<int>(scenes_->size()), {}, "La escena no existe.");
     ERR_FAIL_INDEX_V_MSG(role, chroma::kRoleCount, {}, "El instrumento no existe.");
     ERR_FAIL_INDEX_V_MSG(tone, 4, {}, "El color no existe.");
-    return make_plucks((*scenes_)[static_cast<std::size_t>(scene_id)].scene, role, make_bow(section, beat, tone, points, mask), points, feel_);
+    return make_plucks((*scenes_)[static_cast<std::size_t>(scene_id)].scene, role, make_bow(section, beat, tone, points, mask), points, feel_, start);
 }
 
 Dictionary AudioBridge::get_pluck_feel() const {
@@ -325,22 +325,23 @@ int AudioBridge::get_pending_scene() const {
     return entered ? -1 : static_cast<int>(requested_tag_ & kIdMask);
 }
 
-const chroma::HarmonyEngine& AudioBridge::current_harmony(double& scene_beat) const {
+int AudioBridge::current_scene(double& scene_beat) const {
     const chroma::EngineFeedback& feedback = audio_->feedback();
     const std::uint32_t id = feedback.scene_tag.load(std::memory_order_acquire) & kIdMask; // Antes que el beat
     scene_beat = feedback.scene_beat.load(std::memory_order_relaxed);
-    return (*scenes_)[id].scene.harmony;
+    return static_cast<int>(id);
 }
 
 int AudioBridge::get_section() const {
     double scene_beat = 0.0;
-    return current_harmony(scene_beat).span_at(scene_beat).section;
+    const int id = current_scene(scene_beat);
+    return (*scenes_)[static_cast<std::size_t>(id)].scene.harmony.span_at(scene_beat).section;
 }
 
 Dictionary AudioBridge::get_section_place() const {
     double scene_beat = 0.0;
-    const chroma::HarmonyEngine& harmony = current_harmony(scene_beat);
-    return make_place(scene_beat, &harmony);
+    const int id = current_scene(scene_beat);
+    return make_place(scene_beat, id, &(*scenes_)[static_cast<std::size_t>(id)].scene);
 }
 
 bool AudioBridge::start_export(const String& path) {
@@ -447,7 +448,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &AudioBridge::clear_bow);
     ClassDB::bind_method(D_METHOD("add_pluck_layer", "layer_id", "role"), &AudioBridge::add_pluck_layer);
     ClassDB::bind_method(D_METHOD("settle_pluck", "beat"), &AudioBridge::settle_pluck);
-    ClassDB::bind_method(D_METHOD("list_plucks", "scene_id", "role", "section", "beat", "tone", "points", "mask"), &AudioBridge::list_plucks, DEFVAL(0xFFFFFFFFll));
+    ClassDB::bind_method(D_METHOD("list_plucks", "scene_id", "role", "section", "beat", "tone", "points", "mask", "start"), &AudioBridge::list_plucks, DEFVAL(0xFFFFFFFFll), DEFVAL(-1.0));
     ClassDB::bind_method(D_METHOD("get_pluck_feel"), &AudioBridge::get_pluck_feel);
     ClassDB::bind_method(D_METHOD("set_pluck_feel", "feel"), &AudioBridge::set_pluck_feel);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);

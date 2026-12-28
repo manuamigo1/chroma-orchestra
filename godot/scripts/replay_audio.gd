@@ -6,8 +6,10 @@ const LAYERS := 12
 
 var beat := 0.0
 var section := 0
-var place := {section = 0, beat = 0.0, piece = PackedFloat64Array()} ## Como AudioBridge.get_section_place()
+var place := {section = 0, beat = 0.0, piece = PackedFloat64Array(), scene = -1, bpm = 120.0} ## Como AudioBridge.get_section_place()
 var levels := PackedFloat32Array() ## Lo que suena cada capa
+
+var _bridge: Node # El que ha tocado la pieza: conoce sus escenas
 
 
 func _init() -> void:
@@ -16,6 +18,7 @@ func _init() -> void:
 
 ## `score` es la partitura escrita, y `bridge`, el puente que la ha tocado.
 func move_to(seconds: float, score: Node, bridge: Node) -> void:
+	_bridge = bridge
 	beat = score.beat_at(seconds)
 	section = score.section_at(seconds)
 	place = score.section_place_at(seconds)
@@ -72,6 +75,11 @@ func add_bow_layer(_id: int, _role: int) -> bool:
 
 func add_pluck_layer(_id: int, _role: int) -> bool:
 	return true
+
+
+## Las notas de un gesto no dependen de por dónde vaya la música: las sabe el puente de verdad.
+func list_plucks(scene: int, role: int, in_section: int, at: float, tone: int, points: PackedFloat32Array, mask := 0xFFFFFFFF, start := -1.0) -> PackedFloat32Array:
+	return _bridge.list_plucks(scene, role, in_section, at, tone, points, mask, start)
 
 
 func lower_bow(_slot: int, _id: int, _tone: int, _height: float, _pressure: float, _pan: float) -> void:

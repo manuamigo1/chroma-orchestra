@@ -225,6 +225,7 @@ var hand_path := []
 var lowered := 0
 var bow_masks := 0 # Veces que ha cambiado una
 var settled := 0 # Veces que se ha llevado un gesto al pulso
+var is_between := false ## Como si acabara de entrar otra escena
 var section_beat := -1.0 ## Lo que lleva la sección, según el test; si no, sale del reloj
 
 
@@ -232,12 +233,14 @@ var section_beat := -1.0 ## Lo que lleva la sección, según el test; si no, sal
 func get_section_place() -> Dictionary:
 	var at := section_beat if section_beat >= 0.0 else fposmod(beat, 32.0)
 	var here := 32.0 * section + section_beat if section_beat >= 0.0 else beat
-	return {"section": section, "beat": at, "piece": PackedFloat64Array([here, 64.0, 0.0, 32.0])}
+	if is_between: # Otra escena: lo que sonaba ya no está en su pieza
+		return {"section": 0, "beat": 0.0, "piece": PackedFloat64Array([0.0, 64.0, 0.0, 32.0]), "scene": active_scene + 1, "bpm": 120.0}
+	return {"section": section, "beat": at, "piece": PackedFloat64Array([here, 64.0, 0.0, 32.0]), "scene": active_scene, "bpm": 120.0}
 
 
 func section_place_at(seconds: float) -> Dictionary:
 	var at := beat_at(seconds)
-	return {"section": section_at(seconds), "beat": fposmod(at, 32.0), "piece": PackedFloat64Array([at, 64.0, 0.0, 32.0])}
+	return {"section": section_at(seconds), "beat": fposmod(at, 32.0), "piece": PackedFloat64Array([at, 64.0, 0.0, 32.0]), "scene": active_scene, "bpm": 120.0}
 
 
 func _is_bow_layer(id: int) -> bool:
@@ -271,8 +274,13 @@ func settle_pluck(at: float) -> float:
 	return lerpf(at, roundf(4.0 * at) / 4.0, 0.5)
 
 
+var other_chord := 0.0 # Los puntos de la cinta que se corre cada nota, menos la primera, en las vueltas
+var listed := 0 # Veces que se ha llamado a list_plucks
+
+
 ## Una cuerda cada décima de altura; las que se cruzan salen de una en una. Cuatro números por nota, como el motor.
-func list_plucks(id: int, role: int, _section: int, _at: float, tone: int, points: PackedFloat32Array, _mask := 0xFFFFFFFF) -> PackedFloat32Array:
+func list_plucks(id: int, role: int, _section: int, _at: float, tone: int, points: PackedFloat32Array, _mask := 0xFFFFFFFF, start := -1.0) -> PackedFloat32Array:
+	listed += 1
 	errors += int(id != active_scene or role not in [2, 4] or tone not in [1, 2, 3] or points.is_empty() or points.size() % 5 != 0)
 	var notes := PackedFloat32Array([0.0, points[4], points[2], 10.0 * points[1]])
 	for i in range(5, points.size(), 5):
@@ -282,6 +290,9 @@ func list_plucks(id: int, role: int, _section: int, _at: float, tone: int, point
 			var way := (step + 1.0) / absi(to - from)
 			notes.append_array(PackedFloat32Array([lerpf(points[i - 5], points[i], way), lerpf(points[i - 1], points[i + 4], way), points[i + 2],
 					from + signi(to - from) * (step + 1)]))
+	if start >= 0.0 and other_chord != 0.0: # Al volver, con otro acorde las cuerdas están en otros sitios
+		for i in range(5, notes.size(), 4):
+			notes[i] = minf(notes[i] + other_chord, points[-1])
 	return notes
 
 

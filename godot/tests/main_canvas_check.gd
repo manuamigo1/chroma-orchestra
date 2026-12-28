@@ -116,8 +116,11 @@ func _initialize() -> void:
 		await _check_mirror_touch()
 		await _check_mirror()
 	if "coste" in _only: # Solo si se pide: es una medida, no una comprobación
-		await _measure_land()
-		await _measure_mirror()
+		if "gotas" in _only:
+			await _measure_loose()
+		else:
+			await _measure_land()
+			await _measure_mirror()
 	if _runs("escenas"):
 		_check_library()
 		await _check_scene_change()
@@ -246,15 +249,18 @@ func _initialize() -> void:
 		await _check_mute_works()
 		if DisplayServer.get_name() != "headless":
 			await _check_mute_look()
-	if _runs("gotas"):
+	if _runs("gotas") and "coste" not in _only:
 		await _check_loose_button()
 		await _check_loose_live()
 		await _check_loose_room()
 		await _check_loose_eraser()
 		await _check_loose_muting()
 		await _check_loose_works()
+		await _check_loose_ring()
+		await _check_loose_ring_replayed()
 		if DisplayServer.get_name() != "headless":
 			await _check_loose_look()
+			await _check_loose_ring_look()
 	_check(_audio.errors == 0, "Ninguna orden invalida al puente (%d)" % _audio.errors)
 	if DisplayServer.get_name() != "headless" and "coste" not in _only:
 		if _runs("espejo"):
@@ -1384,18 +1390,7 @@ func _measure_mirror() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	var ballast := SubViewport.new()
-	ballast.size = Vector2i(1024, 1024)
-	ballast.disable_3d = true
-	ballast.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	var weight := ColorRect.new()
-	weight.size = ballast.size
-	var shader := Shader.new()
-	shader.code = "shader_type canvas_item; void fragment() { float v = UV.x; for (int i = 0; i < 9000; i++) { v = fract(sin(v * 12.9 + UV.y) * 43758.5); } COLOR = vec4(v); }"
-	weight.material = ShaderMaterial.new()
-	weight.material.shader = shader
-	ballast.add_child(weight)
-	root.add_child(ballast)
+	var ballast := _new_ballast()
 	for skin: Array in [[Papers.STARS, "noche"], [Papers.SHEET, "papel"]]:
 		_painting().background.show_paper(skin[0], 0, Vector2.ZERO, true)
 		# Vacío, para restarlo, y el primer caso otra vez al final. Con `true`, trazos largos y a fondo: lo peor.
@@ -1409,8 +1404,25 @@ func _measure_mirror() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 
 
+func _new_ballast() -> SubViewport:
+	var ballast := SubViewport.new()
+	ballast.size = Vector2i(1024, 1024)
+	ballast.disable_3d = true
+	ballast.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var weight := ColorRect.new()
+	weight.size = ballast.size
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item; void fragment() { float v = UV.x; for (int i = 0; i < 9000; i++) { v = fract(sin(v * 12.9 + UV.y) * 43758.5); } COLOR = vec4(v); }"
+	weight.material = ShaderMaterial.new()
+	weight.material.shader = shader
+	ballast.add_child(weight)
+	root.add_child(ballast)
+	return ballast
+
+
 ## Medianas de lo que tarda la GPU en un fotograma: el lienzo, con la hoja de noche si la hay, y el lastre.
-func _gpu_time(ballast: SubViewport) -> Vector2:
+## `rest`, los ms que se deja a la GPU entre fotogramas: sin ellos, a veces se cuela en el lienzo el lastre del siguiente.
+func _gpu_time(ballast: SubViewport, rest := 0) -> Vector2:
 	var background: CanvasBackground = _painting().background
 	var stages: Array[RID] = [root.get_viewport_rid(), background.night_stage.get_viewport_rid(), ballast.get_viewport_rid()]
 	for stage in stages:
@@ -1419,6 +1431,7 @@ func _gpu_time(ballast: SubViewport) -> Vector2:
 	var canvas: Array[float] = []
 	var fixed: Array[float] = []
 	for i in 60:
+		OS.delay_msec(rest)
 		await _frames(1)
 		var spent := stages.map(func(stage: RID) -> float: return RenderingServer.viewport_get_measured_render_time_gpu(stage))
 		canvas.append(spent[0] + (spent[1] if background.is_night() else 0.0))
@@ -5946,7 +5959,8 @@ func _check_open_work() -> void:
 	_check(_painting().background.paper == Papers.GARDEN and _painting().history.is_empty(), "  en su fondo, sin nada que deshacer")
 	for i in 30:
 		await _frames(1)
-	var drawn := _painting().strokes.all(func(stroke: MusicalStroke) -> bool: return stroke._mesh.get_surface_count() == 1 and stroke._ink_mesh.get_surface_count() == 1)
+	var drawn := _painting().strokes.all(func(stroke: MusicalStroke) -> bool:
+			return stroke._drop_mesh.get_surface_count() == 1 if stroke.is_plucked else stroke._mesh.get_surface_count() == 1 and stroke._ink_mesh.get_surface_count() == 1)
 	_check(drawn and not _painting().is_appearing(), "Sus trazos se dibujan")
 	await _seconds(2.2)
 	_check(_files().size() == 2 and _keeper()._kept == _canvas.tape.changes, "Abrir no es un cambio: no se vuelve a guardar")
@@ -8313,7 +8327,7 @@ func _check_loose_live() -> void:
 	var bow: Array = _audio.bows.values()[0]
 	_check(_audio.settled == settled + 1 and is_equal_approx(bow[2], _audio.settle_pluck(5.30)), "  llevada hacia el pulso, una sola vez (%.3f)" % bow[2])
 	_audio.settled = settled
-	_check(stroke.points.size() == MusicalStroke.DOT and stroke.points[1].distance_to(Vector2(300, 130)) < 0.01 and stroke.is_plucked and stroke.medium == Brushes.LOOSE, "La gota queda justo donde se toco, sin hilo")
+	_check(stroke.points.size() == MusicalStroke.DOT and stroke.points[1].distance_to(Vector2(300, 130)) < 0.01 and stroke.is_plucked and stroke.medium == Brushes.LOOSE, "La gota queda justo donde se toco")
 	_check(stroke.bow.drops.size() == Bow.DROP and is_equal_approx(stroke.bow.drops[1], 1.0) and stroke.bow.drops[2] > 0.1, "  y guarda su sitio y su fuerza %s" % [stroke.bow.drops])
 	_check(_canvas.tape.takes[-1].settings.bow == stroke.bow and stroke.bow.points == bow[4], "El trazo, su toma y el motor llevan el mismo gesto")
 	var layer: FakeAudioBridge.Layer = _audio.layers.values()[0]
@@ -8340,7 +8354,7 @@ func _check_loose_live() -> void:
 	var places := range(7).map(func(i: int) -> float: return sweep.drops[Bow.DROP * i + 1])
 	var beats := range(7).map(func(i: int) -> float: return sweep.drops[Bow.DROP * i])
 	var ordered := range(1, 7).all(func(i: int) -> bool: return places[i] > places[i - 1] and beats[i] > beats[i - 1])
-	_check(ordered and places[0] == 0.0 and places[-1] <= sweep.points.size() - 1 and beats[-1] <= Bow.length(sweep.bow), "  en orden, sobre su hilo y dentro del gesto")
+	_check(ordered and places[0] == 0.0 and places[-1] <= sweep.points.size() - 1 and beats[-1] <= Bow.length(sweep.bow), "  en orden, sobre su recorrido y dentro del gesto")
 	_check(sweep.drop_radius(18, true) > 1.5 * sweep.drop_radius(0, true), "  mas gorda cuanto mas fuerte (%.1f y %.1f px)" % [sweep.drop_radius(0, true), sweep.drop_radius(18, true)])
 	_check(range(7).all(func(i: int) -> bool: return absf(sweep._drop_at(Bow.DROP * i).y - (120.0 + 400.0 * places[i] / (sweep.points.size() - 1))) < 14.0), "  y donde estaba el lapiz")
 	_check(_audio.layers.size() == 1, "Toques y barridos comparten capa")
@@ -8445,19 +8459,19 @@ func _check_loose_eraser() -> void:
 	_check(_drops_in(stroke) == 7 and _audio.bows[slot][5] == AudioLayer.WHOLE, "Deshacer la devuelve")
 	_canvas.redo()
 	_check(_drops_in(stroke) == 6 and _state() == cut, "  y Rehacer se la vuelve a llevar")
-	# El hilo entre dos gotas se corta sin callar ninguna.
+	# Entre dos gotas no hay nada: ni que borrar ni que tocar.
 	var between := stroke._drop_at(4 * Bow.DROP).lerp(stroke._drop_at(5 * Bow.DROP), 0.5)
 	_button(between, true)
 	_motion(between + Vector2(1, 0), 0.02)
 	_button(between + Vector2(1, 0), false)
-	mask = _audio.bows[slot][5]
-	_check(_drops_in(stroke) == 6 and [0, 1, 3, 4, 5, 6].all(held) and not held.call(2), "Cortar el hilo entre dos no calla ninguna")
+	_check(_state() == cut and _audio.bows[slot][5] == mask and _painting().history.size() == 2 and _painting().stroke_at(between) == null, "Entre dos no hay nada que borrar ni que tocar")
+	_check(stroke.gone.count(1) >= 5 and not stroke.gone[0] and not stroke.gone[-1], "Con la gota se fue toda su parte del recorrido (%d de %d puntos)" % [stroke.gone.count(1), stroke.gone.size()])
 	for i in 7:
 		var at := stroke._drop_at(Bow.DROP * i)
 		_button(at, true)
 		_motion(at + Vector2(1, 0), 0.05)
 		_button(at + Vector2(1, 0), false)
-	_check(_painting().strokes.is_empty() and _audio.bows.is_empty() and _audio.layers.is_empty(), "Sin gotas, el hilo se va con la ultima, y la capa se apaga")
+	_check(_painting().strokes.is_empty() and _audio.bows.is_empty() and _audio.layers.is_empty(), "Con la ultima gota se va el trazo, y la capa se apaga")
 	_canvas.undo()
 	_check(_painting().strokes.size() == 1 and _audio.bows.size() == 1 and _drops_in(_painting().strokes[0]) >= 1, "  y Deshacer lo trae de vuelta")
 	_canvas.clear()
@@ -8492,8 +8506,6 @@ func _check_loose_muting() -> void:
 	_check(_muted() == [false, true, false] and _audio.orders == [[&"bow", slot, true]] and _audio.bows.size() == 3, "Una gota se apaga sola, y conserva su sitio")
 	_tap_stroke(painting.strokes[1], 1)
 	_check(_muted() == [false, false, false] and not _audio.bows[slot][6], "  y se enciende")
-	await _frames(20)
-	_check(_lit_bows() == [false, false, false], "Las sueltas aun no se recorren al volver")
 	_tap_stroke(painting.strokes[2], 1)
 	await _down_and_up("Con gotas apagadas")
 	_let_loose_go()
@@ -8560,7 +8572,7 @@ func _check_loose_works() -> void:
 	_check(_painting().pool.layers.filter(func(layer: AudioLayer) -> bool: return layer.is_plucked).size() == 2, "  en sus dos capas")
 	await _frames(20)
 	_check(_painting().strokes.filter(func(stroke: MusicalStroke) -> bool: return stroke.is_plucked).all(func(stroke: MusicalStroke) -> bool:
-			return stroke._drop_mesh != null and stroke._drop_mesh.get_surface_count() == 1 and stroke._drop_ink_mesh.get_surface_count() == 1), "  y se dibujan")
+			return stroke._drop_mesh != null and stroke._drop_mesh.get_surface_count() == 1 and stroke._mesh.get_surface_count() == 0), "  y se dibujan, sin nada entre ellas")
 
 	# «Volver a ver», con el puente de la partitura.
 	await _click(_ui("ReplayButton"))
@@ -8596,6 +8608,292 @@ func _check_loose_works() -> void:
 	await _start_blank()
 
 
+## Lo que enseña cada trazo: los segundos que hace que empezó la vuelta de sus pulsos y cuánto se ven.
+func _chime(stroke: MusicalStroke) -> Vector2:
+	var chime: Variant = stroke._ink.get_instance_shader_parameter(&"chime")
+	return chime if chime != null else Vector2.ZERO
+
+
+## Los pulsos que lleva preparados: [dónde, a los cuántos segundos, púas].
+func _pulses(stroke: MusicalStroke) -> Array:
+	var list := []
+	if not stroke._rung_arrays.is_empty():
+		for vertex in range(0, stroke._rung_arrays[Mesh.ARRAY_VERTEX].size(), 4):
+			var second: PackedFloat32Array = stroke._rung_arrays[Mesh.ARRAY_CUSTOM1].slice(4 * vertex, 4 * vertex + 4)
+			list.append([stroke._rung_arrays[Mesh.ARRAY_VERTEX][vertex], second[0], int(second[1])])
+	return list
+
+
+## Los que están sobre una de sus gotas.
+func _on_drops(stroke: MusicalStroke) -> int:
+	return _pulses(stroke).filter(func(pulse: Array) -> bool: return Array(stroke._drops_left()).any(func(i: int) -> bool: return stroke._drop_at(i).distance_to(pulse[0]) < 0.01)).size()
+
+
+## Cada gota se eriza con su nota: bajo el lápiz y cada vez que vuelve.
+func _check_loose_ring() -> void:
+	_check([43, 60, 70, 93].map(func(midi: int) -> int: return MusicalStroke.spikes_of(2, midi)) == [3, 4, 4, 5] and [69, 77, 85, 100].map(func(midi: int) -> int: return MusicalStroke.spikes_of(4, midi)) == [7, 8, 9, 10],
+			"Pocas puas en el arpa y muchas en la celesta, mas cuanto mas aguda")
+	await _start_blank()
+	_audio.section = 0
+	_audio.section_beat = -1.0
+	_audio.beat = 1.0
+	_hold_loose()
+	_button(Vector2(300, 130), true)
+	_motion(Vector2(300, 130), 0.7)
+	await _dwell(0.05)
+	var dot := _painting().drawing
+	_check(_pulses(dot).size() == 1 and _pulses(dot)[0][0].distance_to(Vector2(300, 130)) < 9.0 and _chime(dot).x > 0.02 and _chime(dot).x < 0.3 and _chime(dot).y == 1.0, "Un toque se eriza bajo el lapiz (%s)" % _chime(dot))
+	_button(Vector2(300, 130), false)
+	await _dwell(0.1)
+	_check(_on_drops(dot) == 1 and _chime(dot).x > 0.1, "  y sigue al levantarlo")
+	_audio.beat = 5.0
+	await _rub(Vector2(200, 120), Vector2(900, 520), 0.6, 0.5) # 5 a 6
+	var sweep := _painting().strokes[1]
+	await _dwell(0.05)
+	var onsets := _pulses(sweep).map(func(pulse: Array) -> float: return pulse[1])
+	_check(_pulses(sweep).size() == 7 and _on_drops(sweep) == 7 and range(1, 7).all(func(i: int) -> bool: return onsets[i] > onsets[i - 1]) and onsets[-1] > 0.3 and onsets[-1] < 0.6, "En un barrido, cada una a su tiempo %s" % [onsets])
+	await _dwell(2.6)
+	_check(_chime(sweep) == Vector2.ZERO and _chime(dot) == Vector2.ZERO, "Y despues, en reposo")
+
+	# Vuelven cada 4 compases.
+	await _play_on(14.0)
+	_check(_chime(sweep) == Vector2.ZERO and _chime(dot) == Vector2.ZERO, "Hasta que no vuelven no se mueven")
+	var listed := _audio.listed
+	await _play_on(17.5)
+	await _dwell(0.3)
+	_check(_on_drops(dot) == 1 and absf(_chime(dot).x - 0.25) < 0.05 and _chime(dot).y > 0.9 and _chime(sweep) == Vector2.ZERO, "A los 4 compases el toque se eriza solo, con su nota (%s)" % _chime(dot))
+	await _play_on(21.6)
+	await _dwell(0.1)
+	_check(_on_drops(sweep) == 7 and absf(_chime(sweep).x - 0.3) < 0.05 and _chime(dot) == Vector2.ZERO, "  y el barrido, en su beat (%s)" % _chime(sweep))
+	_check(_audio.listed - listed == 2, "  preguntando al motor una sola vez por vuelta (%d)" % (_audio.listed - listed))
+
+	# En pausa se apagan, y al seguir, siguen.
+	_canvas.toggle_playing()
+	await _seconds(1.5)
+	_check(_chime(sweep) == Vector2.ZERO, "En pausa se recogen")
+	_button(Vector2(1000, 130), true)
+	_motion(Vector2(1000, 130), 0.7)
+	await _seconds(0.1)
+	_button(Vector2(1000, 130), false)
+	await _seconds(0.2)
+	var still := _painting().strokes[-1]
+	_check(_on_drops(still) == 1 and _chime(still).x > 0.2 and _chime(still).y == 1.0, "  pero lo que se toca en pausa suena, y se eriza (%s)" % _chime(still))
+	_canvas.undo()
+	_canvas.toggle_playing()
+	await _play_on(21.7)
+	await _dwell(0.3)
+	_check(_chime(sweep).y > 0.9, "  y al dar a Play siguen por donde iban")
+
+	# Con otro acorde, las notas caen en otros sitios del recorrido.
+	await _play_on(26.0)
+	_audio.other_chord = 6.0
+	await _play_on(37.6)
+	await _dwell(0.1)
+	var places := _pulses(sweep)
+	_check(places.size() == 7 and _on_drops(sweep) <= 2, "Con otro acorde brotan tambien entre dos gotas (%d de %d, en su sitio)" % [_on_drops(sweep), places.size()])
+	_check(places.all(func(pulse: Array) -> bool: return range(1, sweep.points.size()).any(func(i: int) -> bool:
+			return Geometry2D.get_closest_point_to_segment(pulse[0], sweep.points[i - 1], sweep.points[i]).distance_to(pulse[0]) < 0.1)), "  siempre por donde fue el lapiz")
+	_audio.other_chord = 0.0
+
+	# Lo borrado calla: en su sitio ya no brota nada, tampoco con otro acorde.
+	await _play_on(42.0)
+	await _click(_ui("EraseButton"))
+	var third := sweep._drop_at(2 * Bow.DROP)
+	_line(third, third + Vector2(1, 0), 0.05, 2)
+	await _click(_ui("EraseButton"))
+	await _play_on(53.6)
+	await _dwell(0.1)
+	_check(_pulses(sweep).size() == 6 and _on_drops(sweep) == 6, "La borrada no se eriza, y las demas si")
+	_audio.other_chord = 1.0
+	await _play_on(69.6)
+	await _dwell(0.1)
+	_check(_pulses(sweep).size() == 6, "  tampoco con otro acorde")
+	_audio.other_chord = 0.0
+
+	# Apagar, y otra escena.
+	_tap_stroke(sweep, 0)
+	await _dwell(1.5)
+	_check(sweep.muted and _chime(sweep) == Vector2.ZERO, "Apagada, se recoge")
+	_tap_stroke(sweep, 0)
+	await _dwell(1.0)
+	_check(_chime(sweep).y > 0.9, "  y encendida a mitad, sigue")
+	await _play_on(76.0)
+	await _dwell(1.0)
+	_audio.beat = 85.3
+	await _dwell(0.1)
+	var going := _chime(sweep).x
+	_audio.is_between = true
+	await _dwell(0.2)
+	_check(_chime(sweep).x > going + 0.15 and _chime(sweep).y > 0.5, "Al entrar otra escena, lo que sonaba acaba a su paso (%.2f y %.2f)" % [going, _chime(sweep).x])
+	_audio.is_between = false
+
+	# Lo que cuestan 128 que vuelven a la vez.
+	_canvas.clear()
+	_audio.beat = 128.0
+	_canvas.toggle_playing() # Todas en el mismo beat
+	for i in 128:
+		_line(Vector2(60 + 6 * i, 120 + 2 * i), Vector2(260 + 6 * i, 320 + 2 * i), 0.5, 10)
+	_check(_audio.bows.size() == 128, "Con 128 barridos")
+	_canvas.toggle_playing()
+	_audio.beat = 142.0
+	await _dwell(2.5)
+	_audio.beat = 144.05
+	var began := Time.get_ticks_usec()
+	_painting()._follow_bows(1.0 / 60.0)
+	var enters := (Time.get_ticks_usec() - began) / 1000.0
+	began = Time.get_ticks_usec()
+	for i in 100:
+		_audio.beat += 0.0001
+		_painting()._follow_bows(1.0 / 60.0)
+	var cost := (Time.get_ticks_usec() - began) / 100000.0
+	print("       128 barridos que vuelven a la vez: %.2f ms de CPU al empezar y %.2f por fotograma" % [enters, cost])
+	_check(_painting().strokes.all(func(stroke: MusicalStroke) -> bool: return _pulses(stroke).size() >= 2) and cost < 3.0, "  que se erizan a la vez, y seguirlos cuesta poco")
+	_let_loose_go()
+
+
+## En «Volver a ver» y en el vídeo, lo mismo en cada momento, se llegue como se llegue.
+func _check_loose_ring_replayed() -> void:
+	await _start_blank()
+	_audio.beat = 0.0
+	await _frames(2)
+	_hold_loose()
+	await _peck(Vector2(300, 130))
+	_audio.beat = 3.0
+	await _rub(Vector2(200, 120), Vector2(900, 520), 0.6, 0.5)
+	_let_loose_go()
+	_audio.beat = 6.0
+	await _frames(2)
+	var score: Node = _audio.new_score()
+	var deaf: Node = ReplayAudio.new()
+	root.add_child(deaf)
+	var made := Replay.new_painting(deaf, MusicalStroke.Pace.STEPS, _canvas._biomes[0], Vector2i(1152, 648), Vector2i(1152, 648))
+	root.add_child(made.get_parent())
+	made.frame(Vector2(1152, 648), Vector2.ZERO)
+	var reel: Reel = _canvas.tape.reel({0: 64.0})
+	reel.open(made)
+	made.playing = true
+	var step := func(seconds: float) -> Array:
+			deaf.move_to(seconds, score, _audio)
+			reel.go_to(made, deaf.beat)
+			made.advance(1.0 / 30.0)
+			return made.strokes.map(func(stroke: MusicalStroke) -> Array: return [_chime(stroke), _pulses(stroke) if _chime(stroke).y > 0.0 else []])
+	var seen := []
+	for i in 14 * 30:
+		seen.append(step.call(i / 30.0))
+	var sweep: Callable = func(i: int) -> Array: return seen[i][1] if seen[i].size() > 1 else [Vector2.ZERO, []]
+	var struck := range(seen.size()).filter(func(i: int) -> bool: return sweep.call(i)[0].y > 0.0)
+	var again := struck.filter(func(i: int) -> bool: return i > 6 * 30)
+	_check(made.strokes.size() == 2 and struck.size() > again.size() and not again.is_empty() and sweep.call(5 * 30)[0] == Vector2.ZERO, "Al volver a ver se erizan al pintarlas y al volver")
+	_check(absf(again[0] / 15.0 - 19.0) < 0.3 and sweep.call(again[0] + 10)[1].size() == 7, "  4 compases despues, todas (beat %.2f)" % (again[0] / 15.0))
+	for moment: int in [int(struck[0]) + 8, int(again[0]) + 8]:
+		for path: Array in [[13.9, "hacia atras"], [0.0, "de un salto"]]:
+			step.call(path[0])
+			var there: Array = []
+			for i in range(moment - 6, moment + 1):
+				there = step.call(i / 30.0)
+			_check(there[1][1] == sweep.call(moment)[1] and there[1][0].distance_to(sweep.call(moment)[0]) < 0.1, "Yendo %s al beat %.1f se ve lo mismo (%s y %s)" % [path[1], moment / 15.0, there[1][0], sweep.call(moment)[0]])
+	made.get_parent().free()
+	deaf.free()
+	score.free()
+
+
+## Con ventana: las púas se ven, solo alrededor de la gota que suena, y al acabar queda como estaba.
+func _check_loose_ring_look() -> void:
+	for paper: int in [Papers.SHEET, Papers.REEF]:
+		var night: bool = Papers.at(paper).night
+		var title := "De noche" if night else "En papel"
+		await _start_blank()
+		_canvas._change_paper(paper, 0, Vector2.ZERO)
+		await _seconds(2.2)
+		_canvas.toggle_playing()
+		_audio.section = 0
+		_audio.section_beat = -1.0
+		_audio.beat = 4.0
+		var forces := [0.15, 0.5, 0.95]
+		for role: int in [2, 4]:
+			_hold_loose(role)
+			for i in 3:
+				await _peck(Vector2((130 if role == 2 else 690) + 170 * i, 150), forces[i])
+		_hold_loose()
+		_audio.beat = 4.0
+		await _rub(Vector2(120, 560), Vector2(620, 330), 0.7, 0.4)
+		_hold_loose(4)
+		await _rub(Vector2(690, 560), Vector2(1060, 330), 0.7, 0.4)
+		_let_loose_go()
+		await _seconds(2.5)
+		var rest := _screen()
+		await _shot("puas_%s_0" % ("noche" if night else "papel"))
+		_canvas.toggle_playing()
+		_audio.beat = 19.5
+		await _dwell(0.2)
+		var spots := func(now: Image) -> Array:
+				return range(6).map(func(i: int) -> float: return _change(rest, now, Rect2i((130 if i < 3 else 690) + 170 * (i % 3) - 30, 120, 60, 60)))
+		for k in 5:
+			var beat: float = 20.0 + 2.0 * [0.05, 0.12, 0.22, 0.40, 0.70][k]
+			await _play_on(beat, 0.1)
+			await _dwell(0.05)
+			await _shot("puas_%s_%d" % ["noche" if night else "papel", k + 1])
+			if k == 0: # Con las puas en lo mas alto: la celesta rebota enseguida
+				var now := _screen()
+				var change: Array = spots.call(now)
+				var apart := _change(rest, now, Rect2i(560, 60, 60, 180))
+				_check(change.min() > 0.005 and change.min() > 3.0 * apart, "%s: al sonar, cada una se eriza (%s), y entre ellas nada (%.4f)" % [title, change.map(func(x: float) -> String: return "%.3f" % x), apart])
+				_check(change[2] > change[0] and change[5] > change[3], "  mas cuanto mas fuerte")
+		await _play_on(26.0, 0.1)
+		await _dwell(0.5)
+		var after: Array = spots.call(_screen())
+		_check(night or after.max() < 0.003, "  y despues queda como estaba (%.4f)" % after.max())
+	_canvas._change_paper(_brasas().paper, 0, Vector2.ZERO)
+	await _start_blank()
+
+
+## Lo que cuestan 128 trazos de gotas sueltas que vuelven a la vez, frente a los mismos en reposo, con el lastre de _measure_mirror().
+## Cada caso, dos veces y alternados: si no coinciden, la medida no vale.
+func _measure_loose() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var ballast := _new_ballast()
+	for skin: Array in [[Papers.STARS, "noche"], [Papers.SHEET, "papel"]]:
+		for sweeps: bool in [false, true]:
+			await _start_blank()
+			_painting().background.show_paper(skin[0], 0, Vector2.ZERO, true)
+			var empty := await _gpu_time(ballast, 15)
+			_canvas.toggle_playing()
+			_audio.beat = 128.0
+			for i in 128:
+				_hold_loose(2 if i % 2 else 4)
+				var from := Vector2(70 + 62 * (i % 16), 70 + 60 * (i >> 4))
+				if sweeps:
+					_line(from, from + Vector2(110, 130 if i < 64 else -130), 0.7, 8)
+				else:
+					_line(from, from + Vector2(1, 0), 0.7, 2)
+			var notes: int = _painting().strokes.map(func(stroke: MusicalStroke) -> int: return _drops_in(stroke)).reduce(func(a: int, b: int) -> int: return a + b)
+			_canvas.toggle_playing()
+			_audio.beat = 142.0
+			await _dwell(2.5)
+			var creep := func() -> void: _audio.beat += 1e-6
+			process_frame.connect(creep)
+			var idle: Array[float] = []
+			var busy: Array[float] = []
+			for i in 2:
+				_audio.beat = 142.0
+				await _seconds(0.3)
+				idle.append((await _gpu_time(ballast, 15)).x)
+				_audio.beat = 144.3 # 0,15 s después de atacar
+				await _seconds(0.3)
+				busy.append((await _gpu_time(ballast, 15)).x)
+			var rings := _painting().strokes.filter(func(stroke: MusicalStroke) -> bool: return _chime(stroke).y > 0.9).size()
+			process_frame.disconnect(creep)
+			await _shot("coste_%s_%d" % [skin[1], int(sweeps)])
+			print("       %s, %d trazos de gotas (%d notas), %d sonando: en reposo, %.2f y %.2f ms de GPU; erizadas, %.2f y %.2f (lienzo vacio, %.2f; lastre, %.2f)" % [
+					skin[1], _painting().strokes.size(), notes, rings, idle[0], idle[1], busy[0], busy[1], empty.x, empty.y])
+	ballast.queue_free()
+	_let_loose_go()
+	await _start_blank()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+
+
 ## Cómo se ven, con la GPU: una gota por nota, más gorda cuanto más fuerte.
 func _check_loose_look() -> void:
 	await _start_blank()
@@ -8622,7 +8920,7 @@ func _check_loose_look() -> void:
 			_motion(Vector2(640 + 420 * t, 370 + 150 * cos(TAU * 1.5 * t)), t)
 			await _frames(1)
 		_button(Vector2(1060, 220), false)
-		await _seconds(1.5)
+		await _seconds(2.5) # Se han erizado al tocarlas
 		await _shot("gotas_noche" if night else "gotas_papel")
 		var after := _screen()
 		var area := func(at: Vector2, now: Image) -> int:

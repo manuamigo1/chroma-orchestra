@@ -67,8 +67,9 @@ public:
     bool add_pluck_layer(int layer_id, int role);
     // Dónde se queda un gesto tocado en ese beat de su sección con la música en marcha; en pausa se queda donde está.
     double settle_pluck(double beat) const;
-    // Lo que suena con ese gesto, para dibujarlo: 4 números por nota (make_plucks, en layer_orders.h).
-    godot::PackedFloat32Array list_plucks(int scene_id, int role, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask) const;
+    // Lo que suena con ese gesto, para dibujarlo: 4 números por nota (make_plucks, en layer_orders.h). `start`, el beat de la escena en
+    // el que empieza la vuelta que se pregunta; negativo, la primera.
+    godot::PackedFloat32Array list_plucks(int scene_id, int role, int section, double beat, int tone, const godot::PackedFloat32Array& points, std::int64_t mask, double start) const;
     // El tacto: {wait, gap, late, rebound, curve, pulse}, como en PluckFeel. Cambiarlo es solo para ajustarlo con el lápiz: ni
     // la partitura ni lo que se exporta lo siguen.
     godot::Dictionary get_pluck_feel() const;
@@ -110,8 +111,8 @@ public:
     int get_active_scene() const;  // La que suena
     int get_pending_scene() const; // La que espera al compás, o -1
     int get_section() const; // La sección que suena de la escena activa: 0 = A, 1 = B
-    // {section, beat, piece}: la sección, los beats desde que empezó por primera vez y el sitio en la pieza (make_place, en
-    // layer_orders.h). Todo a la vez, para que no lo separe un cambio.
+    // {section, beat, piece, scene, bpm}: la sección, los beats desde que empezó por primera vez, el sitio en la pieza y qué escena
+    // es (make_place, en layer_orders.h). Todo a la vez, para que no lo separe un cambio.
     godot::Dictionary get_section_place() const;
 
     // Exporta a un .wav lo que hay en el lienzo: la escena activa entera, desde su principio, con las
@@ -150,7 +151,7 @@ protected:
     static void _bind_methods();
 
 private:
-    const chroma::HarmonyEngine& current_harmony(double& scene_beat) const; // La de la escena que suena, y lo que lleva
+    int current_scene(double& scene_beat) const; // La que suena, y los beats que lleva
     const godot::Dictionary& keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene);
 
     std::unique_ptr<chroma::AudioDevice> audio_;

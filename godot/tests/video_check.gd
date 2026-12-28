@@ -10,6 +10,7 @@ const Papers := preload("res://scripts/papers.gd")
 const Film := preload("res://scripts/film.gd")
 const Bow := preload("res://scripts/bow.gd")
 const Brushes := preload("res://scripts/brushes.gd")
+const MusicalStroke := preload("res://scripts/musical_stroke.gd")
 
 const SIZE := Vector2i(1152, 648)
 const GRID := Vector2i(16, 9)
@@ -99,9 +100,13 @@ func _paint() -> void:
 	_canvas._set_shades(false)
 	_pick(3, 14)
 	await _draw(func(t: float) -> Vector2: return Vector2(330 + 300 * t, 120 + 46 * cos(7 * t)), 0.6, 0.8)
+	_canvas._touches[Brushes.DROPS] = Brushes.Touch.PLUCK
+	_pick(Brushes.DROPS, 8)
+	await _draw(func(t: float) -> Vector2: return Vector2(760 + 300 * t, 560 - 200 * t), 0.75, 0.5)
+	_canvas._touches[Brushes.DROPS] = Brushes.Touch.LOOP
 	_canvas._change_paper(Papers.NIGHT, 0, Vector2(860, 200))
 	await _seconds(0.5)
-	_check(_canvas._painting.strokes.size() == 5 and _canvas.tape.takes.size() >= 8, "La pieza esta pintada")
+	_check(_canvas._painting.strokes.size() == 6 and _canvas.tape.takes.size() >= 8, "La pieza esta pintada")
 
 
 func _watch() -> void:
@@ -158,6 +163,8 @@ func _film() -> void:
 	var latest := 0.0
 	var bow := {}
 	var pictured := false
+	var bristled := {} # Los beats en los que el barrido de arpa se ve erizado; y si ya hay un fotograma de él
+	var bristling := false
 	while film.is_running:
 		var before := Time.get_ticks_usec()
 		await _frames(1)
@@ -174,6 +181,13 @@ func _film() -> void:
 				if head > 500.0 and not pictured and not shots.is_empty():
 					pictured = true
 					Image.create_from_data(film.size.x, film.size.y, false, Image.FORMAT_RGBA8, _last).save_png(shots.path_join("fotograma_arco.png"))
+			var loose: MusicalStroke = film._painting.strokes[-1]
+			var chime: Variant = loose._light.get_instance_shader_parameter(&"chime") if loose.is_plucked else null
+			if chime != null and chime.y > 0.5:
+				bristled[int(film._deaf.beat)] = true
+				if chime.x > 0.3 and film._deaf.beat - loose.bow_down > 12.0 and not bristling and not shots.is_empty():
+					bristling = true
+					Image.create_from_data(film.size.x, film.size.y, false, Image.FORMAT_RGBA8, _last).save_png(shots.path_join("fotograma_puas.png"))
 		if film.progress() > 0.5 and not _shots.is_empty():
 			await _shot("tira_guardando")
 			_shots = ""
@@ -188,6 +202,7 @@ func _film() -> void:
 			film.cancel()
 	_check(_audio.get_video_state() == Film.State.DONE, "  y acaba: %d fotogramas en %.1f s; la app no se para mas de %.0f ms" % [film.frames, (Time.get_ticks_usec() - began) * 1.0e-6, worst])
 	_check(walked.x < 250.0 and walked.y > 800.0 and seen_at.x > bow.beat + 3.9 and seen_at.y > 40.0 and latest < Bow.length(bow) + 0.5, "  con el arco recorrido entero en cada compas (de %.0f a %.0f px; beats %.1f a %.1f, y nunca pasados %.1f de los %.1f que dura)" % [walked.x, walked.y, seen_at.x, seen_at.y, latest, Bow.length(bow)])
+	_check(bristled.size() >= 4 and bristled.keys().max() - bristled.keys().min() >= 15, "  y las gotas sueltas, erizadas al pintarlas y al volver (beats %s)" % [bristled.keys()])
 	_check(while_minimized >= 0.8, "  tambien con la ventana minimizada")
 	_check(FileAccess.file_exists(_out) and not FileAccess.file_exists(_out + ".parte") and DisplayServer.window_get_vsync_mode() == vsync, "  con su archivo, sin restos y con la pantalla como estaba")
 	_write_grid(film.size, film.frames / 30.0)

@@ -11,7 +11,7 @@ const SceneLibrary := preload("res://scripts/scene_library.gd")
 
 ## Cómo se convierte un gesto en un trazo, una capa y una nota: se sube si repetir una cinta anterior ya no da la misma obra.
 ## La del motor es kSoundVersion (dsp_core).
-const DRAWING_VERSION := 2
+const DRAWING_VERSION := 3
 
 const SAMPLES: Array[String] = ["times", "points", "pressures", "extras"]
 

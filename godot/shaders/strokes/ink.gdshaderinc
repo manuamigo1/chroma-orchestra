@@ -1,10 +1,11 @@
 // Los trazos en papel: carboncillo (cello), acuarela (viola), plumilla (arpa), lápiz (clarinete), gotas de
-// gouache (celesta) y, en los que se tocan a mano, carbón peinado y gotas sueltas, una por nota.
+// gouache (celesta) y, en los que se tocan a mano, carbón peinado y gotas sueltas, una por nota, que se erizan al sonar.
 //
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
 // trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
 // película continua, así que la línea no se corta. La música nunca quita tinta: solo la templa.
 #include "res://shaders/strokes/ribbon.gdshaderinc"
+#include "res://shaders/strokes/drops.gdshaderinc"
 
 uniform float swell = 0.0; // Onda suave que da una vuelta por beat, en [0, 1]
 uniform float softness = 0.5; // Borde de la acuarela en este bioma (Biome.matter.x)
@@ -18,7 +19,6 @@ varying float gather; // 1 en el centro de un giro tan cerrado que el agua se ju
 varying float pivot; // 1 en el pivote de un giro, que se deshace hacia fuera
 varying vec2 brink; // Lo que falta, en px, para la costura con el otro brazo de una vuelta, a cada lado
 varying float load; // Cuánta tinta deja la presión, en [0, 1]
-varying float bead; // En una gota suelta, su azar, en (0, 1]; en una cinta, 0
 varying vec2 spot; // Y px desde su centro: las repeticiones del Eco cambian el grano, no su sitio
 varying float echoed; // Cuánto Eco lleva pintado; solo lo leen sus repeticiones (echo.gdshaderinc)
 
@@ -32,15 +32,23 @@ float pad_of(int kind) { // INK_PAD de musical_stroke.gd: px de aire alrededor, 
 
 void vertex() {
 	bead = 0.0;
+	facing = vec4(0.0);
+	pulse = vec4(0.0);
 	spot = CUSTOM0.xy;
-	if (CUSTOM0.w > 2.5) { // El cuadro de una gota suelta (MusicalStroke._drop_arrays): viaja entero con su centro
+	if (CUSTOM0.w > DROP_FLAG - 0.5) { // El cuadro de una gota suelta: viaja entero con su centro
 		vec2 ignored = vec2(1.0, 0.0);
 		float unused = 0.0;
 		float heat;
-		VERTEX = bend_axis(VERTEX, ignored, unused, heat) + CUSTOM0.xy;
-		hw = CUSTOM1.x;
-		load = CUSTOM1.y;
+		hw = CUSTOM0.y;
+		vec4 way;
+		vec4 beat;
+		UV = open_drop(UV, hw, CUSTOM0, CUSTOM1, vec3(0.55, 0.85, 3.0), way, beat);
 		bead = CUSTOM1.z;
+		facing = way;
+		pulse = beat;
+		VERTEX = bend_axis(VERTEX, ignored, unused, heat) + UV;
+		spot = UV;
+		load = mix(0.35, 1.0, CUSTOM0.w - (pulse.w > 0.5 ? PULSE_FLAG : DROP_FLAG));
 		echoed = COLOR.a;
 		gather = 0.0;
 		pivot = 0.0;
@@ -80,21 +88,25 @@ void vertex() {
 	}
 }
 
-// Una gota suelta: redonda pero no exacta, con el pigmento en el borde y, si es fuerte, alguna salpicadura. `d`, px desde su centro.
+// Una gota suelta en reposo: clara por dentro, con el pigmento hacia un lado, el borde fino e irregular y, si es fuerte, alguna
+// salpicadura. `d`, px desde su centro.
 vec2 loose_drop(vec2 d, float t, float b) {
 	float own = bead * 91.0;
-	float turn = own * TAU;
-	float r = length(d) * (1.0 + lumps(d, turn)) + (noise(d * 0.30 + own) - 0.5) * 0.7;
-	float inside = smoothstep(hw + 0.8, hw - 0.8, r);
-	float rim = smoothstep(hw * 0.55, hw * 0.98, r) * inside;
-	float a = inside * (0.84 + 0.26 * (b - 0.5) + 0.10 * (t - 0.5)) + rim * 0.18;
-	for (float k = 0.0; k < 3.0; k++) {
-		float h = hash(vec2(k, own));
-		vec2 at = vec2(cos(turn + k * 2.3 + h), sin(turn + k * 2.3 + h)) * (hw * (1.22 + 0.32 * h) + 3.0);
-		float size = (0.6 + 0.09 * hw) * (0.5 + h) * smoothstep(0.62 + 0.10 * k, 0.82 + 0.10 * k, load);
-		a = max(a, 0.85 * smoothstep(size + 0.6, size - 0.6, length(d - at)) * step(0.3, size));
+	vec2 l = laid(d);
+	float r = length(l) * (1.0 + 0.95 * lumps(l, own * TAU)) + (noise(d * 0.10 + own) - 0.5) * 0.20 * hw + (noise(d * 0.42 + own * 2.0) - 0.5) * 0.9;
+	float soft = 1.1 + 0.07 * hw;
+	float inside = smoothstep(hw + 0.6 * soft, hw - soft, r);
+	float pool = clamp(0.5 + 0.5 * dot(l, vec2(0.8, 0.6)) / hw, 0.0, 1.0);
+	float rim = smoothstep(hw * 0.62, hw * 0.97, r) * inside;
+	rim *= rim * mix(0.45, 1.0, pool) * mix(0.75, 1.25, b);
+	float a = inside * (0.63 + 0.15 * load + 0.40 * (b - 0.5) + 0.12 * (t - 0.5) + 0.18 * pool * pool) + rim * 0.34;
+	float rich = mix(0.56, 0.78, pool) + 0.22 * (b - 0.5) + 0.75 * rim;
+	for (float k = 0.0; k < 4.0; k++) {
+		vec4 at = splashed(k, hw, 0.85);
+		float size = (0.5 + 0.085 * hw) * (1.25 - 0.24 * k) * (0.55 + 0.7 * at.z) * smoothstep(0.66 + 0.06 * k, 0.84 + 0.06 * k, load);
+		a = max(a, 0.74 * smoothstep(size + 0.7, size - 0.6, length((d - at.xy) * (1.0 + 0.25 * at.zw))) * step(0.35, size));
 	}
-	return vec2(a, 1.05 + 0.75 * rim);
+	return vec2(a, mix(0.62, rich, inside));
 }
 
 // Gotas de pincel en una rejilla a lo largo del trazo: x = interior, y = borde húmedo.
@@ -134,7 +146,7 @@ vec2 material(int kind, float u, float yy, float wet) {
 	float v = yy / w;
 	float s = seed * 13.0;
 	float thin = min(1.0, w / 7.0);
-	vec2 px = vec2(u, yy) + seed * vec2(977.0, 331.0);
+	vec2 px = vec2(u, yy) + seed * vec2(977.0, 331.0) + bead * vec2(613.0, 271.0);
 	float t = kind == 0 || kind == 3 || kind == 5 ? 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0) : tooth(px);
 	float b = blot(px);
 	float side = sign(yy);
@@ -202,15 +214,10 @@ vec2 material(int kind, float u, float yy, float wet) {
 		a = max(film * (0.75 + 0.5 * b), hair.x * mix(mix(0.50, 0.92, load), 1.0, 0.7 * wet) * mix(0.55, 1.0, speck));
 		a += (1.0 - a) * pool * wet;
 		rich = 1.12 + 0.75 * wet;
-	} else if (kind == 6) { // Gotas sueltas y, entre ellas, el hilo por donde pasó el lápiz
-		if (bead > 0.0) {
-			vec2 drop = loose_drop(spot, t, b);
-			a = drop.x;
-			rich = drop.y;
-		} else {
-			float thread = 0.75 * w * (0.80 + 0.40 * noise(vec2(u * 0.05, s)));
-			a = smoothstep(thread + 0.7, thread - 0.6, abs(yy - 1.2 * sin(u * 0.045 + s))) * 0.62 * (0.80 + 0.4 * t);
-		}
+	} else if (kind == 6) { // Gotas sueltas
+		vec2 drop = loose_drop(spot, t, b);
+		a = drop.x;
+		rich = drop.y;
 	} else { // Celesta: un hilo de pincel fino del que cuelgan gotas y salpicaduras, más gordas al apretar
 		vec2 m = max(max(dab(u, yy, 17.0, clamp(w * 0.48, 1.0, 15.0), 0.7, s), dab(u, yy, 29.0, clamp(w * 0.52, 0.8, 20.0), 1.5, s + 20.0)),
 				0.92 * dab(u, yy, 12.0, clamp(w * 0.18, 0.6, 5.0), 2.7, s + 40.0));
@@ -240,4 +247,29 @@ float splash(float u, float yy) {
 	float side = hash(cell + 7.0) < 0.5 ? -1.0 : 1.0;
 	vec2 d = vec2(u - (cell.x + 0.2 + 0.6 * hash(cell)) * 26.0, yy - side * (hw + 3.0 + 7.0 * hash(cell + 3.0)));
 	return step(0.45, hash(cell + 2.0)) * smoothstep(1.0, 0.0, length(d) - 0.8 - 1.8 * hash(cell + 4.0)) * min(spark, 1.0) * 0.7;
+}
+
+// Su nota acaba de sonar: una sola masa de tinta, más oscura en el borde y en las puntas, con un brillo húmedo. Al recogerse sale un
+// anillo capilar y, al acabar, el papel queda como estaba. Con el alfa ya multiplicado.
+vec4 struck_drop(vec2 d) {
+	vec2 px = d + seed * vec2(977.0, 331.0) + bead * vec2(613.0, 271.0); // El grano de la gota que tiene debajo
+	float b = blot(px);
+	vec2 l = laid(d);
+	vec2 m = liquid(l, hw, bead * 91.0 * TAU);
+	vec3 colour = tempered();
+	float t = pulse.y;
+	float life = LIFE * pulse.z;
+	float push = abs(pulse.x);
+	float keep = (1.0 - smoothstep(0.35 * life, life, t)) * smoothstep(0.0, 0.03, t);
+	float inside = smoothstep(0.8, -0.9, m.x);
+	float skin = filament(m.x, -1.7, 1.7) * inside;
+	float shine = smoothstep(1.0, 0.35, length((d - hw * vec2(-0.34, -0.38)) * vec2(0.85, 1.5)) / (0.23 * hw)) * min(1.0, 2.2 * push) * inside;
+	float rich = 0.50 + 0.20 * push + 0.34 * skin + 0.30 * m.y + 0.30 * (b - 0.5) + 0.10 * (tooth(px) - 0.5) - 0.06 * smoothstep(0.0, -0.55 * hw, m.x);
+	float a = inside * (0.95 + 0.05 * b) * keep;
+	float u = clamp((t - 1.05 * pulse.z) / (1.15 * pulse.z), 0.0, 1.0);
+	float out_to = hw * 1.06 + (0.52 * hw + 5.0) * (1.0 - (1.0 - u) * (1.0 - u));
+	float ring = filament(length(l), out_to * (1.0 + 0.035 * cos(pulse.w * atan(l.y, l.x + 1e-4)) * (1.0 - u)), mix(1.15, 0.7, u))
+			* smoothstep(0.0, 0.10, u) * (1.0 - u) * (1.0 - u) * 0.72 * mix(0.6, 1.0, (load - 0.35) / 0.65);
+	vec3 ink = mix(pow(colour, vec3(rich)), vec3(0.93, 0.91, 0.86), 0.62 * shine);
+	return vec4(ink * a * (1.0 - ring) + pow(colour, vec3(0.8)) * ring, a * (1.0 - ring) + ring) * chime.y;
 }

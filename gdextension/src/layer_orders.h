@@ -61,18 +61,19 @@ inline chroma::BowStroke make_bow(int section, double beat, int tone, const godo
 
 // Las notas de un gesto de gotas sueltas puesto en ese beat de su sección, en orden (chroma::list_plucks). Con las cuatro cosas
 // que hacen falta para dibujar cada una: cuándo suena, en beats desde que se apoyó el lápiz; el sitio de la pincelada en el que
-// cruzó su cuerda; su fuerza, en [0, 1], y la nota.
+// cruzó su cuerda; su fuerza, en [0, 1], y la nota. `start`, en qué beat de la escena empieza la vuelta que se pregunta, porque en
+// cada una puede tocarle otro acorde; negativo, la primera.
 inline constexpr std::size_t kPluckNumbers = 4;
 
-inline godot::PackedFloat32Array make_plucks(const chroma::Scene& scene, int role, const chroma::BowStroke& stroke, const godot::PackedFloat32Array& points, const chroma::PluckFeel& feel) {
+inline godot::PackedFloat32Array make_plucks(const chroma::Scene& scene, int role, const chroma::BowStroke& stroke, const godot::PackedFloat32Array& points, const chroma::PluckFeel& feel, double start) {
     godot::PackedFloat32Array list;
     if (stroke.count == 0) return list;
     const chroma::HarmonyEngine& harmony = scene.harmony;
-    const double start = harmony.first_start(stroke.section);
+    if (start < 0.0) start = harmony.first_start(stroke.section) + stroke.start_beat;
     const float* const from = points.ptr();
     std::size_t next = 1; // El primer punto que queda por delante: los cruces casi siempre avanzan
     const double rate = scene.bpm / 60.0;
-    for (const chroma::Pluck& pluck : chroma::list_plucks(stroke, chroma::role_layer(role).instrument, harmony, start + stroke.start_beat, scene.bpm, feel)) {
+    for (const chroma::Pluck& pluck : chroma::list_plucks(stroke, chroma::role_layer(role).instrument, harmony, start, scene.bpm, feel)) {
         const auto crossed = static_cast<float>(pluck.crossed * rate);
         while (next > 1 && stroke.points[next - 1].beat > crossed) --next;
         while (next < stroke.count && stroke.points[next].beat < crossed) ++next;
@@ -90,8 +91,9 @@ inline godot::PackedFloat32Array make_plucks(const chroma::Scene& scene, int rol
 
 // Dónde se está. `section` y `beat` es lo que guarda un gesto que empiece ahora (chroma::BowStroke). `piece` es el sitio en la
 // pieza, para saber por dónde va cada uno (chroma::BowCycle): los beats que lleva la escena, lo que dura la pieza y dónde empiezan
-// por primera vez la A y la B. Sin escena, vacío.
-inline godot::Dictionary make_place(double scene_beat, const chroma::HarmonyEngine* harmony) {
+// por primera vez la A y la B. `scene` y `bpm`, los de la escena que suena en ese mismo instante. Sin escena, vacío, -1 y 120.
+inline godot::Dictionary make_place(double scene_beat, int id, const chroma::Scene* scene) {
+    const chroma::HarmonyEngine* const harmony = scene ? &scene->harmony : nullptr;
     const int section = harmony ? harmony->span_at(scene_beat).section : 0;
     godot::PackedFloat64Array piece;
     if (harmony) {
@@ -101,6 +103,8 @@ inline godot::Dictionary make_place(double scene_beat, const chroma::HarmonyEngi
     place["section"] = section;
     place["beat"] = harmony ? scene_beat - harmony->first_start(section) : 0.0;
     place["piece"] = piece;
+    place["scene"] = scene ? id : -1;
+    place["bpm"] = scene ? scene->bpm : 120.0;
     return place;
 }
 

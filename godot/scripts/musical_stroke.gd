@@ -31,12 +31,21 @@ const KEPT_APART := 0.995 # Dos secciones que se cruzarían se quedan justo ante
 # En papel, según el material: carboncillo, acuarela, plumilla, lápiz, gotas, cerdas y gotas sueltas, que miden el radio.
 const INK_HALF_WIDTH: Array[Vector2] = [Vector2(1.2, 38.0), Vector2(1.4, 52.0), Vector2(0.7, 17.0), Vector2(0.9, 32.0), Vector2(1.4, 40.0), Vector2(5.0, 36.0), Vector2(4.0, 21.0)]
 const WATERCOLOR := 1 # El único que multiplica
-# Gotas sueltas: una por nota, más gorda cuanto más fuerte, y entre ellas un hilo por donde pasó el lápiz.
+# Gotas sueltas: una por nota, más gorda cuanto más fuerte. Entre ellas no se pinta nada, pero el recorrido del lápiz se guarda: ahí
+# brotan las notas que con otro acorde caen entre dos.
 const DROP_RADIUS := Vector2(5.0, 24.0) # De noche, de la más floja a la más fuerte
-const LIGHT_THREAD := 3.0 # Medio ancho del hilo, en las dos hojas
-const INK_THREAD := 1.5
-const DROP_ROOM := Vector2(1.9, 10.0) # Lo que ocupa su cuadro: parte del radio, más unos px. Ahí caben su halo y sus salpicaduras
-const DROP_FLAG := 3.0 # Así reconocen los shaders los vértices de una gota, en CUSTOM0.w. De noche va sumada la fuerza
+const DROP_FLAG := 3.0 # Así reconocen los shaders los vértices de una gota, en CUSTOM0.w, con la fuerza sumada. Como en drops.gdshaderinc
+const PULSE_FLAG := 5.0 # y los del pulso que la eriza al sonar
+const DROP_STRETCH := 0.13 # Lo que se estira hacia donde iba el lápiz
+const DOT_STRETCH := 0.03 # y, en un toque, hacia cualquier lado
+const DROP_WAIST := 0.8 # Parte del radio a la que llega su lado más estrecho, en papel
+const DROP_GRIP := 0.6 # Parte del radio: una nota que cae más lejos de su centro ya no es la suya
+const LIFE := 3.6 # Lo que dura un pulso, en veces lo que tarda en caer. Como en drops.gdshaderinc
+const FALL: Dictionary[int, float] = {2: 0.46, 4: 0.27} # s, arpa y celesta. También como allí
+const LONGEST_PULSE := 1.95 # s: el de la nota más fuerte del arpa, con margen
+# Las púas de cada una: de cuántas a cuántas, de su nota más grave a la más aguda (gesture_range, en gesture.h).
+const SPIKES: Dictionary[int, Array] = {2: [3, 5, 43, 93], 4: [7, 10, 69, 100]}
+const BY_HAND := -1.0 # En ring(), la vuelta que se ha tocado con el lápiz
 const DOT := 3 # Puntos de un toque: con MIN_PIECE, la goma se lo lleva entero
 # Puntas de pincel, en puntos de la spline: corta al entrar y larga al salir. Los trazos
 # cortos las tienen más cortas. Son breves: lo que afina el trazo es la mano.
@@ -114,6 +123,8 @@ var is_plucked: bool: ## Son gotas sueltas
 var drops := PackedFloat32Array() ## Las que ha pintado (Bow.DROP números cada una). Mientras se dibuja, las que van sonando
 var bow := {} ## Su gesto. Vacío mientras se mide
 var bow_slot := -1 ## Su sitio en el motor; -1 = ninguno
+var struck := PackedFloat32Array() ## Las notas que ha pulsado el lápiz, tal como las da AudioBridge.list_plucks
+var struck_for := 0.0 ## y los segundos que hace que se apoyó
 var bow_mask := 0 ## Lo que sabe el motor de lo borrado; 0 = aún no tiene su gesto
 var bow_down := INF ## El beat del reloj en el que se apoyó, si frotó la cuerda
 var bow_up := -INF ## y en el que se levantó. La vuelta en la que se tocó ya ha sonado: espera a la siguiente
@@ -157,6 +168,13 @@ var _bow_shown := false # y si el shader lo está pintando
 var _bow_activity := REST_ACTIVITY # La actividad de un arco es suya, no de su capa
 var _bow_calm := REST_ACTIVITY
 var _drops_shown := -1 # Cuántas gotas tienen ya los dibujos
+var _rung := [] # Las vueltas que enseñan sus pulsos (ring),
+var _rung_arrays := [] # con qué malla
+var _rung_scene := -1
+var _rung_for := INF # s que hace que empezó la más reciente
+var _rung_until := 0.0 # y a los que se apaga el último
+var _rung_lit := 0.0 # Cuánto se ven
+var _rings := false # y si los shaders los están pintando
 var _pigment := Color.BLACK
 var _bounds := Rect2()
 var _control := Vector2.ZERO # Última posición de entrada aceptada, ya suavizada
@@ -172,8 +190,8 @@ var _halo := StrokeShades.new() # Los matices, debajo
 var _materials: Array[ShaderMaterial] = []
 var _mesh := ArrayMesh.new() # De noche
 var _ink_mesh := ArrayMesh.new()
-var _drop_mesh: ArrayMesh # Las gotas sueltas, encima de su hilo; null si no las tiene
-var _drop_ink_mesh: ArrayMesh
+var _drop_mesh: ArrayMesh # Las gotas sueltas, la misma para las dos hojas; null si no las tiene
+var _pulse_mesh: ArrayMesh # y sus pulsos, encima
 var _vertices := PackedVector2Array()
 var _uvs := PackedVector2Array() # x = longitud recorrida, y = distancia al eje, en píxeles
 var _custom := PackedFloat32Array() # Por vértice: desplazamiento desde el eje (xy), curvatura, presión
@@ -188,8 +206,6 @@ var _sections := PackedInt32Array() # La primera sección de cada punto
 var _travel := PackedFloat32Array() # Longitud recorrida en cada punto, con lo que suman los giros
 var _light_widths := PackedFloat32Array() # Medio ancho en cada punto, de noche y en papel
 var _ink_widths := PackedFloat32Array()
-var _light_drops := PackedFloat32Array() # Lo que ocupan ahí las gotas sueltas: el hilo es mucho más fino
-var _ink_drops := PackedFloat32Array()
 var _loads := PackedFloat32Array()
 var _radii := PackedFloat32Array() # Radio de curvatura en cada punto
 var _headings := PackedFloat32Array() # Rumbo de cada tramo, sin saltos de vuelta
@@ -211,7 +227,7 @@ func setup(materials: Array[ShaderMaterial], light_layer: int, ink_layer: int) -
 		var mesh: ArrayMesh = part[1]
 		add_child(drawing)
 		drawing.draw.connect(func() -> void:
-				for each: ArrayMesh in [mesh, _drop_mesh if drawing == _light else _drop_ink_mesh]:
+				for each: ArrayMesh in [mesh, _drop_mesh, _pulse_mesh]:
 					if each != null and each.get_surface_count() > 0:
 						for copy in copies:
 							drawing.draw_mesh(each, null, copy))
@@ -560,7 +576,6 @@ func finish(spot := false) -> void:
 			_lay_dot()
 			bow = Bow.spread_over(bow, points.size() - 1)
 		drops = bow.drops
-		_forget_mesh() # Aunque no haya puntos nuevos: puede que ya no lleve hilo
 	elif spot and not is_long_enough():
 		_lay_spot()
 		bow = Bow.spread_over(bow, points.size() - 1)
@@ -572,8 +587,6 @@ func finish(spot := false) -> void:
 	_finished = true
 	gone.resize(points.size())
 	if is_plucked:
-		_light_drops = _measure_drops(false)
-		_ink_drops = _measure_drops(true)
 		_show_drops(true)
 	_bounds = Rect2(points[0], Vector2.ZERO)
 	for point in points:
@@ -626,7 +639,7 @@ func _lay_dot() -> void:
 	for i in DOT:
 		points.append(middle + SPACING * (i - DOT / 2) * way)
 		pressures.append(pressure)
-	_forget_mesh()
+	_loads.clear() # Se mide desde el principio
 
 
 func _forget_mesh() -> void:
@@ -655,10 +668,11 @@ func room_in(seen: Rect2, size: Vector2) -> Vector2:
 	var most := Vector2.ZERO
 	if Rect2(Vector2.ZERO, size).encloses(seen):
 		return most
-	for i in points.size():
-		var reach := maxf(half_width_at(i, false), half_width_at(i, true))
+	for i: int in _drops_left() if is_plucked else PackedInt32Array(range(points.size())):
+		var at := _drop_at(i) if is_plucked else points[i]
+		var reach := maxf(drop_radius(i, false), drop_radius(i, true)) if is_plucked else maxf(half_width_at(i, false), half_width_at(i, true))
 		for copy in copies:
-			most = most.max(LandShape.overhang(Rect2(copy * points[i], Vector2.ZERO).grow(reach), seen, size))
+			most = most.max(LandShape.overhang(Rect2(copy * at, Vector2.ZERO).grow(reach), seen, size))
 	return most
 
 
@@ -688,8 +702,8 @@ func nearest_to(pos: Vector2, reach := INF) -> float:
 	return nearest
 
 
-## Lo que le falta a `pos` para tocar la cinta que se ve, en cualquiera de sus copias: 0 o menos, encima de ella. INF si no llega a
-## `reach`. Lo borrado no cuenta.
+## Lo que le falta a `pos` para tocar la cinta que se ve, o una de sus gotas, en cualquiera de sus copias: 0 o menos, encima de ella.
+## INF si no llega a `reach`. Lo borrado no cuenta.
 func gap_to(pos: Vector2, reach: float, in_ink: bool) -> float:
 	var widest := INK_HALF_WIDTH[medium].y if in_ink else LIGHT_HALF_WIDTH.y
 	var nearest := INF
@@ -697,7 +711,7 @@ func gap_to(pos: Vector2, reach: float, in_ink: bool) -> float:
 	if not touches.is_empty():
 		_know_widths()
 	for at in touches:
-		for i in range(1, points.size()):
+		for i in range(1, 0 if is_plucked else points.size()):
 			if not _is_cut(i):
 				var closest := Geometry2D.get_closest_point_to_segment(at, points[i - 1], points[i])
 				nearest = minf(nearest, at.distance_to(closest) - BODY * maxf(half_width_at(i - 1, in_ink), half_width_at(i, in_ink)))
@@ -729,7 +743,7 @@ func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
 	_know_widths()
 	var left: PackedByteArray # Una copia: quien guardó la anterior para Deshacer la conserva intacta
 	for at in touches:
-		for i in points.size():
+		for i in 0 if is_plucked else points.size():
 			var to := at - points[i]
 			if gone[i] or absf(to.x) + absf(to.y) > 1.5 * (radius + widest):
 				continue
@@ -745,9 +759,10 @@ func cut(pos: Vector2, radius: float, in_ink: bool) -> bool:
 				_take_drop(i, left)
 	if left.is_empty():
 		return false
-	_drop_crumbs(left)
-	if is_plucked and not range(0, drops.size(), Bow.DROP).any(func(i: int) -> bool: return not left[Bow.drop_point(drops[i + 1], left.size())]):
-		left.fill(1) # Un hilo sin gotas no es nada
+	if not is_plucked:
+		_drop_crumbs(left)
+	elif not range(0, drops.size(), Bow.DROP).any(func(i: int) -> bool: return not left[Bow.drop_point(drops[i + 1], left.size())]):
+		left.fill(1) # Un recorrido sin gotas no es nada
 	show_only(left)
 	return true
 
@@ -767,46 +782,49 @@ func _drops_left() -> PackedInt32Array:
 
 
 func _drop_at(i: int) -> Vector2:
-	var place := clampf(drops[i + 1], 0.0, points.size() - 1)
+	return _point_at(drops[i + 1])
+
+
+func _point_at(place: float) -> Vector2:
+	place = clampf(place, 0.0, points.size() - 1)
 	var before := int(place)
 	return points[before].lerp(points[mini(before + 1, points.size() - 1)], place - before)
 
 
 ## La fuerza de la nota, dentro de lo que deja la punta: a cualquiera suena igual.
 func drop_radius(i: int, in_ink: bool) -> float:
+	return _radius_of(drops[i + 2], in_ink)
+
+
+func _radius_of(strength: float, in_ink: bool) -> float:
 	var span := Brushes.NIBS[nib]
 	var room := INK_HALF_WIDTH[Brushes.LOOSE] if in_ink else DROP_RADIUS
-	return lerpf(room.x, room.y, lerpf(span.x, span.y, drops[i + 2]))
+	return lerpf(room.x, room.y, lerpf(span.x, span.y, strength))
 
 
-## Marca en `left` lo que se lleva una gota: su cuerpo, sin pasar a estar más cerca de otra.
+## Marca en `left` lo que se lleva una gota: toda su parte del recorrido. Ahí ya no se ve nada, así que con otro acorde tampoco
+## puede sonar.
 func _take_drop(i: int, left: PackedByteArray) -> void:
-	var own := drops[i + 1]
-	var reach := maxi(ceili(drop_radius(i, true) / SPACING), 1)
-	var middle := Bow.drop_point(own, left.size())
-	for k in range(maxi(middle - reach, 0), mini(middle + reach + 1, left.size())):
-		var nearer := range(0, drops.size(), Bow.DROP).any(func(j: int) -> bool: return j != i and absf(k - drops[j + 1]) < absf(k - own))
-		if k == middle or not nearer:
-			left[k] = 1
+	for k in _part_of(i):
+		left[k] = 1
 
 
-## Un toque no tiene hilo: es solo su gota.
+## Los puntos del recorrido que tiene más cerca que las demás.
+func _part_of(i: int) -> PackedInt32Array:
+	var last := points.size() - 1
+	var own := Bow.drop_point(drops[i + 1], points.size())
+	var from := 0
+	var to := last
+	if i > 0: # Dos muy juntas: ninguna se lleva el sitio de la otra
+		from = maxi(ceili(0.5 * (drops[i + 1 - Bow.DROP] + drops[i + 1])), Bow.drop_point(drops[i + 1 - Bow.DROP], points.size()) + 1)
+	if i + Bow.DROP < drops.size():
+		to = mini(floori(0.5 * (drops[i + 1] + drops[i + 1 + Bow.DROP])), Bow.drop_point(drops[i + 1 + Bow.DROP], points.size()) - 1)
+	return PackedInt32Array(range(mini(from, own), maxi(to, own) + 1))
+
+
+## Un toque no tiene recorrido: es solo su gota.
 func _is_dot() -> bool:
-	return points.size() <= DOT and drops.size() <= Bow.DROP
-
-
-## Lo que ocupan a lo largo de la cinta, para la goma y los matices.
-func _measure_drops(in_ink: bool) -> PackedFloat32Array:
-	var widths := PackedFloat32Array()
-	widths.resize(points.size())
-	for i in _drops_left():
-		var middle := Bow.drop_point(drops[i + 1], points.size())
-		var radius := drop_radius(i, in_ink)
-		var around := int(radius / SPACING)
-		for k in range(maxi(middle - around, 0), mini(middle + around + 1, points.size())):
-			var away := SPACING * (k - middle)
-			widths[k] = maxf(widths[k], sqrt(radius * radius - away * away))
-	return widths
+	return points.size() <= DOT
 
 
 ## Rehace su dibujo si han cambiado las que se ven.
@@ -817,15 +835,16 @@ func _show_drops(always := false) -> void:
 	if left.size() == _drops_shown and not (_finished and always):
 		return
 	_drops_shown = left.size()
+	_rung = [] # Las que se están erizando, también
 	if _drop_mesh == null:
 		_drop_mesh = ArrayMesh.new()
-		_drop_ink_mesh = ArrayMesh.new()
-	for in_ink: bool in [false, true]:
-		var mesh := _drop_ink_mesh if in_ink else _drop_mesh
-		mesh.clear_surfaces()
-		if left.is_empty():
-			continue
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _drop_arrays(left, in_ink), [], {},
+	_fill_drops(_drop_mesh, _drop_arrays(left))
+
+
+func _fill_drops(mesh: ArrayMesh, arrays: Array) -> void:
+	mesh.clear_surfaces()
+	if not arrays[Mesh.ARRAY_VERTEX].is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
 				Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 				| Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 		mesh.custom_aabb = mesh.get_aabb().grow(OVERFLOW)
@@ -833,44 +852,149 @@ func _show_drops(always := false) -> void:
 	_ink.queue_redraw()
 
 
-## Un cuadro por gota, que viaja entero con su centro si algo la empuja. El shader la pinta en él.
-func _drop_arrays(left: PackedInt32Array, in_ink: bool) -> Array:
-	var vertices := PackedVector2Array()
-	var uvs := PackedVector2Array() # px desde el centro
-	var custom := PackedFloat32Array() # Esquina (xy), radio y DROP_FLAG; de noche, con la fuerza
-	var more := PackedFloat32Array() # Radio, fuerza, azar en (0, 1] y sitio, en px a lo largo del hilo
-	var indices := PackedInt32Array()
+## Las gotas en reposo.
+func _drop_arrays(left: PackedInt32Array) -> Array:
+	var arrays := _no_drops()
 	for i in left:
-		var middle := _drop_at(i)
-		var radius := drop_radius(i, in_ink)
-		var room := DROP_ROOM.x * radius + DROP_ROOM.y
-		var chance := 0.01 + 0.99 * fposmod(sin(12.9898 * (i + 1) + 78.233 * grain) * 43758.5453, 1.0)
-		var first := vertices.size()
-		for corner: Vector2 in [Vector2(-room, -room), Vector2(room, -room), Vector2(-room, room), Vector2(room, room)]:
-			vertices.append(middle if in_ink else middle + corner)
-			uvs.append(corner)
-			custom.append_array(PackedFloat32Array([corner.x, corner.y, radius, DROP_FLAG if in_ink else DROP_FLAG + drops[i + 2]]))
-			more.append_array(PackedFloat32Array([radius, lerpf(0.35, 1.0, drops[i + 2]), chance, SPACING * drops[i + 1]]))
-		indices.append_array(PackedInt32Array([first, first + 1, first + 2, first + 1, first + 3, first + 2]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_CUSTOM0] = custom
-	arrays[Mesh.ARRAY_CUSTOM1] = more
-	arrays[Mesh.ARRAY_INDEX] = indices
+		_add_drop(arrays, drops[i + 1], drops[i + 2], _chance_of(i), DROP_FLAG)
 	return arrays
 
 
-## Lo que ocupa el trazo en cada punto, con sus gotas.
-func _body_widths(in_ink: bool) -> PackedFloat32Array:
-	if not is_plucked:
-		return _ink_widths if in_ink else _light_widths
-	var widths := PackedFloat32Array()
-	widths.resize(points.size())
-	for i in widths.size():
-		widths[i] = half_width_at(i, in_ink)
-	return widths
+## El azar de una gota, en (0, 1]. Su pulso lo repite: así tienen la misma forma.
+func _chance_of(i: int) -> float:
+	return 0.01 + 0.99 * fposmod(sin(12.9898 * (i + 1) + 78.233 * grain) * 43758.5453, 1.0)
+
+
+static func _no_drops() -> Array:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector2Array() # El centro, en los cuatro vértices: el shader abre el cuadro, que viaja entero
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array() # Qué esquina es
+	arrays[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array() # Radio de noche y en papel, hacia dónde iba el lápiz, y DROP_FLAG o PULSE_FLAG más la fuerza
+	arrays[Mesh.ARRAY_CUSTOM1] = PackedFloat32Array() # De un pulso, a los cuántos segundos empieza y sus púas; el azar y lo que se estira
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
+	return arrays
+
+
+func _add_drop(arrays: Array, place: float, strength: float, chance: float, flag: float, from := 0.0, spikes := 0) -> void:
+	var at := _point_at(place)
+	var toward := fposmod(chance * 91.0, 1.0) * TAU
+	var stretch := DOT_STRETCH
+	if not _is_dot():
+		var middle := clampi(int(place), 0, points.size() - 1)
+		toward = (points[mini(middle + 2, points.size() - 1)] - points[maxi(middle - 1, 0)]).angle()
+		stretch = DROP_STRETCH
+	var first := PackedFloat32Array([_radius_of(strength, false), _radius_of(strength, true), toward, flag + strength])
+	var second := PackedFloat32Array([from, spikes, chance, stretch])
+	var start: int = arrays[Mesh.ARRAY_VERTEX].size()
+	for corner: Vector2 in [Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(-1.0, 1.0), Vector2(1.0, 1.0)]:
+		arrays[Mesh.ARRAY_VERTEX].append(at)
+		arrays[Mesh.ARRAY_TEX_UV].append(corner)
+		arrays[Mesh.ARRAY_CUSTOM0].append_array(first)
+		arrays[Mesh.ARRAY_CUSTOM1].append_array(second)
+	arrays[Mesh.ARRAY_INDEX].append_array(PackedInt32Array([start, start + 1, start + 2, start + 1, start + 3, start + 2]))
+
+
+## Sus gotas se erizan cuando suena su nota. `turns`, las vueltas que aún se ven, de la más reciente a la más antigua: [cuál es, los
+## segundos que hace que empezó]. `notes_of` da las notas de una (AudioBridge.list_plucks); `spb`, los segundos de un beat; `lit`, cuánto
+## se tienen que ver. `flows`: el tiempo no ha dado un salto desde el paso anterior.
+func ring(delta: float, turns: Array, notes_of: Callable, scene: int, spb: float, lit: float, flows: bool) -> void:
+	_rung_lit = 1.0 if turns.any(func(turn: Array) -> bool: return turn[0] == BY_HAND) else lerpf(_rung_lit, lit, 1.0 - exp(-delta / (BOW_RISE_TIME if lit > _rung_lit else BOW_LEAVE_TIME)))
+	if not turns.is_empty():
+		var now := turns.map(func(turn: Array) -> float: return turn[0])
+		now.append_array([scene, bow_mask, struck.size(), spb])
+		if now != _rung:
+			_rebuild_pulses(turns, notes_of, spb, _rung_for + delta if flows and scene != _rung_scene else INF)
+			_rung = now
+			_rung_scene = scene
+		_rung_for = turns[0][1]
+	elif flows: # Entra otra escena: lo que aún suena de la anterior acaba a su paso
+		_rung_for += delta
+	else:
+		_rung_for = INF
+	var rings := _rung_for < _rung_until and _rung_lit * _lit > 0.004
+	if rings or _rings:
+		var chime := Vector2(_rung_for, _rung_lit * _lit) if rings else Vector2.ZERO
+		_light.set_instance_shader_parameter(&"chime", chime)
+		_ink.set_instance_shader_parameter(&"chime", chime)
+	_rings = rings
+
+
+## Un cuadro por nota. `gone_by`: los segundos que llevaba lo que quedase de la escena anterior; INF si no hay nada que conservar.
+func _rebuild_pulses(turns: Array, notes_of: Callable, spb: float, gone_by: float) -> void:
+	var arrays := _no_drops()
+	_rung_until = 0.0
+	var keeps := gone_by < LONGEST_PULSE + Bow.length(bow) * spb and not _rung_arrays.is_empty() if not bow.is_empty() else false
+	for turn: Array in turns:
+		if keeps and turn[0] == BY_HAND and BY_HAND in _rung: # Va con lo que se conserva
+			continue
+		var notes: PackedFloat32Array = notes_of.call(turn[0])
+		var taken := PackedInt32Array()
+		@warning_ignore("integer_division")
+		var count := notes.size() / 4
+		for k in count:
+			var place := notes[4 * k + 1]
+			var strength := notes[4 * k + 2]
+			var from: float = notes[4 * k] * spb - (turn[1] - turns[0][1])
+			var life := LIFE * FALL[role] * lerpf(0.85, 1.15, strength)
+			if from + life <= 0.0 or not _finished and place > reach() + 0.01:
+				continue
+			var i := _drop_of(place, float(k) / maxi(count - 1, 1), taken)
+			var chance := _chance_of(i if i >= 0 else 1000 + k)
+			if i >= 0:
+				taken.append(i)
+				place = drops[i + 1]
+				strength = drops[i + 2]
+			if _finished and gone[Bow.drop_point(place, gone.size())]: # Donde ya no se ve nada, nada se eriza
+				continue
+			_add_drop(arrays, place, strength, chance, PULSE_FLAG, from, spikes_of(role, notes[4 * k + 3]))
+			_rung_until = maxf(_rung_until, from + life)
+	if keeps:
+		_keep_pulses(arrays, gone_by - turns[0][1])
+	var same := not _rung_arrays.is_empty() and range(Mesh.ARRAY_MAX).all(func(part: int) -> bool: return arrays[part] == _rung_arrays[part])
+	_rung_arrays = arrays
+	if same: # Casi siempre vuelve igual
+		return
+	if _pulse_mesh == null:
+		_pulse_mesh = ArrayMesh.new()
+	_fill_drops(_pulse_mesh, arrays)
+
+
+## Añade los pulsos que ya había, que empezaron `earlier` segundos antes de lo que dicen.
+func _keep_pulses(arrays: Array, earlier: float) -> void:
+	var start: int = arrays[Mesh.ARRAY_VERTEX].size()
+	var second: PackedFloat32Array = _rung_arrays[Mesh.ARRAY_CUSTOM1].duplicate()
+	for vertex in range(0, second.size(), 4):
+		second[vertex] -= earlier
+		_rung_until = maxf(_rung_until, second[vertex] + LONGEST_PULSE)
+	for part: int in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_CUSTOM0]:
+		arrays[part].append_array(_rung_arrays[part])
+	arrays[Mesh.ARRAY_CUSTOM1].append_array(second)
+	for index: int in _rung_arrays[Mesh.ARRAY_INDEX]:
+		arrays[Mesh.ARRAY_INDEX].append(start + index)
+
+
+## La gota que eriza una nota pulsada en `place`; -1 si cae entre dos, que con otro acorde las cuerdas son otras. Las de un toque van
+## por orden, y `part` es el suyo, en [0, 1].
+func _drop_of(place: float, part: float, taken: PackedInt32Array) -> int:
+	if drops.is_empty():
+		return -1
+	if _is_dot():
+		@warning_ignore("integer_division")
+		return Bow.DROP * roundi(part * (drops.size() / Bow.DROP - 1))
+	var found := -1
+	var nearest := INF
+	for i in range(0, drops.size(), Bow.DROP):
+		var away := absf(drops[i + 1] - place)
+		if away < nearest and i not in taken:
+			nearest = away
+			found = i
+	return found if found >= 0 and SPACING * nearest <= DROP_GRIP * drop_radius(found, true) else -1
+
+
+static func spikes_of(role_id: int, midi: float) -> int:
+	var span: Array = SPIKES[role_id]
+	return clampi(span[0] + int((span[1] - span[0] + 1) * (midi - span[2]) / (span[3] - span[2] + 1)), span[0], span[1])
 
 
 ## Pinta un matiz en la parte del trazo que toca el pincel. La presión pone el tope, así que repasar no lo suma.
@@ -898,7 +1022,19 @@ func _change_shade(kind: int, pos: Vector2, radius: float, in_ink: bool, change:
 		return false
 	_know_widths()
 	var changed: PackedFloat32Array # Una copia, como en cut()
-	for i in points.size():
+	for i in _drops_left() if is_plucked else PackedInt32Array(): # Una gota lo toma entera, y entre ellas no hay nada que mojar
+		var away := INF
+		for at in touches:
+			away = minf(away, at.distance_to(_drop_at(i)))
+		var reach := radius + BRUSHED * drop_radius(i, in_ink)
+		var before := _shade(kind)[Bow.drop_point(drops[i + 1], points.size())]
+		var after: float = change.call(before, away / reach) if away < reach else before
+		if absf(after - before) > 0.004:
+			if changed.is_empty():
+				changed = _shade(kind).duplicate()
+			for k in _part_of(i):
+				changed[k] = after
+	for i in 0 if is_plucked else points.size():
 		var away := INF
 		for at in touches: # Junto a un eje el pincel toca dos copias: cuenta la más cercana, no las dos
 			away = minf(away, at.distance_to(points[i]))
@@ -943,6 +1079,12 @@ func show_shades(values: Array[PackedFloat32Array]) -> void:
 ## Lo pintado, en proporción a lo que queda del trazo: un matiz a medias se oye a medias.
 func _measure_sends() -> void:
 	sends = Vector3.ZERO
+	if is_plucked:
+		var left := _drops_left()
+		for kind in shades.size():
+			var each := Array(left).map(func(i: int) -> float: return shades[kind][Bow.drop_point(drops[i + 1], points.size())])
+			sends[kind] = pow(each.reduce(func(sum: float, value: float) -> float: return sum + value, 0.0) / maxi(left.size(), 1), Shades.SEND_CURVE)
+		return
 	for kind in shades.size():
 		var sum := 0.0
 		for i in points.size():
@@ -953,15 +1095,18 @@ func _measure_sends() -> void:
 
 func _rebuild_shades() -> void:
 	_shades_due = false
-	if is_gone() or _sections.is_empty():
+	if is_gone() or _sections.is_empty() and not is_plucked:
 		return
 	var none := shades.is_empty()
 	var painted: Array[PackedFloat32Array] = []
 	for kind in Shades.COUNT:
 		painted.append(_shade(kind))
+	if is_plucked:
+		_shade_drops(painted)
+		return
 	var until_cut := _until_cut()
-	_halo.rebuild_halo(false, points, _body_widths(false), _loads, until_cut, painted)
-	_halo.rebuild_halo(true, points, _body_widths(true), _loads, until_cut, painted)
+	_halo.rebuild_halo(false, points, _light_widths, _loads, until_cut, painted)
+	_halo.rebuild_halo(true, points, _ink_widths, _loads, until_cut, painted)
 	if none or painted[Shades.ECHO].count(0.0) == points.size():
 		_halo.rebuild_echo([], Vector2.ZERO)
 		return
@@ -973,29 +1118,43 @@ func _rebuild_shades() -> void:
 			amounts[vertex] = amount
 	var arrays := _ink_arrays()
 	arrays[Mesh.ARRAY_COLOR] = amounts
-	if is_plucked:
-		_add_drops(arrays, painted[Shades.ECHO])
-	_halo.rebuild_echo(arrays, StrokeShades.echo_step(points, _body_widths(true), gone))
+	_halo.rebuild_echo(arrays, StrokeShades.echo_step(points, _ink_widths, gone))
 
 
-## Las gotas se repiten con su hilo.
-func _add_drops(arrays: Array, echo: PackedFloat32Array) -> void:
+## Los matices de unas gotas sueltas: cada una lleva los suyos alrededor, y entre ellas no hay nada.
+func _shade_drops(painted: Array[PackedFloat32Array]) -> void:
 	var left := _drops_left()
-	if left.is_empty():
+	var where := PackedVector2Array()
+	var radii: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array()] # De noche y en papel: no son redondas, y el agua llega hasta donde más se encogen
+	var whole_radii := PackedFloat32Array()
+	var loads := PackedFloat32Array()
+	var until_cut := PackedFloat32Array()
+	var amounts: Array[PackedFloat32Array] = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	var echoes := PackedColorArray()
+	for i in left: # Un tramo sin apenas largo y, detrás, un corte que la separa de la siguiente
+		var at := _drop_at(i)
+		var point := Bow.drop_point(drops[i + 1], points.size())
+		where.append_array(PackedVector2Array([at, at + Vector2(0.01, 0.0), at]))
+		until_cut.append_array(PackedFloat32Array([INF, INF, 0.0]))
+		for k in 3:
+			radii[0].append(drop_radius(i, false))
+			radii[1].append(DROP_WAIST * drop_radius(i, true))
+			whole_radii.append(drop_radius(i, true))
+			loads.append(lerpf(0.35, 1.0, drops[i + 2]))
+			for kind in Shades.COUNT:
+				amounts[kind].append(painted[kind][point])
+		for k in 4:
+			echoes.append(Color(1.0, 1.0, 1.0, painted[Shades.ECHO][point]))
+	_halo.rebuild_halo(false, where, radii[0], loads, until_cut, amounts)
+	_halo.rebuild_halo(true, where, radii[1], loads, until_cut, amounts)
+	if amounts[Shades.ECHO].count(0.0) == amounts[Shades.ECHO].size():
+		_halo.rebuild_echo([], Vector2.ZERO)
 		return
-	var drawn := _drop_arrays(left, true)
-	var first: int = arrays[Mesh.ARRAY_VERTEX].size()
-	for part: int in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1]:
-		arrays[part] = arrays[part] + drawn[part]
-	var amounts: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-	for i in left:
-		var amount := Color(1.0, 1.0, 1.0, echo[Bow.drop_point(drops[i + 1], echo.size())])
-		amounts.append_array(PackedColorArray([amount, amount, amount, amount]))
-	arrays[Mesh.ARRAY_COLOR] = amounts
-	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX].duplicate() # Es la del propio trazo
-	for index: int in drawn[Mesh.ARRAY_INDEX]:
-		indices.append(first + index)
-	arrays[Mesh.ARRAY_INDEX] = indices
+	var arrays := _drop_arrays(left)
+	arrays[Mesh.ARRAY_COLOR] = echoes
+	var whole := PackedByteArray()
+	whole.resize(where.size())
+	_halo.rebuild_echo(arrays, StrokeShades.echo_step(where, whole_radii, whole))
 
 
 ## Un resto de un par de puntos no es un trazo: es una mota.
@@ -1076,10 +1235,7 @@ func _is_cut(i: int) -> bool:
 
 
 func half_width_at(i: int, in_ink: bool) -> float:
-	var width := _ink_widths[i] if in_ink else _light_widths[i]
-	if i < _ink_drops.size(): # Solo las tienen las gotas sueltas
-		width = maxf(width, _ink_drops[i] if in_ink else _light_drops[i])
-	return width
+	return _ink_widths[i] if in_ink else _light_widths[i]
 
 
 func _tell(parameter: StringName, value: Variant) -> void:
@@ -1138,6 +1294,13 @@ func _rebuild() -> void:
 	@warning_ignore("integer_division")
 	var built := _vertices.size() / 2
 	if count < 2 or count == built:
+		return
+	if is_plucked: # No lleva cinta
+		var known := _loads.size() if not _finished and _loads.size() <= count else 0
+		_measure(maxi(known - LIVE_TAIL, 0) if known >= FULL_TIPS else 0, maxi(known - 1, 0))
+		_show_drops()
+		if not shades.is_empty():
+			_rebuild_shades()
 		return
 	_vertices.resize(count * 2)
 	_uvs.resize(count * 2)
@@ -1214,8 +1377,6 @@ func _measure(first: int, turned := first) -> void:
 	var ink := INK_HALF_WIDTH[medium]
 	var span := Brushes.NIBS[nib]
 	var light := BRISTLES_HALF_WIDTH if is_bowed else LIGHT_HALF_WIDTH
-	var loose := is_plucked
-	var dot := loose and _is_dot()
 	for i in range(first, count):
 		var into := pow(minf((i + 0.3) / entry, 1.0), 0.6)
 		var away := pow(minf((count - 1 - i) / exit, 1.0), 0.6)
@@ -1227,12 +1388,6 @@ func _measure(first: int, turned := first) -> void:
 		_light_widths[i] = maxf(light.x * tip + (light.y - light.x) * width, TIP_HALF_WIDTH)
 		_ink_widths[i] = ink.x * tip + (ink.y - ink.x) * width
 		_loads[i] = (MIN_LOAD + (1.0 - MIN_LOAD) * pow(pressures[i], LOAD_CURVE)) * lerpf(0.85, 1.0, end)
-		if loose: # Solo el hilo
-			_light_widths[i] = TIP_HALF_WIDTH if dot else maxf(LIGHT_THREAD * end, TIP_HALF_WIDTH)
-			_ink_widths[i] = 0.0 if dot else INK_THREAD * (0.4 + 0.6 * end)
-	if loose and _finished:
-		_light_drops = _measure_drops(false)
-		_ink_drops = _measure_drops(true)
 
 
 ## Cada sección de la cinta de luz conoce a las dos de al lado, para que el shader no las deje cruzarse. En las puntas, la

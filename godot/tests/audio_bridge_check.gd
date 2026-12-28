@@ -591,6 +591,23 @@ func _check_plucks() -> void:
 	for i in range(3, notes_b.size(), 4):
 		in_b[int(notes_b[i]) % 12] = true
 	_check(in_a.has(4) and not in_a.has(5) and in_b.has(5) and not in_b.has(4), "  con el acorde de su seccion")
+	var entering := Time.get_ticks_msec() + 2000
+	while audio.get_section_place().scene != suite.id and Time.get_ticks_msec() < entering: # El dispositivo puede tardar en arrancar
+		await process_frame
+	var here: Dictionary = audio.get_section_place()
+	_check(here.scene == suite.id and is_equal_approx(here.bpm, 120.0) and here.piece[3] == 4.0, "get_section_place da tambien la escena y su tempo (%s)" % here)
+	_check(audio.list_plucks(suite.id, 2, 0, 0.0, 0, sweep, 0xFFFFFFFF, here.piece[3]) == notes_b and audio.list_plucks(suite.id, 2, 0, 0.0, 0, sweep, 0xFFFFFFFF, 0.0) == notes, "  y una vuelta que cae en la B toca las suyas")
+	var MusicalStroke: GDScript = load("res://scripts/musical_stroke.gd")
+	var outside := 0
+	var spikes := {2: {}, 4: {}}
+	for role: int in [2, 4]:
+		for tone in 4:
+			for k in 21:
+				var tap := PackedFloat32Array([0.0, 0.05 * k, 0.6, 0.0, 0.0, 0.1, 0.05 * k, 0.6, 0.0, 1.0])
+				var midi: float = audio.list_plucks(suite.id, role, 0, 0.0, tone, tap)[3]
+				outside += int(midi < MusicalStroke.SPIKES[role][2] or midi > MusicalStroke.SPIKES[role][3])
+				spikes[role][MusicalStroke.spikes_of(role, midi)] = true
+	_check(outside == 0 and spikes[2].size() == 3 and spikes[4].size() == 4, "  y sus notas caen donde se reparten las puas (%d fuera; %s y %s)" % [outside, spikes[2].keys(), spikes[4].keys()])
 	var erased: PackedFloat32Array = audio.list_plucks(suite.id, 2, 0, 0.0, 0, sweep, 0x0000FFFF)
 	_check(erased.size() > 0 and erased == notes.slice(0, erased.size()) and erased.size() < notes.size(), "  y sin las borradas; las demas no se mueven")
 	_check(is_equal_approx(audio.settle_pluck(1.1), 1.025) and audio.settle_pluck(2.25) == 2.25, "settle_pluck: tres cuartos hacia su semicorchea")
@@ -798,14 +815,16 @@ func _check_painted_plucks() -> void:
 		live.show_sound(1.0 / 60.0)
 		grown.append(live.drawing.drops.size() / Bow.DROP)
 		most = maxf(most, audio.get_layer_levels()[0])
+	var bristling: Vector2 = live.drawing._ink.get_instance_shader_parameter(&"chime")
 	live.finish_drawing()
 	var bow: Dictionary = live.strokes[0].bow
+	_check(absf(bristling.x - 0.6) < 0.05 and bristling.y == 1.0 and live.strokes[0]._rung_arrays[Mesh.ARRAY_VERTEX].size() >= 4 * 5, "Bajo el lapiz se erizan segun suenan (%s)" % bristling)
 	var count: int = bow.drops.size() / Bow.DROP
 	_check(live.strokes[0].role == 2 and most > 0.005 and count >= 6 and grown[-1] in [count - 1, count] and grown.has(3), "Pintado en el lienzo, un barrido suena de verdad y sus gotas salen segun suenan (%.3f; %d)" % [most, count])
 	_check(absf(bow.beat - audio.settle_pluck(raw)) < 0.05, "  y queda en su beat, cerca del pulso (%.3f de %.3f)" % [bow.beat, raw])
 	var back: PackedFloat32Array = audio.list_plucks(suite.id, 2, bow.section, bow.beat, live.strokes[0].tone(), bow.points)
 	_check(back.size() / 4 == count, "  donde vuelven a sonar las mismas (%d)" % (back.size() / 4))
-	# La goma, gota a gota y por el hilo: el motor calla justo lo que ya no se ve.
+	# La goma, punto a punto: el motor calla justo lo que ya no se ve.
 	var last_point: int = live.strokes[0].points.size() - 1
 	var wrong := 0
 	var heard := func(gone: PackedByteArray) -> Array:
@@ -854,6 +873,36 @@ func _check_painted_plucks() -> void:
 	var again: float = 0.5 * (bow.beat + 16.0)
 	var parts := [second.call(0.0, start - 0.05), second.call(start, start + 0.6), second.call(0.5 * tap, 0.5 * tap + 0.3), second.call(again - 1.5, again - 0.05), second.call(again, again + 0.6)]
 	_check(began_writing and parts[0] < 30 and parts[1] > 300 and parts[2] > 300 and parts[3] < parts[1] / 4 and parts[4] > 300, "  y en la partitura suenan al pintarse y vuelven a los cuatro compases %s" % [parts])
+
+	# La que se ve, que es también la del vídeo: se erizan al pintarlas y al volver, en la escena y en el instante de la partitura.
+	var deaf: Node = load("res://scripts/replay_audio.gd").new()
+	root.add_child(deaf)
+	audio.open_replay(score)
+	var shown: Node = stand.call(deaf, MusicalStroke.Pace.STEPS)
+	shown.playing = true
+	var seen_reel: RefCounted = live.tape.reel({suite.id: 24.0})
+	seen_reel.open(shown)
+	var lit := [0, 0, 0] # Fotogramas erizadas al pintarse, al volver, y cuando no toca
+	var off := 0.0 # Lo que se aparta del sonido, en segundos
+	var places := {}
+	for i in int(score.get_duration() * 30.0):
+		deaf.move_to(i / 30.0, score, audio)
+		seen_reel.play_to(shown, deaf.beat)
+		shown.advance(1.0 / 30.0)
+		var chime: Variant = shown.strokes[0]._ink.get_instance_shader_parameter(&"chime") if not shown.strokes.is_empty() else null
+		if chime == null or chime.y < 0.5:
+			continue
+		var since: float = i / 30.0 - again
+		if since >= -0.01 and since < 3.0:
+			lit[1] += 1
+			off = maxf(off, absf(chime.x - since))
+			places[shown.strokes[0]._rung_arrays[Mesh.ARRAY_VERTEX].size() / 4] = true
+		else:
+			lit[0 if i / 30.0 < start + 3.5 else 2] += 1
+	_check(lit[0] > 15 and lit[1] > 30 and lit[2] == 0 and off < 0.02 and places.keys() == [count], "  y se ven justo entonces, a menos de %.3f s del sonido %s" % [off, lit])
+	audio.close_replay()
+	shown.get_parent().free()
+	deaf.free()
 
 	# Lo que cuesta saber las gotas en cada fotograma, con el lápiz apoyado medio minuto.
 	var take: RefCounted = ClassDB.instantiate("BowTake")

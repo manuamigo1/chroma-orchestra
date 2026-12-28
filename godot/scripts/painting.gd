@@ -31,6 +31,7 @@ const MAX_STROKES := 128
 const MAX_RIBBONS := 256 # Contando las copias de los simétricos: 32 trazos a 8x. Largos y a fondo, más no caben en un fotograma
 const MAX_BOWS := 128 # Trazos tocados a mano, arcos y gotas sueltas: los sitios que tiene el motor (kMaxBowStrokes)
 const STOPPED_TIME := 0.12 # s sin que avance la pieza: ya no suena, como en la cola. El reloj va a saltos de un bloque de audio
+const PLUCK_LATE := 0.15 # s que puede tardar en sonar la última nota de un barrido, con margen: salen en abanico
 const JOIN_DISTANCE := 0.24 # Del ancho de pantalla: más cerca, comparten capa
 const MAX_ERASED := 128 # Trazos y formas borrados que se guardan para Deshacer
 const ERASE_STEP := 16.0 # px entre dos toques de la goma
@@ -156,6 +157,7 @@ var _hand_scene := -1 # La escena que sonaba al apoyarlo
 var _hand_settles := false # Con la música en marcha: unas gotas sueltas se acercan al pulso
 var moment := 0.0 ## En una repetición, el beat de lo que se está repitiendo (reel.gd): el reloj ya puede ir por delante
 var _last_place := {} # Por dónde iba la pieza en el paso anterior (get_section_place)
+var _last_beat := 0.0 # el reloj
 var _stopped := 0.0 # s que lleva sin moverse de ahí
 var _seconds := 0.0 # Lo que ha avanzado: el TIME de sus shaders
 
@@ -633,6 +635,9 @@ func _start_bow(stroke: MusicalStroke) -> void:
 		_bow_is_down = true
 		stroke.bow_down = _now()
 		audio.lower_bow(stroke.bow_slot, layer.id, stroke.tone(), at.x, _hand.pressure if _hand != null else stroke.pressures[0], at.y)
+		stroke.struck_for = 0.0
+		if stroke.is_plucked and pace == MusicalStroke.Pace.STEPS: # El gesto ya se sabe entero, y sus notas también
+			stroke.struck = _notes_of(stroke, audio.get_section_place().scene, stroke.bow)
 	_update_layer(layer, 0.0)
 
 
@@ -653,9 +658,15 @@ func _put_bow(stroke: MusicalStroke) -> void:
 			stroke.bow_mask = mask
 
 
-## Las gotas de un gesto, tal como las toca el motor en el sitio en el que se ha tocado.
+## Las gotas del gesto que se está dibujando, tal como las toca el motor en el sitio en el que se ha tocado.
 func _drops_of(stroke: MusicalStroke, bow: Dictionary) -> PackedFloat32Array:
-	return Bow.drops_of(bow, audio.list_plucks(_hand_scene, stroke.role, bow.section, bow.beat, stroke.tone(), bow.points))
+	stroke.struck = _notes_of(stroke, _hand_scene, bow)
+	return Bow.drops_of(bow, stroke.struck)
+
+
+## Las notas de un gesto en la vuelta que empezó en el beat `start` de la escena; sin él, donde se tocó.
+func _notes_of(stroke: MusicalStroke, scene: int, bow: Dictionary, mask := 0xFFFFFFFF, start := -1.0) -> PackedFloat32Array:
+	return audio.list_plucks(scene, stroke.role, bow.section, bow.beat, stroke.tone(), bow.points, mask, start)
 
 
 ## El lápiz deja la cuerda, y ya no hay nada que medir.
@@ -670,22 +681,58 @@ func _now() -> float:
 	return audio.get_clock_beat() if pace == MusicalStroke.Pace.LIVE else moment
 
 
-## Cada arco que suena solo se recorre por donde fue el lápiz. Todo sale del sitio de la pieza en este instante y no de lo que
-## pasó en los anteriores: por eso vale lo mismo en directo, saltando por la tira o en el vídeo.
+## Lo que suena solo se ve: cada arco se recorre por donde fue el lápiz, y cada gota se eriza con su nota. Todo sale del sitio de la
+## pieza en este instante y no de lo que pasó en los anteriores: por eso vale lo mismo en directo, saltando por la tira o en el vídeo.
 func _follow_bows(delta: float) -> void:
 	if pace == MusicalStroke.Pace.BLIND:
 		return
-	var placed := strokes.filter(func(stroke: MusicalStroke) -> bool: return stroke.is_bowed and not stroke.is_plucked)
-	if placed.is_empty():
+	var placed: Array[MusicalStroke] = []
+	var loose: Array[MusicalStroke] = []
+	for stroke in strokes:
+		if stroke.is_bowed:
+			(loose if stroke.is_plucked else placed).append(stroke)
+	if drawing != null and drawing.is_plucked:
+		loose.append(drawing)
+	if placed.is_empty() and loose.is_empty():
 		return
 	var place: Dictionary = audio.get_section_place()
+	var now: float = audio.get_clock_beat()
 	_stopped = _stopped + delta if place == _last_place else 0.0
 	_last_place = place
 	var is_running := playing and _stopped < STOPPED_TIME
-	var now: float = audio.get_clock_beat()
+	if not placed.is_empty():
+		_follow_rubbed(placed, delta, place, now, is_running)
+	var flows := pace == MusicalStroke.Pace.LIVE or now >= _last_beat and now - _last_beat < 0.5 # Si no, se ha saltado por la tira
+	_last_beat = now
+	for stroke in loose:
+		if not stroke.is_unseen():
+			_follow_plucked(stroke, delta, place, now, is_running, flows)
+
+
+## Las vueltas de unas gotas sueltas que aún se ven, y la que se tocó a mano. Esa, en directo, va a su paso: suena también en pausa.
+func _follow_plucked(stroke: MusicalStroke, delta: float, place: Dictionary, now: float, is_running: bool, flows: bool) -> void:
+	var spb: float = 60.0 / place.bpm
+	var live := pace == MusicalStroke.Pace.LIVE
+	var turns := []
+	var by_hand := []
+	if not stroke.struck.is_empty():
+		stroke.struck_for = stroke.struck_for + delta if live else (now - stroke.bow_down) * spb
+		if stroke.struck_for >= 0.0 and stroke.struck_for < stroke.struck[-4] * spb + MusicalStroke.LONGEST_PULSE:
+			by_hand = [MusicalStroke.BY_HAND, stroke.struck_for]
+	if stroke.bow_mask != 0 and place.scene >= 0 and (is_running or by_hand.is_empty() or not live): # En pausa su tiempo no corre, y el de la mano sí
+		for since in _passes_of(stroke, now, place.piece, Bow.length(stroke.bow) + (MusicalStroke.LONGEST_PULSE + PLUCK_LATE) / spb):
+			turns.append([snappedf(place.piece[0] - since, 0.001), since * spb])
+	if not by_hand.is_empty():
+		turns.append(by_hand)
+	stroke.ring(delta, turns, func(start: float) -> PackedFloat32Array:
+			return stroke.struck if start == MusicalStroke.BY_HAND else _notes_of(stroke, place.scene, stroke.bow, stroke.bow_mask, start),
+			place.scene, spb, float(is_running), flows)
+
+
+func _follow_rubbed(placed: Array[MusicalStroke], delta: float, place: Dictionary, now: float, is_running: bool) -> void:
 	var seen: Array[PackedFloat64Array] = [] # Las vueltas de cada uno que aún se ven
 	var oldest := INF
-	for stroke: MusicalStroke in placed:
+	for stroke in placed:
 		seen.append(_passes_of(stroke, now, place.piece, Bow.length(stroke.bow) + Bow.INK_AGES[-1]))
 		if not seen[-1].is_empty():
 			oldest = minf(oldest, now - seen[-1][-1])
@@ -699,12 +746,14 @@ func _follow_bows(delta: float) -> void:
 
 
 ## Las vueltas que ha tocado el motor en los últimos `back` beats, de la más reciente a la más antigua: la que se frotó a mano no
-## cuenta. Igual que `lifted` en Engine::follow_bows().
+## cuenta. Igual que `lifted` en Engine::follow_bows(). Unas gotas apagadas siguen contando: se van apagando con su trazo.
 func _passes_of(stroke: MusicalStroke, now: float, piece: PackedFloat64Array, back: float) -> PackedFloat64Array:
-	if stroke.bow_mask == 0 or stroke.muted:
+	if stroke.bow_mask == 0 or stroke.muted and not stroke.is_plucked:
 		return PackedFloat64Array()
-	var list := Bow.since_start(stroke.bow, piece, back)
-	var by_hand := minf(stroke.bow_up, stroke.bow_down + Bow.cycle(stroke.bow) - Bow.OVERRUN)
+	var list := Bow.since_start(stroke.bow, piece, back, stroke.is_plucked)
+	var by_hand := stroke.bow_down + Bow.cycle(stroke.bow, stroke.is_plucked) - Bow.OVERRUN
+	if not stroke.is_plucked or stroke.bow_up == -INF:
+		by_hand = minf(stroke.bow_up, by_hand)
 	while not list.is_empty() and now - list[-1] < by_hand:
 		list.remove_at(list.size() - 1)
 	return list
@@ -712,7 +761,7 @@ func _passes_of(stroke: MusicalStroke, now: float, piece: PackedFloat64Array, ba
 
 ## Las vueltas que han callado porque ya no cabían (Bow.let_go): el sitio del trazo en `placed` y cuántas hace. `oldest` es cuándo
 ## empezó la primera de las que se ven.
-func _let_go_by_engine(placed: Array, now: float, piece: PackedFloat64Array, oldest: float) -> Dictionary[Vector2i, bool]:
+func _let_go_by_engine(placed: Array[MusicalStroke], now: float, piece: PackedFloat64Array, oldest: float) -> Dictionary[Vector2i, bool]:
 	var silenced: Dictionary[Vector2i, bool] = {}
 	var rubbing := _bow_is_down and drawing != null and not drawing.is_plucked
 	if oldest == INF or placed.size() + int(rubbing) <= Bow.AT_ONCE:
@@ -779,6 +828,7 @@ func _silence(stroke: MusicalStroke) -> void:
 		if pace == MusicalStroke.Pace.LIVE: # Si vuelve, para el motor es nuevo. Una repetición solo lo devuelve yendo hacia atrás
 			stroke.bow_down = INF
 			stroke.bow_up = -INF
+			stroke.struck = PackedFloat32Array()
 	_send_cues()
 
 

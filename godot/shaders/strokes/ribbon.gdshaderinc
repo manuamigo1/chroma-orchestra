@@ -120,9 +120,3 @@ vec2 bend_axis(vec2 rest, inout vec2 tangent, inout float curvature, out float h
 float fit(float half_width, float curvature) {
 	return pow(1.0 + pow(1.1 * half_width * curvature, 4.0), -0.25);
 }
-
-// Lo que se aparta de ser redonda una gota suelta: tres ondas suaves alrededor, distintas en cada una (`turn`).
-float lumps(vec2 d, float turn) {
-	float a = atan(d.y, d.x + 1e-4);
-	return 0.055 * sin(2.0 * a + turn) + 0.045 * sin(3.0 * a + 2.3 * turn) + 0.022 * sin(5.0 * a + 3.7 * turn);
-}
