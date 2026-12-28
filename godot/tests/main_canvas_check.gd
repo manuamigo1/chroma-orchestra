@@ -6547,7 +6547,7 @@ func _wave_piece() -> Dictionary:
 	return _audio.load_scene(FileAccess.get_file_as_string(GreatWave.PIECE))
 
 
-## Lo que tiene que cumplir la tabla de docs/ROADMAP.md, sin pintar nada.
+## Lo que tiene que cumplir la tabla de docs/HISTORY.md, sin pintar nada.
 func _check_wave_gestures() -> void:
 	var notes: Array = _audio.get_scene_notes(_wave_piece().id)
 	var data := func(from: Array) -> Array:

@@ -40,6 +40,9 @@ App interactiva de pintura musical multiplataforma (prototipo en escritorio con 
 - **Audio nativo de Godot:** desactivarlo (driver `Dummy`) para que no compita por el dispositivo ni por la sesión de audio.
 
 ## Convenciones de trabajo con Claude Code
+- **Cuidar el contexto:**
+  - No leer `docs/HISTORY.md` (el detalle de los slices ya hechos) salvo que se pida. Lo vigente está aquí y en `docs/ROADMAP.md`.
+  - Los archivos grandes (`dsp_test.cpp`, `main_canvas_check.gd`, `engine.cpp`, `breath.cpp`, `painting.gd`, `main_canvas.gd`…) no se leen enteros: primero se busca el símbolo o la sección y después se lee solo ese rango.
 - Trabajar siempre por **cortes verticales pequeños**. No generar pantallas, menús ni los 9 instrumentos a la vez si el hito activo no lo pide.
 - Antes de escribir código complejo, proponer un plan breve (máx. 8 líneas) con los archivos que se van a crear/tocar.
 - Cada cambio en `dsp_core/` debe incluir un test ejecutable (o render corto a `.wav` para inspección) antes de integrarlo en Godot.
@@ -287,7 +290,7 @@ Cada instrumento tiene su nivel y lo pintado se puede guardar como música, sin 
 - **No tocar sin pedirlo:** el tope de nivel, la hoja «Equilibrio», lo que se atenúan los trazos callados y el `.wav` exportado están validados con la Wacom.
 
 ## Slice 14b, completado («Línea de tiempo y vídeo»), probado con la Wacom
-La pieza se vuelve a pintar sola, con su música, sobre una tira de papel que se recorre con el lápiz, y se guarda en `.mp4`. Decisiones, en [`docs/ROADMAP.md`](docs/ROADMAP.md).
+La pieza se vuelve a pintar sola, con su música, sobre una tira de papel que se recorre con el lápiz, y se guarda en `.mp4`. Decisiones, en `docs/HISTORY.md`.
 - **Obra (`painting.gd`, `painting.tscn`):** trazos, capas, paisaje, fondo, goma, matices y Deshacer, fuera de `main_canvas.gd`, que se queda con el lápiz, la barra y las escenas. Puede haber dos a la vez: cada una duplica sus materiales.
 - **Su tiempo:** en cada paso, `advance(delta)` y después `show_sound(delta)`. Nada de la obra usa `TIME`, `call_deferred` ni `Tween` por su cuenta: los shaders leen `seconds`, los fundidos avanzan en `animate()` y lo borrado se rehace en `tidy()`. Quien no sea el lienzo pone en `audio` algo que responda como el puente.
 - **Cinta (`tape.gd`):** la obra graba en `tape` cada gesto con sus muestras y sus beats; `main_canvas.gd`, los niveles y las escenas. Deshacer retira la toma por el objeto que dejó en el historial. Un arrastre de Equilibrio es un solo cambio.
