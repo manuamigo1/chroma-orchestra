@@ -12,6 +12,14 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 El 22c está completado. El siguiente, el 22d, es encontrar el tirón al pintar los primeros trazos en la tablet. Lo medido está en «Medido en la Redmi Pad 2 Pro», más abajo.
 
+## Siguiente vuelta (v0.2)
+
+La v0.1 está publicada y probada en la Redmi (29-12-2026). Para el próximo APK:
+
+- **Avisos de licencia dentro de la app:** los de `THIRD_PARTY_NOTICES.md` y los del motor y sus librerías (`Engine.get_license_text()` y `Engine.get_copyright_info()`). El APK de la v0.1 no lleva ninguno. Falta decidir dónde se ven.
+- **Tirón al pintar los primeros trazos en Android:** es el 22d. Falta saber si es el shader o el sonido.
+- **Pantalla negra al arrancar en Android:** 1,3 s entre la medusa que pone el sistema y la de Godot. Medido una vez, en un arranque en frío; sin investigar. El sistema pone además un fondo gris oscuro y Godot, azul noche.
+
 ## Futuro, a discutir
 
 Nada de esto está decidido. Se habla antes de planificarlo.
