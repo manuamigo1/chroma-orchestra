@@ -1,8 +1,7 @@
 extends RefCounted
 ## Lo provisional de la prueba en la tablet (Slice 22a), hasta que la interfaz se adapte de verdad. En el PC se imita con
-## `-- --tablet`, y el medidor se enseña con `-- --diagnostico`.
+## `-- --tablet`. El medidor arranca apagado; con `-- --diagnostico`, a la vista.
 
-const DIAGNOSTICS_FEATURE := "diagnostico" # La pone el APK de pruebas (tools/export_apk.py)
 const SCENES := "res://escenas_privadas" # Solo están dentro de ese APK, nunca en el repositorio
 const BASE := Vector2i(1152, 648) # La ventana para la que está hecha la barra
 
@@ -12,7 +11,7 @@ static func is_here() -> bool:
 
 
 static func wants_diagnostics() -> bool:
-	return OS.has_feature(DIAGNOSTICS_FEATURE) or "--diagnostico" in OS.get_cmdline_user_args()
+	return "--diagnostico" in OS.get_cmdline_user_args()
 
 
 ## Todo crece hasta que la barra cabe justa: en una pantalla tan densa, los botones medirían 4 mm. Antes de que nada

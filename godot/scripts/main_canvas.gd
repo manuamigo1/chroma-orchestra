@@ -81,6 +81,7 @@ var _shade := Shades.WATER
 var _fold := 1 # Copias de cada trazo nuevo (mirror.gd)
 var _muted := false
 var _playing := true
+var _meter: Diagnostics # Solo existe mientras se ve
 var _waiting := false # La música no ha empezado: espera a Play o al primer trazo
 var _woken_by: MusicalStroke # El trazo en curso que la ha puesto en marcha
 var _sound_on_touch := true
@@ -232,12 +233,24 @@ func _ready() -> void:
 				_notebook.renew(path))
 	if show_welcome:
 		_notebook.look_in(works_folder, _biomes)
+	_toolbar.meter_asked.connect(toggle_meter)
 	if Tablet.wants_diagnostics():
-		var diagnostics := Diagnostics.new()
-		diagnostics.setup(_painting, _audio, _stylus, func() -> bool: return not _welcome.is_waiting() and not _replay.is_open, func() -> void:
-				if not _playing:
-					toggle_playing())
-		add_child(diagnostics)
+		toggle_meter()
+
+
+## Pone o quita el medidor (diagnostics.gd). Quitado, no existe: no mide ni cuesta nada.
+func toggle_meter() -> void:
+	if _meter != null:
+		if _meter.is_busy():
+			return
+		_meter.close()
+		_meter = null
+		return
+	_meter = Diagnostics.new()
+	_meter.setup(_painting, _audio, _stylus, func() -> bool: return not _welcome.is_waiting() and not _replay.is_open, func() -> void:
+			if not _playing:
+				toggle_playing())
+	add_child(_meter)
 
 
 func _process(delta: float) -> void:
@@ -547,6 +560,9 @@ static func _file_word(title: String) -> String:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event.is_echo():
+		return
+	if event.keycode == KEY_F3 and event.pressed:
+		toggle_meter()
 		return
 	if _replay.is_open:
 		if event.pressed and event.keycode == KEY_ESCAPE:

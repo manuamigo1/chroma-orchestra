@@ -40,10 +40,8 @@ func _run() -> void:
 	_check(Rect2(Vector2.ZERO, seen).encloses(bar), "La barra cabe entera (%.0f de %.0f)" % [bar.size.x, seen.x])
 	_app._set_land(false)
 
-	var meter: Diagnostics
-	for child in _app.get_children():
-		if child is Diagnostics:
-			meter = child
+	await _check_hidden()
+	var meter: Diagnostics = _app._meter
 	_check(meter != null, "El medidor esta puesto")
 	var canvas_before: Vector2 = painting.canvas
 	await _check_finger(meter)
@@ -80,6 +78,49 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_tablet.cfg"))
 	print("\n%s (%d fallos)" % ["TODO CORRECTO" if _failures == 0 else "HAY FALLOS", _failures])
 	quit(1 if _failures > 0 else 0)
+
+
+## El medidor arranca apagado, sale y se va con F3 o manteniendo pulsado el contador, y no deja nada cambiado. Acaba puesto.
+func _check_hidden() -> void:
+	var asked := "--diagnostico" in OS.get_cmdline_user_args()
+	_check((_app._meter != null) == asked, "El medidor solo sale al arrancar si se pide")
+	if asked:
+		_app.toggle_meter()
+	await _seconds(0.2)
+	_check(_meters() == 0, "Quitado, no queda nada de el")
+	var counter: Control = _app._toolbar._count_label
+	var at: Vector2 = counter.get_global_rect().get_center()
+	await _hold(at, 0.3)
+	_check(_meters() == 0, "  un toque corto en el contador no lo saca")
+	await _hold(at, 1.8)
+	_check(_meters() == 1, "  y mantenerlo pulsado, si")
+	_app._meter._next_sharpness()
+	_app._stylus.finger_by_speed = false
+	for wanted in 2:
+		var key := InputEventKey.new()
+		key.keycode = KEY_F3
+		key.pressed = true
+		root.push_input(key)
+		await _seconds(0.2)
+		_check(_meters() == wanted, "  F3 lo %s" % ("saca" if wanted else "quita"))
+		if wanted == 0:
+			_check(_app._painting.background.pixel_ratio == 1.0 and _app._stylus.finger_by_speed, "  y deja la nitidez y el dedo como estaban")
+	_check(_app._painting.strokes.is_empty(), "  sin pintar nada en el lienzo")
+
+
+func _meters() -> int:
+	return _app.get_children().filter(func(child: Node) -> bool: return child is Diagnostics).size()
+
+
+func _hold(at: Vector2, time: float) -> void:
+	for down in [true, false]:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = down
+		press.position = at
+		press.global_position = at
+		root.push_input(press, true)
+		await _seconds(time if down else 0.1)
 
 
 ## Lo que manda el dedo sale tal cual, y con «velocidad», la app usa otra cosa.

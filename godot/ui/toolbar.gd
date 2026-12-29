@@ -24,6 +24,7 @@ signal sound_pressed
 signal balance_pressed
 signal scenes_pressed
 signal touch_start_toggled(enabled: bool)
+signal meter_asked ## Se ha mantenido pulsado el contador: es el gesto del medidor (diagnostics.gd)
 
 enum Mode { PAINT, DEFORM, ERASE }
 
@@ -65,6 +66,7 @@ const MIRROR_HINTS: Array[String] = ["lo que pintes se queda como lo pintas", "l
 const DROP_SIZES: Array[float] = [21.0, 30.0, 36.0] # px de la gota, según la punta cargada
 const CREATURE_ZOOM := 0.72
 
+const METER_HOLD := 1.5 # s
 const RECOLOR_TIME := 0.5
 
 @onready var _instrument_label: Label = %InstrumentLabel
@@ -99,6 +101,7 @@ var _brush := 0
 var _touches: Array[Brushes.Touch] = [Brushes.Touch.LOOP, Brushes.Touch.LOOP, Brushes.Touch.LOOP, Brushes.Touch.LOOP] # El de cada herramienta
 var _pigments: Array[int] = Brushes.HOME_PIGMENT.duplicate() # El de cada herramienta
 var _alert: Tween
+var _hold: Tween # Lo que falta para pedir el medidor
 var _recolor: Tween
 var _awaiting := false
 var _creature: SceneCard # La del bioma que suena: es el botón de la tira
@@ -136,6 +139,7 @@ func _ready() -> void:
 	%TouchButton.toggled.connect(func(on: bool) -> void:
 			_explain_touch(on)
 			touch_start_toggled.emit(on))
+	_count_label.gui_input.connect(_on_count_input)
 	_explain(_paper_button, "Fondo", "cambia de papel o de cielo; la música sigue igual")
 	_explain(_balance_button, "Equilibrio", "da más o menos voz a cada instrumento, o guarda tu música")
 	_explain(_replay_button, "Volver a ver", "tu pieza se pinta sola, con su música; ahí se guarda en vídeo")
@@ -149,6 +153,17 @@ func _ready() -> void:
 	show_mirror(1)
 	show_muted(false)
 	_wear()
+
+
+func _on_count_input(event: InputEvent) -> void:
+	if event is not InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: # El dedo llega también como ratón
+		return
+	if _hold != null:
+		_hold.kill()
+	if event.pressed:
+		_hold = create_tween()
+		_hold.tween_interval(METER_HOLD)
+		_hold.tween_callback(meter_asked.emit)
 
 
 ## Llena un grupo de botones en el que solo se elige uno.

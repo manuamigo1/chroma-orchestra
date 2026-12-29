@@ -1,6 +1,6 @@
 extends CanvasLayer
-## Medidor discreto para la prueba en la tablet: fotogramas, CPU, GPU, audio y dedo. Cada dos segundos lo enseña arriba a la
-## izquierda y lo escribe en el registro (`adb logcat -s godot`), en una línea que empieza por MEDIDA; cada toque, en otra que
+## Medidor para desarrollar, apagado de serie: sale y se va con F3 o manteniendo pulsado el contador de trazos de la barra.
+## Fotogramas, CPU, GPU, audio y dedo: cada dos segundos lo enseña arriba a la izquierda y lo escribe en el registro (`adb logcat -s godot`), en una línea que empieza por MEDIDA; cada toque, en otra que
 ## empieza por TOQUE. Con sus botones se carga el lienzo, para no pintar 128 trazos a mano, y se cambian la resolución de las hojas,
 ## el búfer de audio y de dónde sale la presión del dedo. «Perfil» mide por separado cada parte del papel (profile.gd) y enseña
 ## el resultado. Solo mira: sin él, todo es igual.
@@ -140,6 +140,22 @@ func _ready() -> void:
 	_last = Time.get_ticks_usec()
 	print("MEDIDA inicio: ", OS.get_model_name(), ", ", OS.get_name(), " ", OS.get_version(), ", ", RenderingServer.get_video_adapter_name(),
 			", pantalla ", DisplayServer.screen_get_size(), " a ", DisplayServer.screen_get_refresh_rate(), " Hz, ", DisplayServer.screen_get_dpi(), " ppp")
+
+
+## Mientras corre el perfil no se puede quitar.
+func is_busy() -> bool:
+	return _profile.is_running
+
+
+## Se va y deja todo como estaba de serie.
+func close() -> void:
+	_audio.set_metering(false)
+	_audio.set_buffer_tuning(true)
+	_stylus.finger_by_speed = true
+	_painting.background.pixel_ratio = 1.0
+	for stage in _stages():
+		RenderingServer.viewport_set_measure_render_time(stage, false)
+	queue_free()
 
 
 func _input(event: InputEvent) -> void:
