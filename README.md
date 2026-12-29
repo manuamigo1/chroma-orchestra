@@ -4,7 +4,7 @@ Pintar es tocar. Una app en la que cada trazo es una voz de una pequeña orquest
 
 Está hecha con Godot 4.8 y un motor de audio propio en C++20 que sintetiza todos los instrumentos en tiempo real, sin reproducir muestras grabadas. Funciona en Windows, con tableta gráfica o ratón, y como prototipo en una tablet Android.
 
-<!-- VIDEO_DEMO -->
+<https://github.com/user-attachments/assets/1b85ef91-17b5-46b5-be8c-fd7a244c0821>
 
 <!-- DESCARGA: cambiar esta línea cuando haya una versión publicada en Releases -->
 **Descarga:** aún no hay versión pública · **[Compilar desde el código](#compilar-y-ejecutar)** · **[Tests](#tests)** · **[Estado y límites](#estado-y-límites)**
