@@ -11,6 +11,9 @@ float combed() {
 	float reach = room_of(30.0, 60.0) * m * mix(0.42, 1.0, smoothstep(-0.9, 0.7, lee)); // Más largo por donde se va
 	float d = apart + 0.22 * wide + 3.0 - 0.9 * swell * activity;
 	float r = clamp(d / max(reach + 0.22 * wide, 1.0), 0.0, 1.0);
+	if (m <= 0.03 || r >= 1.0 || d - 0.22 * wide <= -0.35 * wide - 5.0) { // Ni donde no hay Brisa, ni más allá de los mechones, ni bajo el trazo
+		return 0.0;
+	}
 	vec2 q = vec2(dot(place, WIND), dot(place, vec2(-WIND.y, WIND.x))); // Peinado siempre en la dirección del viento
 	q.y += 9.0 * (noise(place * 0.012 + s) - 0.5);
 	float broad = noise(vec2(q.x * 0.013 + s, q.y * 0.085));

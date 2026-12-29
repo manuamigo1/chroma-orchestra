@@ -2,6 +2,7 @@ shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 // El fondo de día, en cada fotograma: leer lo ya pintado, moverlo un poco y poner encima el grano, que
 // está quieto. No calcula ningún ruido nuevo.
+#define STILL 0 // 1, la hoja quieta: ni transición ni forma en curso, que es casi siempre (canvas_background.gd)
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/reveal.gdshaderinc"
 
@@ -11,6 +12,7 @@ uniform sampler2D land_before : filter_linear, repeat_disable; // Paisaje pintad
 uniform sampler2D land_after : filter_linear, repeat_disable;
 uniform sampler2D land_live : filter_linear, repeat_disable; // La forma que se está dibujando
 uniform float live = 0.0;
+uniform float has_land = 1.0; // Con la hoja quieta, si hay paisaje pintado
 uniform sampler2D clouds : filter_linear, repeat_enable;
 uniform vec3 air_before = vec3(0.0); // Vaivén en px, velo de luz y nubes
 uniform vec3 air_after = vec3(0.0);
@@ -51,6 +53,12 @@ void fragment() {
 	vec2 px = UV * size;
 	vec2 sway = (vec2(noise(px * 0.0042 + vec2(clock * 0.17, 0.0)), noise(px * 0.0042 + vec2(40.0, clock * 0.14))) - 0.5) * 2.0 / size;
 	vec2 lean = UV + sway * 1.6; // El paisaje pintado también respira
+#if STILL == 1
+	vec3 c = world(after, air_after, veil_after, UV, px, sway);
+	if (has_land > 0.5) {
+		c = over(c, texture(land_after, lean));
+	}
+#else
 	float f = shown < 0.5 ? 0.0 : (shown > 1.5 ? 1.0 : front(UV));
 	vec3 c = vec3(0.0);
 	if (f > 0.0) {
@@ -62,6 +70,7 @@ void fragment() {
 	if (f < 1.0) {
 		c = mix(over(world(before, air_before, veil_before, UV, px, sway), texture(land_before, lean)), c, f);
 	}
+#endif
 	c *= mix(vec3(1.0), AFTERNOON, hour * mix(0.65, 1.0, UV.x)); // Entra por un lado
 	c *= 1.0 + 0.055 * (0.5 * tooth(px) + 0.5 * tooth(px * 1.9) - 0.55);
 	COLOR = vec4(to_linear(clamp(c, 0.0, 1.0)), 1.0);

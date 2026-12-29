@@ -2,11 +2,13 @@ extends CanvasLayer
 ## Medidor discreto para la prueba en la tablet: fotogramas, CPU, GPU, audio y dedo. Cada dos segundos lo enseña arriba a la
 ## izquierda y lo escribe en el registro (`adb logcat -s godot`), en una línea que empieza por MEDIDA; cada toque, en otra que
 ## empieza por TOQUE. Con sus botones se carga el lienzo, para no pintar 128 trazos a mano, y se cambian la resolución de las hojas,
-## el búfer de audio y de dónde sale la presión del dedo. Solo mira: sin él, todo es igual.
+## el búfer de audio y de dónde sale la presión del dedo. «Perfil» mide por separado cada parte del papel (profile.gd) y enseña
+## el resultado. Solo mira: sin él, todo es igual.
 
 const Painting := preload("res://scripts/painting.gd")
 const Brushes := preload("res://scripts/brushes.gd")
 const StylusInput := preload("res://scripts/stylus_input.gd")
+const Profile := preload("res://scripts/profile.gd")
 
 const EVERY := 2.0 # s entre dos lecturas
 const LOAD := 32 # Trazos que pone cada toque
@@ -63,6 +65,9 @@ var _buffer := Button.new()
 var _is_tuned := true
 var _to_paint := 0
 var _few_to_paint := 0
+var _profile := Profile.new()
+var _result := PanelContainer.new() # Lo que ha dado el perfil, hasta que se cierra
+var _result_text := Label.new()
 
 
 func setup(painting: Painting, audio: Node, stylus: StylusInput, ready_to_paint: Callable, start_music: Callable) -> void:
@@ -109,11 +114,21 @@ func _ready() -> void:
 			_audio.set_buffer_tuning(_is_tuned)
 			_show_choices())
 	_buffer.visible = false # Hasta saber que esta salida se puede ajustar
-	for button: Button in [few, fill, _sharpen, _by_speed, _buffer]:
+	var profile := Button.new()
+	profile.text = "Perfil"
+	profile.pressed.connect(func() -> void:
+			_label.text = "Perfil: unos 5 minutos. No toques la pantalla; al acabar sale aquí el resultado."
+			await get_tree().create_timer(2.0).timeout # Para poder leerlo: mientras mide, no se ve nada de esto
+			_profile.run())
+	for button: Button in [few, fill, _sharpen, _by_speed, _buffer, profile]:
 		button.custom_minimum_size = Vector2(96, 36)
 		button.focus_mode = Control.FOCUS_NONE
 		button.modulate.a = 0.9
 		_buttons.add_child(button)
+	_profile.setup(get_parent(), self, _painting)
+	_profile.finished.connect(_show_result)
+	add_child(_profile)
+	_build_result(back)
 	_show_sharpness()
 	_show_choices()
 	for stage in _stages():
@@ -222,6 +237,40 @@ func _tell_buffer(sound: Dictionary) -> String:
 func _show_choices() -> void:
 	_by_speed.text = "Dedo: velocidad" if _stylus.finger_by_speed else "Dedo: como llega"
 	_buffer.text = "Búfer: ajustado" if _is_tuned else "Búfer: sistema"
+
+
+# --- El perfil --------------------------------------------------------------------
+
+
+func _build_result(back: StyleBox) -> void:
+	_result.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, roundi(MARGIN))
+	var dark: StyleBoxFlat = back.duplicate()
+	dark.bg_color.a = 0.9
+	_result.add_theme_stylebox_override("panel", dark)
+	_result.visible = false
+	add_child(_result)
+	var column := VBoxContainer.new()
+	_result.add_child(column)
+	var close := Button.new()
+	close.text = "Cerrar"
+	close.custom_minimum_size = Vector2(96, 36)
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func() -> void: _result.visible = false)
+	column.add_child(close)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(scroll)
+	var even := SystemFont.new() # Todas las letras igual de anchas: son columnas
+	even.font_names = PackedStringArray(["Consolas", "monospace"])
+	_result_text.add_theme_font_override("font", even)
+	_result_text.add_theme_font_size_override("font_size", 11)
+	_result_text.mouse_filter = Control.MOUSE_FILTER_PASS
+	scroll.add_child(_result_text)
+
+
+func _show_result() -> void:
+	_result_text.text = "\n".join(_profile.report)
+	_result.visible = true
 
 
 # --- Cargar el lienzo -------------------------------------------------------------

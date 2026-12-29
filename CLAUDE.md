@@ -652,7 +652,20 @@ Prueba corta, no el hito móvil. La app arranca y suena; la GPU no llega con el 
 - **Medidor:** dice de cada toque el `device`, la presión y cuántos valores distintos, y la que usa la app (TOQUE en el registro); del audio, el búfer, la ráfaga, la vía rápida y MMAP. Botones: «+5 normales», «Dedo» y «Búfer».
 - **Tests:** `test_buffer_tuner()` en `audio_device_test`, `fondos` y `trazos` del lienzo y `tablet_check.gd`.
 
+## Slice 22c, completado («Papel ligero»), medido en la Redmi
+Solo Godot. El dibujo no cambia, y `FORMAT`, `DRAWING_VERSION` y `kSoundVersion` tampoco. Las medidas, en `docs/ROADMAP.md`.
+- **En la Redmi:** en papel, 60 fps con 15 trazos y 57-58 con 20 (60 sin el medidor); al empezar, 50 y 30. Con 128 trazos sigue sin llegar: 87 ms de GPU.
+- **Un shader por material (`MEDIUM` en `ink.gdshaderinc`):** `shader_variants.gd` cambia el número de su `#define` y `stroke_paints.gd` crea el material la primera vez que hace falta. Lo que cambia para todos se dice con `paints.tell()`, nunca material a material. Si algo cambia el `medium` de un trazo, tiene que darle también su material (`paints.ink()`).
+- **Lo vacío no se calcula, con el mismo resultado.** No poner condiciones delante de `hash()` ni cambiar el orden de sus cuentas: con el redondeo cambian de forma las gotas ya pintadas.
+- **Por vértice:** lo que es igual en todo el trazo (`same`, `tint`, `ghost_strength`) y las pasadas del Lápiz (`path_*`, `worn_*`).
+- **Hoja de día (`_choose_day_sheet()` en `canvas_background.gd`):** variante `STILL` si no hay transición ni forma de paisaje en curso.
+- **Eco:** los tramos que no lo llevan no se pintan (`_with_echo()` en `stroke_shades.gd`). `NO_ECHO` se repite en los dos shaders.
+- **60 fps fijos solo en Android (`project.godot`):** `run/max_fps.android` y `swappy_mode` a 0. Sin ellos, la tablet se atascaba a 30 fps.
+- **Botón «Perfil» del medidor (`profile.gd`):** unos 4 minutos sin tocar la pantalla, en un lienzo nuevo que no se guarda. El resultado sale en pantalla y en `adb logcat -s godot`, con la palabra PERFIL. Con la tablet bloqueada, nada de lo medido vale.
+- **Imagen en el PC, antes y ahora:** en los bordes del Lápiz, 8 niveles de 255 como mucho en unos 250 píxeles; en lo demás, 1.
+- **Tests:** `profile_check.gd`, con ventana. En `seda` y `soplo`, con ventana, la comprobación de que la vuelta cambia por donde pasa y no por delante falla a ratos; la de `seda` ya fallaba antes.
+
 ## Próximos slices
-Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. El siguiente es el 22c: perfilar el papel en la tablet, midiendo por separado fondo, tinta y matices, antes de decidir qué aligerar.
+Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. El siguiente es el 22d: encontrar el tirón de medio segundo al pintar los primeros trazos en la tablet, que puede ser el shader o el sonido.
 - **A discutir, sin decidir:** dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

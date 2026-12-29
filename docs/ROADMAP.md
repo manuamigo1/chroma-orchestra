@@ -10,7 +10,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-El 22b está completado; el siguiente es el 22c, perfilar el papel. Los dos están en «Medido en la Redmi Pad 2 Pro», más abajo.
+El 22c está completado. El siguiente, el 22d, es encontrar el tirón al pintar los primeros trazos en la tablet. Lo medido está en «Medido en la Redmi Pad 2 Pro», más abajo.
 
 ## Futuro, a discutir
 
@@ -87,17 +87,52 @@ Carga artificial de `diagnostics.gd`: 128 trazos muy apilados, 32 con los tres m
 
 5. **Dedo, decidido:** su presión sale de la velocidad (`finger_by_speed`), puesta de serie. En las gotas sueltas la fuerza se decide en los primeros 20 ms, así que con el dedo suenan todas casi igual de fuertes.
 
-### Slice 22c, siguiente: perfilar el papel por separado
+### Slice 22c, completado y medido en la Redmi (29-12-2026)
 
-Primero medir y después elegir qué aligerar. No cambia el dibujo ni la regla «nunca bitmaps».
-1. **Medidor:** un botón que quite por separado el fondo, la tinta y los matices, solo en el APK de pruebas.
-2. **Medir en la Redmi, a nitidez 1:** la hoja vacía, 5 y 20 trazos sin matices y los mismos con matices, quitando una parte cada vez. En orden A-B-A y varios segundos cada una, porque la GPU cambia de velocidad; si `adb` deja leerla, anotar también su frecuencia.
-3. **Aclarar los 161 ms con 128 trazos:** repetirlos en papel y de noche, por separado.
-4. **Elegir con los datos.** Sospechosos, sin demostrar: `canvas_day.gdshader`, a la resolución de la pantalla en cada fotograma, y las pasadas de los matices.
-- **Meta:** 60 fps en papel con 20 trazos, es decir, menos de 16,7 ms de GPU con margen, y la imagen que se decida conservar comprobada con el grupo `fondos` y `papel`.
+Papel más ligero sin cambiar el dibujo ni la regla «nunca bitmaps». Todo, a 2560 x 1600.
+
+**En uso real:** Colinas, con la barra y uno de cada cinco trazos con los tres matices. Una pasada de cada versión, de unos 3 minutos.
+
+| trazos | al empezar | shaders recortados | y 60 fps fijos | y Eco aligerado |
+|---|---|---|---|---|
+| 0 | 60 | 60, y luego 31 | 60 | 60 |
+| 5 | 28-40 | 60 | 60 | 60 |
+| 10 | 30-49 | 50-56 | 60 | 58-60 |
+| 15 | 50 | 29-43 | 56-60 | 60 |
+| 20 | 30 | 50 | 54-55 | 57-58 (60 sin el medidor) |
+
+**Por partes:** ms de GPU a tope, con «Perfil».
+
+| | al empezar | ahora |
+|---|---|---|
+| Papel vacío | 4,2 | 2,8 |
+| Colinas vacío | 5,4 | 3,7 |
+| Barra de la app | 1,5 | 1,4 |
+| 20 trazos sin matices, lo que añaden | 7,6 | 3,1 |
+| 20 con Agua, lo que añade | 4,8 | 5,7 |
+| 20 con Brisa, lo que añade | 5,2 | 5,5 |
+| 20 con Eco, lo que añade | 17,2 | 10,7 |
+| 20 con los tres, lo que añaden | 26,1 | 17,8 |
+| 20, con los tres matices en 4 y la hoja | 18,3 | 11,4 |
+| 128 sin matices | 46 | 25 |
+| 128, con matices en 1 de cada 4 | 148 | 87 |
+| 128 de noche, nitidez 1 / 1,5 | 27 / 57 | 27 / 57 |
+
+- **Lo caro de la tinta era el shader, no los píxeles:** `dry.gdshader` llevaba siete materiales juntos. Una GPU móvil paga también lo que no usa.
+- **El Eco es la cinta entera pintada tres veces:** lo que se ahorra en un material se ahorra cuatro.
+- **Atasco a 30 fps:** tras un rato por debajo de 60, la pantalla bajaba a 50 o 30 Hz y ya no volvía, ni con el lienzo vacío. Con 60 fps fijos y `swappy_mode` a 0 no ha vuelto a pasar. Se probaron juntos: no se sabe cuál lo arregla.
+- **La «Nitidez» no cambia nada en papel.** La ventana entera a 1,5 bajaría de 11,4 a 6,6 ms, y a 1, a 3,8.
+- **Guardar los trazos ya pintados** costaría 2,4 ms fijos por leer la imagen: solo compensa en lienzos cargados.
+- **Cómo se mide:** Android no deja quitar la sincronía ni leer la velocidad de la GPU. Por eso el perfil la mantiene a tope con un patrón fijo y vale la columna de la GPU, no la del fotograma. En uso real, al revés: valen los fps, no los ms.
+- **Probado y descartado:** `discard` en lo vacío (0,1 ms) y saltarse las gotas lejanas (0,6 ms de Eco), que cambia la forma de las ya pintadas.
+
+**Queda abierto:**
+- **Tirón al pintar los primeros trazos**, de medio segundo si son cinco de golpe y de 0,15 a 0,2 en los siguientes. Es lo primero que hay que mirar: falta saber si es compilar el shader o preparar el sonido.
+- Con 20 trazos se pierde algún fotograma suelto. El Agua y la Brisa van en una rejilla que llega a 64 px alrededor del trazo, mucho más de lo que pintan: se podría recortar.
+- La pantalla se queda a 120 Hz: falta medir el calor y la batería en una sesión larga.
 
 **Después, sin decidir:**
-- Si el 22c no basta: pintar los trazos a menos resolución que la pantalla, o guardar ya dibujados los que están secos. Lo segundo roza la regla «nunca bitmaps».
+- Para lienzos muy cargados: pintar los trazos a menos resolución que la pantalla, o guardar ya dibujados los que están secos. Lo segundo roza la regla «nunca bitmaps».
 - Ver por qué el audio pasa de 17 a 71 %.
 
 - **Vídeo:** `AVAssetWriter` en iOS, y `AMediaCodec` con `AMediaMuxer` (NDK) en Android, detrás de `VideoWriter`. Está decidido.

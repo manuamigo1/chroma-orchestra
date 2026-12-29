@@ -4,10 +4,21 @@
 // Todo el grano se lee en coordenadas de la cinta (longitud recorrida y distancia al eje): está pegado al
 // trazo, no cambia con el tiempo y viaja con él si el lápiz lo empuja. Debajo del grano queda siempre una
 // película continua, así que la línea no se corta. La música nunca quita tinta: solo la templa.
+//
+// Cada material tiene su propio shader, sin los demás dentro: una GPU móvil paga también lo que no usa. Quien lo incluye define
+// antes MEDIUM, su número (instance uniform medium), y stroke_paints.gd saca de ahí los otros. Lo que va a salir vacío se deja sin
+// calcular, y el dibujo es el mismo: no cambiar el orden de las cuentas de hash() ni poner una condición delante, que con el redondeo
+// mueve las gotas. Lo que incluye GRAIN_ASIDE son los px que se corre el grano.
 #include "res://shaders/strokes/ribbon.gdshaderinc"
 #include "res://shaders/strokes/drops.gdshaderinc"
 
 uniform float swell = 0.0; // Onda suave que da una vuelta por beat, en [0, 1]
+#ifdef ECHOED
+uniform float turn = 0.0; // La vuelta de `swell`, en [0, 1)
+
+instance uniform float ghost = 1.0; // Cuál de las tres repeticiones
+varying flat float ghost_strength; // La fuerza que le queda
+#endif
 uniform float softness = 0.5; // Borde de la acuarela en este bioma (Biome.matter.x)
 
 instance uniform vec3 pigment : source_color = vec3(0.17, 0.30, 0.44);
@@ -21,6 +32,16 @@ varying vec2 brink; // Lo que falta, en px, para la costura con el otro brazo de
 varying float load; // Cuánta tinta deja la presión, en [0, 1]
 varying float fullness; // En un soplo, 0 en la punta de la cinta y 1 donde ya tiene todo su ancho
 varying vec2 spot; // Y px desde su centro: las repeticiones del Eco cambian el grano, no su sitio
+// Lo que es igual en todo el trazo, leído una sola vez por vértice: en una GPU móvil, cada lectura por píxel cuesta.
+varying flat vec4 same; // seed, activity, spark y brightness
+varying flat vec3 tint; // tempered()
+#if MEDIUM == 3
+// Las seis pasadas del lápiz: por dónde va cada una y cuánto se ve. Cambian despacio a lo largo del trazo: basta con saberlo en cada vértice.
+varying vec3 path_a;
+varying vec3 path_b;
+varying vec2 worn_a; // De la segunda en adelante: la primera se ve siempre
+varying vec3 worn_b;
+#endif
 varying float echoed; // Cuánto Eco lleva pintado; solo lo leen sus repeticiones (echo.gdshaderinc)
 
 const float FAR = 1024.0; // Como en musical_stroke.gd, igual que SEAM
@@ -33,7 +54,27 @@ float pad_of(int kind) { // INK_PAD de musical_stroke.gd: px de aire alrededor, 
 	return kind == 2 || kind == 4 ? 15.0 : (kind == 0 ? 7.0 : 6.0);
 }
 
+// Lo que suena, en la tinta: un poco más cálida y saturada. Nunca más pálida.
+vec3 tempered() {
+	float grey = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
+	vec3 vivid = clamp(mix(vec3(grey), pigment, 1.22) * vec3(1.10, 1.02, 0.94), 0.004, 1.0);
+	return mix(max(pigment, vec3(0.004)), vivid, activity * (0.85 + 0.15 * swell));
+}
+
 void vertex() {
+	same = vec4(seed, activity, spark, brightness);
+	tint = tempered();
+#ifdef ECHOED
+	ghost_strength = (ghost < 1.5 ? 0.44 : (ghost < 2.5 ? 0.24 : 0.13)) * (1.0 + 0.16 * activity * pow(max(cos(TAU * (turn - ghost * 0.19)), 0.0), 6.0));
+#endif
+#if MEDIUM == 3
+	float along = UV.x + GRAIN_ASIDE;
+	float own = seed * 13.0;
+	path_a = vec3(noise(vec2(along * 0.0085, own)), noise(vec2(along * 0.0085 + 9.0, own)), noise(vec2(along * 0.0085 + 18.0, own)));
+	path_b = vec3(noise(vec2(along * 0.0085 + 27.0, own)), noise(vec2(along * 0.0085 + 36.0, own)), noise(vec2(along * 0.0085 + 45.0, own)));
+	worn_a = vec2(noise(vec2(along * 0.0065 + 5.0, own + 1.0)), noise(vec2(along * 0.0065 + 10.0, own + 2.0)));
+	worn_b = vec3(noise(vec2(along * 0.0065 + 15.0, own + 3.0)), noise(vec2(along * 0.0065 + 20.0, own + 4.0)), noise(vec2(along * 0.0065 + 25.0, own + 5.0)));
+#endif
 	bead = 0.0;
 	facing = vec4(0.0);
 	pulse = vec4(0.0);
@@ -122,16 +163,27 @@ vec2 loose_drop(vec2 d, float t, float b) {
 vec2 dab(float u, float yy, float gap, float radius, float shift, float salt) {
 	float cell = floor(u / gap);
 	vec2 best = vec2(0.0);
+	float furthest = 1.38 * radius + 0.7; // Desde su centro, lo más lejos que llega una gota con su borde irregular
+	if (0.80 * (abs(yy) - 0.5 * hw * shift) > furthest) {
+		return best;
+	}
 	for (float i = -1.0; i <= 1.0; i++) {
 		float k = cell + i;
 		float h = hash(vec2(k, salt));
 		float a = hash(vec2(k, salt + 5.0)) * TAU;
 		vec2 d = vec2(u - (k + 0.5 + 0.35 * (hash(vec2(k, salt + 2.0)) - 0.5)) * gap,
 				yy - (hash(vec2(k, salt + 3.0)) - 0.5) * hw * shift);
+		float r = radius * (0.55 + 0.65 * h);
+		if (0.80 * length(d) > 1.15 * r + 0.7) { // Lo mismo, con su propio tamaño
+			continue;
+		}
 		d = mat2(vec2(cos(a), -sin(a)), vec2(sin(a), cos(a))) * d;
 		d.x *= 0.80;
-		float r = radius * (0.55 + 0.65 * h);
-		float q = length(d) + (noise(d * 0.35 + k) - 0.5) * r * 0.30;
+		float q = length(d);
+		if (q > 1.15 * r + 0.7) {
+			continue;
+		}
+		q += (noise(d * 0.35 + k) - 0.5) * r * 0.30;
 		float inside = smoothstep(r + 0.7, r - 0.7, q);
 		best = max(best, vec2(inside, smoothstep(r * 0.55, r * 0.95, q) * inside));
 	}
@@ -146,7 +198,7 @@ float wetness(float u, float yy) {
 	float ahead = u - trail.x;
 	float drop = 5.0 + 0.7 * hw;
 	float tip = exp(-(ahead * ahead + 0.5 * yy * yy) / (drop * drop)) * passing.x * passing.z;
-	return clamp(left_behind(u + 7.0 * (noise(vec2(yy * 0.13, seed * 13.0 + u * 0.02)) - 0.5), yy, hw, INK_AGES) * mix(0.55, 1.0, load) + tip, 0.0, 1.0);
+	return clamp(left_behind(u + 7.0 * (noise(vec2(yy * 0.13, same.x * 13.0 + u * 0.02)) - 0.5), yy, hw, INK_AGES) * mix(0.55, 1.0, load) + tip, 0.0, 1.0);
 }
 
 // Lo que cede cada brazo de una vuelta en la costura.
@@ -158,14 +210,24 @@ float seam() {
 vec2 material(int kind, float u, float yy, float wet) {
 	float w = max(hw, 0.5);
 	float v = yy / w;
-	float s = seed * 13.0;
+	float s = same.x * 13.0;
 	float thin = min(1.0, w / 7.0);
-	vec2 px = vec2(u, yy) + seed * vec2(977.0, 331.0) + bead * vec2(613.0, 271.0);
-	float t = kind == 0 || kind == 3 || kind == 5 ? 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0) : tooth(px);
-	float b = blot(px);
+	vec2 px = vec2(u, yy) + same.x * vec2(977.0, 331.0) + bead * vec2(613.0, 271.0);
 	float side = sign(yy);
 	float slow = (noise(vec2(u * 0.022 + s, side * 3.0 + 8.0)) - 0.5) * thin;
 	float quick = (noise(vec2(u * 0.11 + s, side * 7.0 + 8.0)) - 0.5) * thin;
+	if (kind == 0 && abs(v) + slow * 0.20 + quick * 0.28 >= 1.12) { // Fuera del cuerpo solo queda su sombra
+		return vec2(clamp(0.16 * exp(-1.5 * v * v) * load * (0.4 + blot(px)), 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam(), 1.12);
+	}
+	if (kind == 1) {
+		float out_at = (abs(v + 0.18 * thin * (noise(vec2(u * 0.012, s)) - 0.5))
+				+ (slow * mix(0.22, 0.38, softness) + quick * 0.13) * smoothstep(1.0, 0.45, pivot)) * (1.0 - 0.5 * smoothstep(0.55, 0.95, gather));
+		if (out_at >= 1.0 + 0.4 * mix(1.4 / w, 0.26, softness * 0.55 + 0.35 * fresh)) {
+			return vec2(0.0, 1.12);
+		}
+	}
+	float t = kind == 0 || kind == 5 ? 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0) : tooth(px);
+	float b = blot(px);
 	float a = 0.0;
 	float rich = 1.0;
 	if (kind == 0) { // Carboncillo: película tenue y, encima, el diente del papel
@@ -200,22 +262,6 @@ vec2 material(int kind, float u, float yy, float wet) {
 		a = max(a, smoothstep(1.25, 0.35, abs(yy - off)) * 0.62 * smoothstep(0.45, 0.80, load)
 				* smoothstep(0.22, 0.5, noise(vec2(u * 0.02 + 5.0, s)) + 0.2 * t));
 		rich = 1.1;
-	} else if (kind == 3) { // Lápiz: una línea que no se corta; al apretar se suman pasadas de boceto y sombreado
-		float sum = 0.0;
-		for (float k = 0.0; k < 6.0; k++) {
-			bool main = k < 0.5;
-			float at = main ? 0.0 : (mod(k, 2.0) * 2.0 - 1.0) * ceil(k * 0.5) * 0.31;
-			float center = at + (main ? 0.35 : 0.62) * (noise(vec2(u * 0.0085 + k * 9.0, s)) - 0.5) * thin;
-			float wide = 0.10 + 0.9 / w + 0.07 * hash(vec2(k, s));
-			float on = main ? 1.0 : smoothstep(0.12 * k, 0.12 * k + 0.35, load)
-					* smoothstep(0.22, 0.48, noise(vec2(u * 0.0065 + k * 5.0, s + k)) + 0.30 * load);
-			sum += filament(v, center, wide) * on;
-		}
-		float shade = (1.0 - smoothstep(0.70, 1.05, abs(v))) * load * load * 0.34 * noise(vec2(u * 0.10 + v * 1.6, v * 0.8 + s + 4.0));
-		float film = 0.48;
-		float speck = smoothstep(0.52, 0.80, t + mix(0.06, 0.24, load));
-		a = min(1.0, sum + shade) * (film + (1.0 - film) * speck) * mix(0.64, 0.96, load);
-		rich = 1.05;
 	} else if (kind == 5) { // Carbón peinado: hebras paralelas sobre una película muy tenue
 		float r = abs(v) + slow * 0.16 + quick * 0.18;
 		float body = 1.0 - smoothstep(0.60, 1.08, r);
@@ -228,18 +274,10 @@ vec2 material(int kind, float u, float yy, float wet) {
 		a = max(film * (0.75 + 0.5 * b), hair.x * mix(mix(0.50, 0.92, load), 1.0, 0.7 * wet) * mix(0.55, 1.0, speck));
 		a += (1.0 - a) * pool * wet;
 		rich = 1.12 + 0.75 * wet;
-	} else if (kind == 6) { // Gotas sueltas
+	} else { // Gotas sueltas
 		vec2 drop = loose_drop(spot, t, b);
 		a = drop.x;
 		rich = drop.y;
-	} else { // Celesta: un hilo de pincel fino del que cuelgan gotas y salpicaduras, más gordas al apretar
-		vec2 m = max(max(dab(u, yy, 17.0, clamp(w * 0.48, 1.0, 15.0), 0.7, s), dab(u, yy, 29.0, clamp(w * 0.52, 0.8, 20.0), 1.5, s + 20.0)),
-				0.92 * dab(u, yy, 12.0, clamp(w * 0.18, 0.6, 5.0), 2.7, s + 40.0));
-		m *= smoothstep(0.24, 0.42, load);
-		float thread = mix(0.75, 1.5, load);
-		a = max(m.x * (0.95 + 0.30 * (b - 0.5)) + m.y * 0.25,
-				smoothstep(thread + 0.7, thread - 0.6, abs(yy - 1.6 * thin * sin(u * 0.05 + s))) * mix(0.62, 0.80, load) * (0.85 + 0.3 * t));
-		rich = 1.05 + 1.25 * m.y;
 	}
 	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam(), rich);
 }
@@ -250,9 +288,9 @@ vec2 material(int kind, float u, float yy, float wet) {
 vec2 silk(float u, float yy, float wet) {
 	float w = max(hw, 0.5);
 	float v = yy / w;
-	float s = seed * 13.0;
+	float s = same.x * 13.0;
 	float thin = min(1.0, w / 9.0);
-	vec2 px = vec2(u, yy) + seed * vec2(977.0, 331.0);
+	vec2 px = vec2(u, yy) + same.x * vec2(977.0, 331.0);
 	float b = blot(px);
 	float side = sign(yy) * 3.0 + 8.0;
 	float calm = smoothstep(1.0, 0.45, pivot); // En un pivote se juntan muchas longitudes: ahí, ni temblor ni vetas
@@ -275,9 +313,9 @@ vec2 silk(float u, float yy, float wet) {
 // Soplo, el del clarinete: una línea nítida de grafito con un difumino leve, corrido con el dedo. Al sonar se abre una nube pegada a ella
 // que se recoge; con `passing` a 0 no queda nada. `other`, px que se corre el grano.
 vec2 blown(float u, float yy, float other) {
-	float s = seed * 13.0;
+	float s = same.x * 13.0;
 	float along = u + other;
-	vec2 px = vec2(along, yy) + seed * vec2(977.0, 331.0);
+	vec2 px = vec2(along, yy) + same.x * vec2(977.0, 331.0);
 	float t = 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0);
 	float air = clamp((load - 0.36) / 0.55, 0.0, 1.0); // Lo que se apretó
 	float calm = smoothstep(1.0, 0.45, pivot); // En un pivote se juntan muchas longitudes
@@ -300,48 +338,107 @@ vec2 blown(float u, float yy, float other) {
 	return vec2(a * smoothstep(0.05, 0.75, hw) * seam(), 1.05);
 }
 
+#if MEDIUM == 3
+// Una pasada del lápiz: lo que pinta en `v` la número `k`, que se tuerce según `path`. Lejos de su eje, nada.
+float pass_of(float v, float k, float path, float w, float s, float thin) {
+	bool main = k < 0.5;
+	float at = main ? 0.0 : (mod(k, 2.0) * 2.0 - 1.0) * ceil(k * 0.5) * 0.31;
+	return filament(v, at + (main ? 0.35 : 0.62) * (path - 0.5) * thin, 0.10 + 0.9 / w + 0.07 * hash(vec2(k, s)));
+}
+
+float shown(float k, float worn) {
+	return smoothstep(0.12 * k, 0.12 * k + 0.35, load) * smoothstep(0.22, 0.48, worn + 0.30 * load);
+}
+
+// Lápiz: una línea que no se corta; al apretar se suman pasadas de boceto y sombreado.
+vec2 pencil(float u, float yy) {
+	float w = max(hw, 0.5);
+	float v = yy / w;
+	float s = same.x * 13.0;
+	float thin = min(1.0, w / 7.0);
+	vec2 px = vec2(u, yy) + same.x * vec2(977.0, 331.0);
+	float sum = pass_of(v, 0.0, path_a.x, w, s, thin);
+	if (load > 0.12) { sum += pass_of(v, 1.0, path_a.y, w, s, thin) * shown(1.0, worn_a.x); }
+	if (load > 0.24) { sum += pass_of(v, 2.0, path_a.z, w, s, thin) * shown(2.0, worn_a.y); }
+	if (load > 0.36) { sum += pass_of(v, 3.0, path_b.x, w, s, thin) * shown(3.0, worn_b.x); }
+	if (load > 0.48) { sum += pass_of(v, 4.0, path_b.y, w, s, thin) * shown(4.0, worn_b.y); }
+	if (load > 0.60) { sum += pass_of(v, 5.0, path_b.z, w, s, thin) * shown(5.0, worn_b.z); }
+	if (abs(v) < 1.05) {
+		sum += (1.0 - smoothstep(0.70, 1.05, abs(v))) * load * load * 0.34 * noise(vec2(u * 0.10 + v * 1.6, v * 0.8 + s + 4.0));
+	}
+	if (sum < 0.001) { // Entre pasada y pasada, papel
+		return vec2(0.0, 1.05);
+	}
+	float t = 0.55 * tooth(px * 1.8) + 0.45 * tooth(px * 0.9 + 77.0);
+	float a = min(1.0, sum) * (0.48 + 0.52 * smoothstep(0.52, 0.80, t + mix(0.06, 0.24, load))) * mix(0.64, 0.96, load);
+	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam(), 1.05);
+}
+#endif
+
+// Gouache, el de la celesta: un hilo de pincel fino del que cuelgan gotas y salpicaduras, más gordas al apretar.
+vec2 gouache(float u, float yy) {
+	float w = max(hw, 0.5);
+	float s = same.x * 13.0;
+	float thin = min(1.0, w / 7.0);
+	vec2 px = vec2(u, yy) + same.x * vec2(977.0, 331.0);
+	vec2 m = vec2(0.0);
+	if (load > 0.24) {
+		m = max(max(dab(u, yy, 17.0, clamp(w * 0.48, 1.0, 15.0), 0.7, s), dab(u, yy, 29.0, clamp(w * 0.52, 0.8, 20.0), 1.5, s + 20.0)),
+				0.92 * dab(u, yy, 12.0, clamp(w * 0.18, 0.6, 5.0), 2.7, s + 40.0));
+	}
+	m *= smoothstep(0.24, 0.42, load);
+	float thread = mix(0.75, 1.5, load);
+	float hair = smoothstep(thread + 0.7, thread - 0.6, abs(yy - 1.6 * thin * sin(u * 0.05 + s)));
+	if (m.x + hair <= 0.0) { // Ni gota ni hilo
+		return vec2(0.0, 1.05);
+	}
+	float a = max(m.x * (0.95 + 0.30 * (blot(px) - 0.5)) + m.y * 0.25, hair * mix(0.62, 0.80, load) * (0.85 + 0.3 * tooth(px)));
+	return vec2(clamp(a, 0.0, 1.0) * smoothstep(0.05, 0.75, hw) * seam(), 1.05 + 1.25 * m.y);
+}
+
 // Lo que tapa: el soplo o cualquiera de los secos. `other`, como en watercolour().
 vec2 drawn(float u, float yy, float other) {
-	if (medium > 7.5) {
-		return blown(u, yy, other);
-	}
-	return material(int(medium), u + other, yy, wetness(u, yy));
+#if MEDIUM == 8
+	return blown(u, yy, other);
+#elif MEDIUM == 3
+	return pencil(u + other, yy);
+#elif MEDIUM == 4
+	return gouache(u + other, yy);
+#elif MEDIUM == 5
+	return material(MEDIUM, u + other, yy, wetness(u, yy));
+#else
+	return material(MEDIUM, u + other, yy, 0.0);
+#endif
 }
 
 // La acuarela de los bucles o la seda. `other`, px que se corre el grano.
 vec2 watercolour(float u, float yy, float other) {
-	if (medium > 6.5) {
-		return silk(u + other, yy, wetness(u, yy));
-	}
-	return material(1, u + other, yy, 0.0);
-}
-
-// Lo que suena, en la tinta: un poco más cálida y saturada. Nunca más pálida.
-vec3 tempered() {
-	float grey = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
-	vec3 vivid = clamp(mix(vec3(grey), pigment, 1.22) * vec3(1.10, 1.02, 0.94), 0.004, 1.0);
-	return mix(max(pigment, vec3(0.004)), vivid, activity * (0.85 + 0.15 * swell));
+#if MEDIUM == 7
+	return silk(u + other, yy, wetness(u, yy));
+#else
+	return material(MEDIUM, u + other, yy, 0.0);
+#endif
 }
 
 // Al atacar una nota, unas gotitas alrededor de la línea, que se secan enseguida.
 float splash(float u, float yy) {
-	if (spark < 0.02) {
+	if (same.z < 0.02) {
 		return 0.0;
 	}
 	vec2 cell = vec2(floor(u / 26.0), strike);
 	float side = hash(cell + 7.0) < 0.5 ? -1.0 : 1.0;
 	vec2 d = vec2(u - (cell.x + 0.2 + 0.6 * hash(cell)) * 26.0, yy - side * (hw + 3.0 + 7.0 * hash(cell + 3.0)));
-	return step(0.45, hash(cell + 2.0)) * smoothstep(1.0, 0.0, length(d) - 0.8 - 1.8 * hash(cell + 4.0)) * min(spark, 1.0) * 0.7;
+	return step(0.45, hash(cell + 2.0)) * smoothstep(1.0, 0.0, length(d) - 0.8 - 1.8 * hash(cell + 4.0)) * min(same.z, 1.0) * 0.7;
 }
 
 // Su nota acaba de sonar: una sola masa de tinta, más oscura en el borde y en las puntas, con un brillo húmedo. Al recogerse sale un
 // anillo capilar y, al acabar, el papel queda como estaba. Con el alfa ya multiplicado.
 vec4 struck_drop(vec2 d) {
-	vec2 px = d + seed * vec2(977.0, 331.0) + bead * vec2(613.0, 271.0); // El grano de la gota que tiene debajo
+	vec2 px = d + same.x * vec2(977.0, 331.0) + bead * vec2(613.0, 271.0); // El grano de la gota que tiene debajo
 	float b = blot(px);
 	vec2 l = laid(d);
 	vec2 m = liquid(l, hw, bead * 91.0 * TAU);
-	vec3 colour = tempered();
+	vec3 colour = tint;
 	float t = pulse.y;
 	float life = LIFE * pulse.z;
 	float push = abs(pulse.x);

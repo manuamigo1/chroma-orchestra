@@ -11,6 +11,7 @@ extends Node2D
 ## encaja entera y centrada (fit); lo que sobra a los lados también es lienzo.
 
 const MusicalStroke := preload("res://scripts/musical_stroke.gd")
+const StrokePaints := preload("res://scripts/stroke_paints.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 const AudioLayer := preload("res://scripts/audio_layer.gd")
 const LayerPool := preload("res://scripts/layer_pool.gd")
@@ -95,9 +96,9 @@ class Undone:
 	var after := {} ## Si era una pasada: trazo o línea -> cómo lo había dejado (gone, MusicalStroke.shades o muted)
 
 @export var stroke_material: ShaderMaterial ## De noche
-@export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela
+@export var dry_material: ShaderMaterial ## En papel: todos menos la acuarela y la seda. De estos salen los de cada material (StrokePaints)
 @export var water_material: ShaderMaterial
-@export var shade_materials: Array[ShaderMaterial] ## En el orden de StrokeShades.Paint
+@export var shade_materials: Array[ShaderMaterial] ## En el orden de StrokePaints
 
 # Sin tipo concreto, para que los tests puedan sustituir el puente.
 var audio: Node ## Lo pone quien la lleva, antes del primer paso
@@ -129,7 +130,7 @@ var _free_roles := PackedInt32Array() # Los que no esperan a sus tramos, según 
 var sent_masks := {} # Y de su máscara; las que faltan están enteras
 var sent_muted := {} # Las capas que tiene apagadas
 var bows: Array[MusicalStroke] = [] ## Los tocados a mano, arcos y gotas sueltas, por su sitio en el motor; null, libre
-var materials: Array[ShaderMaterial] = [] ## Todo lo que pinta trazos
+var paints: StrokePaints ## Todo lo que pinta trazos
 
 var field := ManualForceField.new() ## El empuje
 var field_groups: Array[FieldGroup] = [FieldGroup.new()] # Uno por simetría en uso; el primero, sin copias
@@ -172,16 +173,10 @@ func _ready() -> void:
 	if pace != MusicalStroke.Pace.LIVE:
 		background.start_clock(REPLAY_CLOCK)
 		background.asleep = pace == MusicalStroke.Pace.BLIND
-	# Cada obra, con los suyos: puede haber dos a la vez, en momentos distintos.
-	stroke_material = stroke_material.duplicate()
-	dry_material = dry_material.duplicate()
-	water_material = water_material.duplicate()
-	shade_materials.assign(shade_materials.map(func(paint: ShaderMaterial) -> ShaderMaterial: return paint.duplicate()))
+	paints = StrokePaints.new(stroke_material, dry_material, water_material, shade_materials)
+	stroke_material = paints.light
 	$NightSheet.add_child(background.night_sheet)
 	background.paper_covered.connect(_cover_ink)
-	materials.assign([stroke_material, dry_material, water_material] + shade_materials)
-	for paint in materials:
-		Papers.dress_noise(paint)
 	changed.connect(func() -> void: _fit_due = true)
 	get_viewport().size_changed.connect(fit)
 	fit()
@@ -320,12 +315,11 @@ func show_sound(delta: float) -> float:
 	background.update(delta, pulse)
 	stroke_material.set_shader_parameter("matter", background.matter())
 	var turn := fposmod(beat / SWELL_BEATS, 1.0)
-	for paint in materials:
-		paint.set_shader_parameter("seconds", _seconds)
-		paint.set_shader_parameter("swell", 0.5 - 0.5 * cos(TAU * turn))
-		paint.set_shader_parameter("turn", turn)
-		paint.set_shader_parameter("beat", fposmod(beat, 1024.5)) # Un múltiplo del paso del Eco: no pierde precisión ni da saltos
-		paint.set_shader_parameter("softness", background.matter().x)
+	paints.tell(&"seconds", _seconds)
+	paints.tell(&"swell", 0.5 - 0.5 * cos(TAU * turn))
+	paints.tell(&"turn", turn)
+	paints.tell(&"beat", fposmod(beat, 1024.5)) # Un múltiplo del paso del Eco: no pierde precisión ni da saltos
+	paints.tell(&"softness", background.matter().x)
 	upload_fields()
 
 	_halo.position = field.position + field.drag
@@ -437,7 +431,7 @@ func _new_stroke(grain: float, fold: int, center: Vector2, painted_on: Vector2) 
 	stroke.grain = grain
 	stroke.pace = pace
 	stroke.canvas = painted_on
-	stroke.setup(materials, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
+	stroke.setup(paints, CanvasBackground.LIGHT_LAYER, CanvasBackground.INK_LAYER)
 	$Strokes.add_child(stroke)
 	stroke.set_mirror(fold, center)
 	stroke.set_fields(field_group(fold, center).span())
@@ -957,9 +951,8 @@ func upload_fields() -> void:
 			var at := group.positions[k]
 			shapes[group.first + k] = Vector4(at.x, at.y, field.radius, field.strength)
 			drags[group.first + k] = group.drags[k]
-	for paint in materials:
-		paint.set_shader_parameter("field_shape", shapes)
-		paint.set_shader_parameter("field_drag", drags)
+	paints.tell(&"field_shape", shapes)
+	paints.tell(&"field_drag", drags)
 
 
 # --- Una obra guardada (snapshot.gd) ------------------------------------------------------

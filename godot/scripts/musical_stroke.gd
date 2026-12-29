@@ -9,6 +9,7 @@ const StrokeGesture := preload("res://scripts/stroke_gesture.gd")
 const Brushes := preload("res://scripts/brushes.gd")
 const Shades := preload("res://scripts/shades.gd")
 const StrokeShades := preload("res://scripts/stroke_shades.gd")
+const StrokePaints := preload("res://scripts/stroke_paints.gd")
 const Mirror := preload("res://scripts/mirror.gd")
 const LandShape := preload("res://scripts/land_shape.gd")
 const Bow := preload("res://scripts/bow.gd")
@@ -193,7 +194,7 @@ var _spot_shown := -1.0 # La presión de la mancha que se ve; -1 = ninguna
 var _light := Node2D.new() # Los dos dibujos de la misma cinta
 var _ink := Node2D.new()
 var _halo := StrokeShades.new() # Los matices, debajo
-var _materials: Array[ShaderMaterial] = []
+var _paints: StrokePaints
 var _mesh := ArrayMesh.new() # De noche
 var _ink_mesh := ArrayMesh.new()
 var _drop_mesh: ArrayMesh # Las gotas sueltas, la misma para las dos hojas; null si no las tiene
@@ -219,14 +220,13 @@ var _headings := PackedFloat32Array() # Rumbo de cada tramo, sin saltos de vuelt
 var _indices := PackedInt32Array()
 
 
-## Los materiales que comparten todos los trazos: luz, seco, acuarela y los de los matices (StrokeShades.Paint). Las
-## capas de visibilidad dicen en qué hoja se ve cada dibujo.
-func setup(materials: Array[ShaderMaterial], light_layer: int, ink_layer: int) -> void:
-	_materials = materials
+## `paints`, los materiales que comparten todos los trazos. Las capas de visibilidad dicen en qué hoja se ve cada dibujo.
+func setup(paints: StrokePaints, light_layer: int, ink_layer: int) -> void:
+	_paints = paints
 	visibility_layer = light_layer | ink_layer
-	_halo.setup(materials.slice(3), light_layer, ink_layer)
+	_halo.setup(paints, light_layer, ink_layer)
 	add_child(_halo)
-	_light.material = materials[0]
+	_light.material = paints.light
 	_light.visibility_layer = light_layer
 	_ink.visibility_layer = ink_layer
 	for part: Array in [[_light, _mesh], [_ink, _ink_mesh]]:
@@ -315,7 +315,7 @@ func be_made_of(role_id: int, medium_id: int, pigment_id: int, palette: PackedCo
 	role = role_id
 	medium = medium_id
 	pigment = pigment_id
-	_ink.material = _materials[2 if Brushes.is_wash(medium) else 1]
+	_ink.material = _paints.ink(medium)
 	_ink.set_instance_shader_parameter(&"medium", float(medium))
 	if medium == Brushes.BRISTLES:
 		_light.set_instance_shader_parameter(&"bristles", 1.0)

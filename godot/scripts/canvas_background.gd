@@ -12,6 +12,8 @@ extends CanvasLayer
 const SceneLibrary := preload("res://scripts/scene_library.gd")
 const Papers := preload("res://scripts/papers.gd")
 const Landscape := preload("res://scripts/landscape.gd")
+const ShaderVariants := preload("res://scripts/shader_variants.gd")
+const DAY_SHEET := preload("res://shaders/canvas_day.gdshader")
 
 const INK_LAYER := 1 ## Capas de visibilidad: lo que se ve en papel
 const LIGHT_LAYER := 2 ## y lo que se ve en la hoja de noche
@@ -87,7 +89,7 @@ func _ready() -> void:
 		slot.view.color = Color.BLACK
 		slot.stage.add_child(slot.view)
 		add_child(slot.stage)
-	_day.material = _new_material(preload("res://shaders/canvas_day.gdshader"))
+	_day.material = _new_material(DAY_SHEET)
 	_day.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_day)
 
@@ -212,6 +214,7 @@ func update(delta: float, pulse: float) -> void:
 		sheet.material.set_shader_parameter("clock", _clock)
 		sheet.material.set_shader_parameter("hour", smoothstep(0.0, 1.0, hour))
 		sheet.material.set_shader_parameter("live", 1.0 if landscape.is_live() else 0.0)
+	_choose_day_sheet()
 	_since_step += delta
 	if _since_step < STEP:
 		return
@@ -221,6 +224,15 @@ func update(delta: float, pulse: float) -> void:
 			slot.view.material.set_shader_parameter("clock", _clock)
 			slot.view.material.set_shader_parameter("beat_pulse", pulse)
 			slot.stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## De día, casi siempre basta con leer el fondo que hay: la transición y la forma en curso tienen su propio shader.
+func _choose_day_sheet() -> void:
+	var still := wave == 1.0 and not landscape.is_live()
+	_day.material.set_shader_parameter("has_land", 1.0 if landscape.has_painted() else 0.0)
+	var shader := ShaderVariants.of(DAY_SHEET, "STILL", int(still))
+	if _day.material.shader != shader:
+		_day.material.shader = shader
 
 
 func _night_of(slot: Slot) -> float:
@@ -258,6 +270,7 @@ func _show_wave() -> void:
 		is_covered = covered
 		paper_covered.emit(covered)
 	night_sheet.visible = any_night
+	_choose_day_sheet()
 	night_stage.render_target_update_mode = SubViewport.UPDATE_ALWAYS if any_night and not asleep else SubViewport.UPDATE_DISABLED
 
 

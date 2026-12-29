@@ -34,6 +34,7 @@ var _soft := GradientTexture2D.new()
 var _repaint_in := -1 # Fotogramas hasta repintar: una máscara nueva tarda uno en estar lista
 var _due: Array[bool] = [false, false] # Por fondo: se pinta en el fotograma siguiente
 var _live_shown := false
+var _painted: Array[bool] = [false, false] # Por fondo: si en lo pintado hay algo
 
 
 func _ready() -> void:
@@ -86,6 +87,11 @@ func live_texture() -> ViewportTexture:
 	return _live.get_texture()
 
 
+## Hay algo pintado con el fondo que se ve.
+func has_painted() -> bool:
+	return _painted[_front]
+
+
 ## Hay algo en la capa de la forma en curso.
 func is_live() -> bool:
 	return _live_shown
@@ -126,6 +132,7 @@ func update(both: bool) -> void:
 		if _due[slot]:
 			_due[slot] = false
 			_stages[slot].render_target_update_mode = SubViewport.UPDATE_ONCE
+			_painted[slot] = not _views[slot].is_empty()
 			if slot == _front and (sketch == null or _is_among()) and _repaint_in < 0:
 				_live_shown = false # La forma terminada ya está en su sitio
 	if _repaint_in >= 0:
