@@ -667,7 +667,7 @@ Solo Godot. El dibujo no cambia, y `FORMAT`, `DRAWING_VERSION` y `kSoundVersion`
 
 ## Publicación
 El repositorio es público: nada del pack, ni derivado de él, puede entrar en un commit, en la página ni en una versión.
-- **Armonías propias (`godot/harmonies/`):** 24, tres por bioma y todas en A A B B. Las escribe `python tools/write_harmonies.py --check`, que las prueba en el motor; no se editan a mano. Solo se usan si no hay ninguna importada (`or_own()` en `scene_library.gd`). Falta escucharlas y aprobarlas.
+- **Armonías propias (`godot/harmonies/`):** 24, tres por bioma y todas en A A B B. Las escribe `python tools/write_harmonies.py --check`, que las prueba en el motor; no se editan a mano. Solo se usan si no hay ninguna importada (`or_own()` en `scene_library.gd`). Aprobadas de oído en la Redmi: no tocarlas sin pedirlo.
 - **Icono:** la medusa de Neo-Soul, con `python tools/bake_art.py icon`. Android usa también una silueta (`android_mono.png`); si falta, sale el logo de Godot.
 - **APK público:** `python tools/export_apk.py --without-scenes`. Falla y se borra si lleva alguna escena que no sea propia. Subir `version/code` en cada versión y no cambiar nunca el paquete ni la firma: las tablets perderían sus obras.
 - **Versión:** en GitHub Releases, siempre con el nombre `chroma_orchestra.apk`, que es el que enlaza la página.
