@@ -1,0 +1,9 @@
+Copyright (c) 2026 Manuel Amigo. All rights reserved.
+
+The artwork in this folder and its subfolders is not covered by the MIT License of this repository. It may not be copied, modified or redistributed without permission.
+
+---
+
+Copyright (c) 2026 Manuel Amigo. Todos los derechos reservados.
+
+Las ilustraciones de esta carpeta y de sus subcarpetas no están cubiertas por la licencia MIT del repositorio. No se pueden copiar, modificar ni redistribuir sin permiso.

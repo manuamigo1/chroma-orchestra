@@ -1,0 +1,9 @@
+Copyright (c) 2026 Manuel Amigo. All rights reserved.
+
+The scripts in this folder draw the artwork of the app. Neither the scripts nor the images they produce are covered by the MIT License of this repository. They may not be copied, modified or redistributed without permission.
+
+---
+
+Copyright (c) 2026 Manuel Amigo. Todos los derechos reservados.
+
+Los scripts de esta carpeta dibujan las ilustraciones de la app. Ni los scripts ni las imágenes que producen están cubiertos por la licencia MIT del repositorio. No se pueden copiar, modificar ni redistribuir sin permiso.

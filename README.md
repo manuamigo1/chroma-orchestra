@@ -1,47 +1,70 @@
+English · [Español](README.es.md)
+
 # Chroma Orchestra
 
-Pintar es tocar. Una app en la que cada trazo es una voz de una pequeña orquesta: suena en directo mientras se dibuja, sigue la armonía común y, si se empuja el lienzo, se deforman a la vez el dibujo y el sonido.
+Painting is playing. An app where every stroke is a voice in a small orchestra: it sounds live as it is drawn, follows a shared harmony and, when the canvas is pushed, the drawing and the sound bend together.
 
-Está hecha con Godot 4.8 y un motor de audio propio en C++20 que sintetiza todos los instrumentos en tiempo real, sin reproducir muestras grabadas. Funciona en Windows, con tableta gráfica o ratón, y como prototipo en una tablet Android.
+It is built with Godot 4.8 and a custom C++20 audio engine that synthesizes every instrument in real time, with no sample playback. It runs on Windows, with a pen tablet or a mouse, and as a prototype on an Android tablet.
 
 https://github.com/user-attachments/assets/1b85ef91-17b5-46b5-be8c-fd7a244c0821
 
-**[Página del proyecto](https://manuamigo1.github.io/chroma-orchestra/)** · **[Descargar el APK para Android](https://github.com/manuamigo1/chroma-orchestra/releases/latest)** · **[Compilar desde el código](#compilar-y-ejecutar)** · **[Tests](#tests)** · **[Estado y límites](#estado-y-límites)**
+> 🔊 GitHub plays the video muted. Turn the sound on: every instrument is synthesized in real time.
 
-## Qué hace
+**[Project page](https://manuamigo1.github.io/chroma-orchestra/)** (in Spanish) · **[Download Android prototype (APK)](https://github.com/manuamigo1/chroma-orchestra/releases/latest)** · **[Architecture](#architecture)** · **[Build from source](#build-and-run)** · **[Tests](#tests)** · **[Benchmarks and limits](#benchmarks-and-current-limits)**
 
-- **Toca lo que se dibuja.** Hasta 128 trazos vectoriales, repartidos en 12 capas y 24 voces. La forma, la altura y el color de cada uno deciden sus notas.
-- **Todo suena en el mismo acorde.** Una progresión común manda sobre todos los trazos. Al cambiar de escena cambia la armonía, y lo pintado se adapta.
-- **Se puede empujar.** Lo que está cerca del lápiz se deforma, y su filtro, reverb, trémolo y afinación cambian con él.
-- **Matices pintados.** Agua, Eco y Brisa se pasan por encima de un trazo para mojarlo, repetirlo o hacerlo temblar, en imagen y en sonido.
-- **Papel o noche.** El mismo dibujo es tinta sobre papel o luz sobre fondo oscuro, y se puede cambiar en cualquier momento.
-- **La pieza se vuelve a pintar sola,** con su música, y se exporta a `.wav` de 24 bits o a vídeo `.mp4` (este, solo en Windows).
+## What it does
 
-| Papel | Noche |
+- **It plays what you draw.** Up to 128 vector strokes, spread across 12 layers and 24 voices. The shape, height and color of each one decide its notes.
+- **Everything sounds in the same chord.** One shared progression drives every stroke. Changing the scene changes the harmony, and what is already painted adapts.
+- **It can be pushed.** Whatever is near the pen bends, and its filter, reverb, tremolo and pitch change with it.
+- **Painted effects.** Water, Echo and Breeze are brushed over a stroke to soak it, repeat it or make it shimmer, in both image and sound.
+- **Paper or night.** The same drawing is ink on paper or light on a dark background, and can be switched at any time.
+- **Playback and export.** The piece repaints itself, with its music, and exports to 24-bit `.wav` or `.mp4` video (the latter on Windows only).
+
+It ships with eight moods, each with three original harmonies ([`tools/write_harmonies.py`](tools/write_harmonies.py)), and one example piece: *The Great Wave*, set to Chopin's Prelude Op. 28 No. 4.
+
+| Paper | Night |
 |:---:|:---:|
-| ![Un dibujo en papel](docs/media/papel.png) | ![El mismo dibujo de noche](docs/media/noche.png) |
+| ![A drawing on paper](docs/media/papel.png) | ![The same drawing at night](docs/media/noche.png) |
 
-## Instrumentos, trazo y sonido
+## Instruments, strokes, and sound
 
-Cada herramienta tiene dos toques. En **bucle**, el trazo pone en marcha una parte escrita sobre los acordes, que varía al repetirse. **A mano**, el lápiz toca el instrumento: la altura elige la nota, siempre dentro del acorde, y el gesto vuelve después en su sitio del compás.
+Each tool can be played in two ways. In **loop** mode, the stroke starts a part written over the chords, which varies as it repeats. **By hand**, the pen plays the instrument: height picks the note, always within the chord, and the gesture then comes back at its place in the bar.
 
-| Instrumento | Herramienta (papel / noche) | Tocado a mano | Cómo se sintetiza | Qué se ve |
+| Instrument | Tool (paper / night) | Played by hand | Synthesis | What you see |
 |---|---|---|---|---|
-| **Cello** | Carbón / Tiza | Arco: la presión es la fuerza y abre el timbre. Hasta 6 a la vez | Cuerda frotada, con ruido de resina y caja por convolución | Cerdas que se recorren por donde pasó el lápiz |
-| **Arpa y celesta** | Gotas / Puntos; la celesta, con un color claro | Cada toque es una nota y, al arrastrar, suenan las que se cruzan | Arpa: Karplus-Strong. Celesta: seis modos amortiguados y el golpe del macillo | Gotas que se erizan como un ferrofluido con cada nota |
-| **Viola** | Acuarela / Spray | Arco, con un timbre más cálido. Hasta 4 a la vez | La misma cuerda frotada, con su propia caja | Una banda de seda que ondula |
-| **Clarinete** | Lápiz | Soplo: la presión es el aire. Hasta 2 a la vez | Caña y tubo cilíndrico, más el soplo | Una línea fina que echa vaho mientras suena |
+| **Cello** | Charcoal / Chalk | Bow: pressure is bow force and opens up the timbre. Up to 6 at once | Subtractive: three detuned sawtooths through a low-pass filter driven by the bow, rosin noise and a convolution body | Bristles that follow the path of the pen |
+| **Harp and celesta** | Drops / Dots; celesta with a light color | Each tap is a note; dragging plays every string it crosses | Harp: Karplus-Strong. Celesta: six damped modes plus the hammer strike | Drops that spike like ferrofluid on every note |
+| **Viola** | Watercolor / Spray | Bow, with a warmer timbre. Up to 4 at once | Same method as the cello, with its own body | A rippling band of silk |
+| **Clarinet** | Pencil | Breath: pressure is air. Up to 2 at once | Subtractive: odd and even harmonics balanced by register, filtered as the reed and tone holes would, plus breath noise | A thin line that gives off mist while it sounds |
 
-**Un solo gesto, dos efectos.** Al empujar, el shader deforma los trazos en la GPU y la CPU calcula con la misma fórmula, `1 - smoothstep(0, radio, distancia)`, cuánto afecta a cada capa de sonido. La distancia que se arrastra mueve el filtro y la reverb; la velocidad, el trémolo y la afinación.
+**One gesture, two effects.** When the canvas is pushed, the shader deforms the strokes on the GPU while the CPU uses the same falloff, `1 - smoothstep(0, radius, distance)`, to work out how much each audio layer is affected. Drag distance drives the filter and reverb; speed drives tremolo and pitch.
 
-## Arquitectura
+## Controls
+
+The interface is in Spanish only; on-screen labels are quoted as they appear.
+
+| Action | Pen or mouse | Keyboard | Touchscreen |
+|---|---|---|---|
+| Paint | Drag | | Drag |
+| Force | Pen: pressure. Mouse: speed; slower is stronger | | Speed: slower is stronger, with a wider range than the mouse |
+| Push | Hold the right or barrel button | Hold Space | “Deformar” button |
+| Mute or unmute a stroke | Short right-click or barrel click | | Short tap with “Deformar” on |
+| Erase | Eraser button or flipped pen | | Eraser button |
+| Symmetry: 2, 4, 6 or 8 copies | Toolbar button | M | Toolbar button |
+| Undo / redo | Toolbar buttons | Ctrl+Z / Ctrl+Y | Toolbar buttons |
+| Performance meter | Press and hold the stroke counter | F3 | Press and hold the stroke counter |
+
+Playing mode, color and width are in the box that opens from the drop on the toolbar. Tested on PC with a Wacom Intuos; on the tablet, with a finger only.
+
+## Architecture
 
 ```mermaid
 flowchart LR
     subgraph app["Godot 4.8 + shaders"]
-        input["Entrada<br/>lápiz, ratón y dedo"]
-        canvas["Lienzo<br/>trazos vectoriales"]
-        gpu["Shaders<br/>deformación, tinta y luz"]
+        input["Input<br/>pen, mouse and touch"]
+        canvas["Canvas<br/>vector strokes"]
+        gpu["Shaders<br/>deformation, ink and light"]
         input --> canvas --> gpu
     end
 
@@ -51,68 +74,60 @@ flowchart LR
 
     subgraph native["C++20"]
         device["audio_device<br/>miniaudio"]
-        dsp["dsp_core<br/>armonía, voces, sala y mezcla"]
+        dsp["dsp_core<br/>harmony, voices, room and mix"]
         video["video_writer<br/>Media Foundation"]
         device -- "process(buffer, frames)" --> dsp
     end
 
     canvas <--> audio_bridge
-    audio_bridge -- "eventos: cola SPSC<br/>modulación: atómicos" --> device
-    device -. "reloj, sección y niveles:<br/>atómicos" .-> audio_bridge
-    audio_bridge -- "fotogramas" --> video
-    video -- "pide el sonido" --> dsp
+    audio_bridge -- "events: SPSC queue<br/>modulation: atomics" --> device
+    device -. "clock, section and levels:<br/>atomics" .-> audio_bridge
+    audio_bridge -- "frames" --> video
+    video -- "pulls audio" --> dsp
 ```
 
-- **`dsp_core` no conoce Godot ni el dispositivo de audio.** Se compila y se prueba solo. El directo y la exportación usan el mismo código.
-- **El hilo de audio no reserva memoria ni usa cerrojos.** Todo se reserva antes de empezar. Los eventos llegan por una cola sin bloqueos y los valores continuos, por atómicos que se suavizan muestra a muestra.
-- **El reloj cuenta muestras.** Los eventos caen en su muestra exacta y el resultado no depende del tamaño del bloque.
-- **Los trazos no se convierten en imágenes.** Son mallas que se redibujan en cada fotograma, y por eso se pueden deformar, borrar por partes y volver a pintar.
+- **`dsp_core` knows nothing about Godot or the audio device.** It builds and is tested on its own. Live playback and export run the same code.
+- **The audio thread never allocates or locks.** All memory is allocated up front. Events arrive through a lock-free SPSC queue, and continuous parameters through atomics that are smoothed per sample.
+- **The clock counts samples.** Events are sample-accurate, and the output does not depend on block size.
+- **Strokes are never baked into bitmaps.** They are meshes redrawn every frame, which is why they can be deformed, partially erased and painted again.
 
-| Carpeta | Contenido |
+| Folder | Contents |
 |---|---|
-| [`dsp_core/`](dsp_core) | Motor musical y síntesis, con sus tests |
-| [`audio_device/`](audio_device) | Salida en vivo, cola entre hilos y exportación a `.wav` |
-| [`video_writer/`](video_writer) | Exportación a `.mp4` |
-| [`gdextension/`](gdextension) | Puente entre Godot y C++ |
-| [`godot/`](godot) | App, shaders, interfaz y comprobaciones |
-| [`tools/`](tools) | Importadores, ilustraciones y APK |
+| [`dsp_core/`](dsp_core) | Music engine and synthesis, with their tests |
+| [`audio_device/`](audio_device) | Live output, inter-thread queue and `.wav` export |
+| [`video_writer/`](video_writer) | `.mp4` export |
+| [`gdextension/`](gdextension) | Bridge between Godot and C++ |
+| [`godot/`](godot) | App, shaders, interface and checks |
+| [`tools/`](tools) | Importers, harmonies, artwork and APK |
 
-## Medidas
+The measurement log and pending work are in [`docs/ROADMAP.md`](docs/ROADMAP.md). [`CLAUDE.md`](CLAUDE.md) holds internal notes and repository conventions. Both are in Spanish, as are the code comments.
 
-Tomadas en diciembre de 2026 con el medidor de la app. En las dos máquinas, los trazos son los de su carga de prueba, con Agua, Eco y Brisa en una parte de ellos.
+## Benchmarks and current limits
+
+Measured in December 2026 with the app's built-in meter. On both machines, the strokes are those of its test load, with Water, Echo and Breeze on some of them.
 
 | | PC (Ryzen 7 5800X, RX 6700 XT) | Redmi Pad 2 Pro (Adreno 810) |
 |---|---|---|
-| Resolución | 1920 x 1200 | 2560 x 1600 |
-| Papel, 20 trazos | 165 fps¹ · GPU 2,0 ms | 57-58 fps² · GPU 15,0 ms |
-| Noche, 20 trazos | 165 fps¹ · GPU 1,9 ms | 60 fps¹ · GPU 11 ms |
-| Papel, 128 trazos | 108-119 fps · GPU 5,6-6,3 ms | No va fluido · GPU 87 ms³ |
-| Noche, 128 trazos | 155-165 fps · GPU 3,8 ms | No va fluido · GPU 27 ms³ |
-| Salida de audio | Búfer de 3 x 480 muestras (30 ms); latencia real sin medir | 32-38 ms de latencia, según Android |
-| Cortes de audio | Sin medir | 0 en las pruebas |
+| Resolution | 1920 x 1200 | 2560 x 1600 |
+| Paper, 20 strokes | 165 fps¹ · GPU 2.0 ms | 57-58 fps² · GPU 15.0 ms |
+| Night, 20 strokes | 165 fps¹ · GPU 1.9 ms | 60 fps¹ · GPU 11 ms |
+| Paper, 128 strokes | 108-119 fps · GPU 5.6-6.3 ms | Not smooth · GPU 87 ms³ |
+| Night, 128 strokes | 155-165 fps · GPU 3.8 ms | Not smooth · GPU 27 ms³ |
+| Audio output | 3 x 480-sample buffer at 48 kHz (30 ms); actual latency not measured | 32-38 ms latency, as reported by Android |
+| Audio dropouts | Not measured | 0 during testing |
 
-¹ Límite de la pantalla en el PC y de la app en Android. ² 60 fps con el medidor oculto. ³ Medido con la GPU a plena carga.
+¹ Capped by the display on PC and by the app on Android. ² 60 fps with the meter hidden. ³ Measured with the GPU at full load; frame rate at this load has not been measured.
 
-**Tests:** 70 de 70 en `ctest` (68 del motor, uno del dispositivo de audio y otro del vídeo). Cubren, entre otras cosas, la afinación, los clics, la saturación, que no se reserve memoria en el hilo de audio y que el resultado no cambie con el tamaño del bloque. Aparte, 31 grupos de comprobaciones simulan los gestos en el lienzo.
+- **The desktop version is the full one.** The Android build is a prototype: it runs smoothly with a typical drawing but not with a full canvas, and it does not export video.
+- **The tablet stutters** for up to half a second on the first strokes. This is unresolved.
+- **Missing on mobile:** handling of calls, backgrounding and audio route changes. iOS is planned but not started.
+- **The interface is in Spanish only.**
 
-## Controles
+## Build, run, and tests
 
-| Acción | Lápiz o ratón | Teclado | Pantalla táctil |
-|---|---|---|---|
-| Pintar | Arrastrar | | Arrastrar |
-| Fuerza | Presión del lápiz; con el ratón, la velocidad | | La velocidad: más lento, más fuerte |
-| Empujar | Botón derecho o lateral mantenido | Espacio mantenido | Botón «Deformar» |
-| Apagar o encender un trazo | Clic derecho o lateral, corto | | Con «Deformar», un toque corto |
-| Borrar | Botón de la goma o lápiz invertido | | Botón de la goma |
-| Simetría: 2, 4, 6 u 8 copias | Botón de la barra | M | Botón de la barra |
-| Deshacer / rehacer | Botones de la barra | Ctrl+Z / Ctrl+Y | Botones de la barra |
-| Medidor de rendimiento | Mantener pulsado el contador de trazos | F3 | Mantener pulsado el contador de trazos |
+### Build and run
 
-El toque del instrumento, el color y el grosor están en la caja que se abre con la gota de la barra. En el PC se ha probado con una Wacom Intuos; en la tablet, solo con el dedo.
-
-## Compilar y ejecutar
-
-**Requisitos en Windows:** Visual Studio 2022 con C++, CMake 3.25 o posterior, Git y Godot 4.8 estándar. Con otro compilador, CMake se detiene.
+**Windows requirements:** Visual Studio 2022 with the “Desktop development with C++” workload, CMake 3.25 or later, Git and standard Godot 4.8. CMake stops if it finds any other compiler.
 
 ```powershell
 git clone --recurse-submodules https://github.com/manuamigo1/chroma-orchestra.git
@@ -121,7 +136,7 @@ cmake --preset msvc2022
 cmake --build --preset release
 ```
 
-Eso deja la biblioteca en `godot/bin/`. La primera vez hay que abrir el editor un momento para que registre la extensión; después se puede ejecutar la app. Cambia la ruta por la de tu Godot:
+This puts the library in `godot/bin/`. The first time, the editor has to be opened briefly so that it registers the extension; after that, the app can be run. Change the path to match your Godot install:
 
 ```powershell
 $godot = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
@@ -129,12 +144,10 @@ $godot = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
 & $godot --path godot
 ```
 
-La app trae ocho ambientes con tres armonías propias cada uno ([`tools/write_harmonies.py`](tools/write_harmonies.py)) y una obra de ejemplo: *La gran ola*, con el preludio op. 28 n.º 4 de Chopin. También puede usar las progresiones de un pack comercial, que no está en el repositorio porque no se puede redistribuir: quien lo tenga las importa con [`tools/import_progressions.py`](tools/import_progressions.py), y entonces sustituyen a las propias.
-
 <details>
 <summary><b>Android (APK)</b></summary>
 
-Hacen falta el NDK 29.0.14206865, Ninja, Python con `mido` y las plantillas de exportación de Godot 4.8, con el SDK de Android configurado en su editor. Las rutas del NDK y de Godot están escritas en [`CMakePresets.json`](CMakePresets.json) y en [`tools/export_apk.py`](tools/export_apk.py).
+This needs NDK 29.0.14206865, Ninja, Python with `mido` and the Godot 4.8 export templates, with the Android SDK set up in the Godot editor. The NDK and Godot paths are hard-coded in [`CMakePresets.json`](CMakePresets.json) and [`tools/export_apk.py`](tools/export_apk.py).
 
 ```powershell
 cmake --preset android-arm64
@@ -142,34 +155,36 @@ cmake --build --preset android
 python tools/export_apk.py --without-scenes
 ```
 
-El resultado es `out/chroma_orchestra.apk`. Sin `--without-scenes` sale `out/chroma_pruebas.apk`, que incluye las progresiones importadas y no se debe compartir.
+The result is `out/chroma_orchestra.apk`. Without `--without-scenes`, the output is `out/chroma_pruebas.apk`, which includes the imported progressions and must not be shared.
 
 </details>
 
-## Tests
+<details>
+<summary><b>Importing progressions from a MIDI pack</b></summary>
+
+The app can also use the progressions from a commercial pack, which is not in the repository because it cannot be redistributed. Anyone who owns it can import them with [`tools/import_progressions.py`](tools/import_progressions.py), which needs Python with `mido`. They are stored outside the repository, in `Documents/Chroma Orchestra/scenes`, and replace the original harmonies.
+
+</details>
+
+### Tests
 
 ```powershell
-# Motor, dispositivo de audio y vídeo
+# Engine, audio device and video
 ctest --preset release
 
-# Puente con el dispositivo de audio real, en silencio
+# Bridge with the real audio device, muted
 & $godot --headless --path godot --script res://tests/audio_bridge_check.gd
 
-# Gestos en el lienzo; se puede limitar a unos grupos
+# Canvas gestures; can be limited to some groups
 & $godot --headless --path godot --script res://tests/main_canvas_check.gd -- --only=trazos,arco,gotas
 ```
 
-Sin `--headless`, el último comprueba además los shaders en la GPU. `ctest` deja en `out/` varios `.wav` para escuchar el resultado.
+`ctest` passes 70 out of 70: 68 for the engine, one for the audio device and one for video. Among other things, they cover tuning, clicks, clipping, zero allocations on the audio thread and output that does not change with block size. They also leave several `.wav` files in `out/` for listening.
 
-## Estado y límites
+Separately, 31 groups of checks simulate gestures on the canvas. Without `--headless`, they also check the shaders on the GPU.
 
-- **La versión de escritorio es la completa.** La de Android es una prueba: va fluida con un dibujo normal, pero no con el lienzo lleno, y no exporta vídeo.
-- **En la tablet hay un tirón** de hasta medio segundo al pintar los primeros trazos, sin resolver.
-- **Falta en móvil:** llamadas, segundo plano y cambios de salida de audio. iOS está previsto, sin empezar.
-- **La interfaz está solo en español.**
+## License
 
-El detalle técnico está en [`CLAUDE.md`](CLAUDE.md), y las medidas y lo pendiente, en [`docs/ROADMAP.md`](docs/ROADMAP.md).
+The source code is released under the [MIT License](LICENSE). It does not cover the artwork in [`godot/art/`](godot/art/LICENSE.txt), the scripts that draw it in [`tools/art/`](tools/art/LICENSE.txt), the images in `docs/media/` or the demo video: all rights reserved.
 
-## Licencias
-
-El repositorio no tiene todavía una licencia propia. Usa [Godot](https://godotengine.org) y [godot-cpp](https://github.com/godotengine/godot-cpp) (MIT), [miniaudio](https://miniaud.io) (dominio público o MIT-0) y la fuente Nunito ([OFL](godot/fonts/OFL.txt)). El timbre de los instrumentos se ajustó midiendo grabaciones CC0, que no se incluyen.
+It uses [Godot](https://godotengine.org) and [godot-cpp](https://github.com/godotengine/godot-cpp) (MIT), [miniaudio](https://miniaud.io) (public domain or MIT-0) and the Nunito font ([OFL](godot/fonts/OFL.txt)), which keep their own licenses. Instrument timbres were tuned by measuring CC0 recordings, which are not included. Full notices are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

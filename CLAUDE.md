@@ -671,6 +671,8 @@ El repositorio es público: nada del pack, ni derivado de él, puede entrar en u
 - **Icono:** la medusa de Neo-Soul, con `python tools/bake_art.py icon`. Android usa también una silueta (`android_mono.png`); si falta, sale el logo de Godot.
 - **APK público:** `python tools/export_apk.py --without-scenes`. Falla y se borra si lleva alguna escena que no sea propia. Subir `version/code` en cada versión y no cambiar nunca el paquete ni la firma: las tablets perderían sus obras.
 - **Versión:** en GitHub Releases, siempre con el nombre `chroma_orchestra.apk`, que es el que enlaza la página.
+- **README:** `README.md` (inglés, el principal) y `README.es.md` dicen lo mismo, sección por sección: se cambian siempre a la vez.
+- **Licencia:** MIT (`LICENSE`) para el código. `godot/art/`, `tools/art/` (los scripts que lo dibujan), las imágenes de `docs/media/` y el vídeo de demostración quedan fuera, con todos los derechos reservados; `LICENSE` lleva solo el texto estándar, para que GitHub lo reconozca. Lo de terceros, en `THIRD_PARTY_NOTICES.md`. El APK 0.1 no lleva avisos; el siguiente debe llevar esos y los del motor y sus librerías (`Engine.get_license_text()` y `Engine.get_copyright_info()`).
 - **Página (`docs/index.html`):** GitHub Pages sirve la carpeta `docs/`. No hay versión web de la app: el motor de audio es nativo.
 
 ## Próximos slices
