@@ -178,12 +178,21 @@ func _ready() -> void:
 	water_material = water_material.duplicate()
 	shade_materials.assign(shade_materials.map(func(paint: ShaderMaterial) -> ShaderMaterial: return paint.duplicate()))
 	$NightSheet.add_child(background.night_sheet)
+	background.paper_covered.connect(_cover_ink)
 	materials.assign([stroke_material, dry_material, water_material] + shade_materials)
 	for paint in materials:
 		Papers.dress_noise(paint)
 	changed.connect(func() -> void: _fit_due = true)
 	get_viewport().size_changed.connect(fit)
 	fit()
+
+
+## Con la noche entera, la tinta y sus matices quedan debajo de la hoja nocturna: la ventana se los salta de una vez, y la hoja
+## los sigue viendo como luz. Durante una transición hacen falta las dos pieles.
+func _cover_ink(covered: bool) -> void:
+	var seen := 0 if covered else CanvasBackground.INK_LAYER
+	$Strokes.visibility_layer = CanvasBackground.LIGHT_LAYER | seen
+	_halo_ink.visibility_layer = seen
 
 
 # --- El sitio ------------------------------------------------------------------------

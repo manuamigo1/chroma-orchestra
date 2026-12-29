@@ -92,9 +92,11 @@ public:
     // Lo que está sonando cada capa, en [0, 1]; 0 si calla. El índice es el layer_id.
     godot::PackedFloat32Array get_layer_levels() const;
     // Lo que cuesta el audio en esta máquina, para la prueba en la tablet: {load, worst, late, blocks, cuts, latency_ms} desde
-    // la lectura anterior (audio_meter.h), más {voices, rate, device_rate, period, periods, backend}.
+    // la lectura anterior y {burst, buffer, capacity, low_latency, exclusive, mapped} de su búfer (audio_meter.h), más {voices,
+    // rate, device_rate, period, periods, backend}.
     void set_metering(bool on);
     godot::Dictionary read_meter();
+    void set_buffer_tuning(bool on); // En Android; a false, el búfer que da el sistema, para comparar
 
     // Escenas: `id` de 0 a 4 son las propias (own_scenes.h); load_scene añade las demás.
     // Cada una es {id, name, minor, chords, form}: `form` son sus secciones en el orden en que suenan,

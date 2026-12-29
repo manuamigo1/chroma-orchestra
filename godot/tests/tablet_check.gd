@@ -46,6 +46,12 @@ func _run() -> void:
 			meter = child
 	_check(meter != null, "El medidor esta puesto")
 	var canvas_before: Vector2 = painting.canvas
+	await _check_finger(meter)
+	meter.paint_few()
+	await _seconds(2.6)
+	_check(painting.strokes.size() == 5, "Un toque pone un dibujo normal (%d trazos)" % painting.strokes.size())
+	await _shot("normal")
+	_app.clear()
 	for skin: Array in [[Papers.SHEET, "papel"], [Papers.STARS, "noche"]]:
 		painting.show_paper(skin[0], 0, Vector2.ZERO, true)
 		for load in 2:
@@ -74,6 +80,43 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_tablet.cfg"))
 	print("\n%s (%d fallos)" % ["TODO CORRECTO" if _failures == 0 else "HAY FALLOS", _failures])
 	quit(1 if _failures > 0 else 0)
+
+
+## Lo que manda el dedo sale tal cual, y con «velocidad», la app usa otra cosa.
+func _check_finger(meter: Diagnostics) -> void:
+	for by_speed: bool in [true, false]:
+		if not by_speed:
+			meter._by_speed.pressed.emit()
+		var from := Vector2(300, 400)
+		_touch(from, true)
+		for i in range(1, 21):
+			var event := InputEventScreenDrag.new()
+			event.position = from + Vector2(8 * i, 0)
+			event.pressure = 0.4
+			root.push_input(event, true)
+			await process_frame
+		await _seconds(0.2)
+		_check("0.400" in meter._touch_label.text, "Sin levantar el dedo ya se lee su presion")
+		_touch(from + Vector2(160, 0), false)
+		await _seconds(0.2)
+		var told: Diagnostics.Contact = meter._contact
+		_check(told.kind == "dedo 0" and told.values.size() == 1 and is_equal_approx(told.most, 0.4) and told.samples == 20 and "0.400" in meter._touch_label.text,
+				"El medidor dice la presion del dedo: %s" % meter._touch_label.text)
+		_touch(meter._sharpen.get_global_rect().get_center(), true) # Tocar un botón no la borra
+		_touch(meter._sharpen.get_global_rect().get_center(), false)
+		await _seconds(0.2)
+		_check("0.400" in meter._touch_label.text, "  y sigue a la vista despues de tocar un boton")
+		_check((told.used.y - told.used.x > 0.05) == by_speed, "  y la app usa %s" % ("la velocidad" if by_speed else "la que llega"))
+	meter._by_speed.pressed.emit()
+	_app.clear()
+	await _seconds(0.5)
+
+
+func _touch(at: Vector2, pressed: bool) -> void:
+	var event := InputEventScreenTouch.new()
+	event.position = at
+	event.pressed = pressed
+	root.push_input(event, true)
 
 
 func _shot(name: String) -> void:

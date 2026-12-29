@@ -10,7 +10,7 @@ Decisiones de diseño e ideas para los próximos slices. Nada de lo que hay aqu�
 
 ## Próximos slices
 
-El siguiente es el 22b; está en «Medido en la Redmi Pad 2 Pro», más abajo.
+El 22b está completado; el siguiente es el 22c, perfilar el papel. Los dos están en «Medido en la Redmi Pad 2 Pro», más abajo.
 
 ## Futuro, a discutir
 
@@ -55,17 +55,50 @@ Carga artificial de `diagnostics.gd`: 128 trazos muy apilados, 32 con los tres m
 - **Audio:** ningún corte según AAudio y 51 ms de latencia de salida. El salto de 71 a 17 % con la misma carga apunta a la frecuencia o al núcleo que da Android, no al motor. Sin demostrar.
 - **De noche se pinta también el papel, tapado por la hoja nocturna.** En el PC, la ventana gasta 0,08 ms de GPU vacía y 5,2 con los trazos, más 1,5 de la hoja de noche: tres cuartas partes sobran. Las dos nitideces de la tablet dan la misma proporción.
 - **En papel,** los trazos se pintan siempre a la resolución de la pantalla. Quitar su tinta baja en el PC de 4,5 a 3,5 ms; el resto deben de ser los matices, sin aislar.
-- **Dedo:** apretar no cambia ni el grosor ni la intensidad. Seguramente HyperOS manda una presión fija; falta leerla en la línea «dedo» del medidor. Si es fija y menor que 1, `stylus_input.gd` toma el dedo por un lápiz y no simula la presión con la velocidad.
-- **Falta medir, al arrancar el 22b:** de 4 a 5 trazos a nitidez 1, la presión que manda el dedo, y si se oyen chasquidos o se nota retraso al tocar.
 
-**Slice 22b, el siguiente:**
-1. No pintar de noche la versión de papel (tinta y matices) que tapa la hoja nocturna, salvo durante la transición entre fondos. La imagen no debe cambiar. Estimado para esta carga: de 224 a unos 60 ms a nitidez 1,5 y menos de 30 a nitidez 1.
-2. Repetir la prueba en la Redmi, con lo que falta por medir.
+### Slice 22b, completado y medido en la Redmi (29-12-2026)
+
+1. De noche ya no se pinta la versión de papel que tapa la hoja nocturna. Lo que añaden los trazos a cada fotograma en el PC (1152 x 648; con menos de 20 trazos, el ruido no deja medirlo):
+
+| | antes | ahora |
+|---|---|---|
+| 128 trazos | 5,6 ms | 2,9 ms |
+| 128 trazos largos y a fondo | 12,8 ms | 4,5 ms |
+
+   Estimado en la tablet para la carga del 22a: de 224 a unos 60 ms a nitidez 1,5 y menos de 30 a nitidez 1.
+2. El búfer de AAudio se ajusta solo.
+3. Medido en la Redmi:
+
+| | fps | GPU |
+|---|---|---|
+| Papel, sin trazos | sin anotar | 11,9 ms (13,5 el peor) |
+| Papel, 5 trazos | 29-37 | 21 ms |
+| Papel, 20 trazos | 29-34 | 23,6 ms |
+| Noche, 5 trazos | 60 | 8,7 ms |
+| Noche, 20 trazos | 60 | 11 ms |
+| 128 trazos (falta saber si en papel, de noche o en los dos) | 6 | 161 ms |
+
+   - **De noche, un dibujo normal va a 60 fps.**
+   - **En papel no llega:** según el registro, de 0 a 9 trazos cae de 60 a 30 fps y pasa de 5-12 a 20-26 ms de GPU. Pesan la hoja y lo pintado, pero no es proporcional: 5 trazos (uno, con los tres matices) añaden unos 9 ms y los 15 siguientes, 2,6.
+   - **La GPU cambia de velocidad sola:** la misma hoja vacía dio de 5 a 12 ms. Dos medidas sueltas no se pueden comparar.
+   - **Dedo:** la pantalla manda siempre 0,001 de presión, se apriete lo que se apriete. El tamaño de la huella (`ABS_MT_TOUCH_MAJOR`) tampoco sirve: en 30 toques solo da de 3 a 6 y no cambia durante el trazo. Con el dedo, apretar no se puede detectar en esta tablet. El lápiz sí tiene presión propia (de 0 a 4.095), sin probar. Con la velocidad, los trazos de la prueba usan de 0,12 a 0,95.
+   - **Audio:** el búfer baja de 1.536 a 576 muestras en unos 6 s y la latencia, de 52 a 32-36 ms, sin un solo corte. Con un bloque caro sube a 768 y luego vuelve. Hay vía rápida, pero no MMAP: el modo exclusivo no ayudaría, y lo que queda ya no es búfer nuestro (12 ms).
+4. Para leer las medidas desde el PC, la tablet necesita la depuración USB encendida; sin ella solo se ve como almacenamiento.
+
+5. **Dedo, decidido:** su presión sale de la velocidad (`finger_by_speed`), puesta de serie. En las gotas sueltas la fuerza se decide en los primeros 20 ms, así que con el dedo suenan todas casi igual de fuertes.
+
+### Slice 22c, siguiente: perfilar el papel por separado
+
+Primero medir y después elegir qué aligerar. No cambia el dibujo ni la regla «nunca bitmaps».
+1. **Medidor:** un botón que quite por separado el fondo, la tinta y los matices, solo en el APK de pruebas.
+2. **Medir en la Redmi, a nitidez 1:** la hoja vacía, 5 y 20 trazos sin matices y los mismos con matices, quitando una parte cada vez. En orden A-B-A y varios segundos cada una, porque la GPU cambia de velocidad; si `adb` deja leerla, anotar también su frecuencia.
+3. **Aclarar los 161 ms con 128 trazos:** repetirlos en papel y de noche, por separado.
+4. **Elegir con los datos.** Sospechosos, sin demostrar: `canvas_day.gdshader`, a la resolución de la pantalla en cada fotograma, y las pasadas de los matices.
+- **Meta:** 60 fps en papel con 20 trazos, es decir, menos de 16,7 ms de GPU con margen, y la imagen que se decida conservar comprobada con el grupo `fondos` y `papel`.
 
 **Después, sin decidir:**
-- Aligerar el papel: pintar los trazos a menos resolución que la pantalla, o guardar ya dibujados los que están secos. Lo segundo roza la regla «nunca bitmaps».
-- Un trazo con vida sin presión: que la dé la velocidad del dedo. Toca `stylus_input.gd`, validado con la Wacom.
-- Bajar la latencia y ver por qué el audio pasa de 17 a 71 %.
+- Si el 22c no basta: pintar los trazos a menos resolución que la pantalla, o guardar ya dibujados los que están secos. Lo segundo roza la regla «nunca bitmaps».
+- Ver por qué el audio pasa de 17 a 71 %.
 
 - **Vídeo:** `AVAssetWriter` en iOS, y `AMediaCodec` con `AMediaMuxer` (NDK) en Android, detrás de `VideoWriter`. Está decidido.
 - **Espejo:** empujar 32 trazos largos a `8x` cuesta hasta 3,6 ms de CPU por fotograma en el PC.

@@ -81,6 +81,7 @@ func _initialize() -> void:
 	_check_start()
 	if _runs("trazos"):
 		await _check_touch()
+		await _check_finger()
 		await _check_drawing()
 		await _check_sound_on_release()
 		await _check_twelve()
@@ -116,7 +117,9 @@ func _initialize() -> void:
 		await _check_mirror_touch()
 		await _check_mirror()
 	if "coste" in _only: # Solo si se pide: es una medida, no una comprobación
-		if "gotas" in _only:
+		if "fondos" in _only:
+			await _measure_covered()
+		elif "gotas" in _only:
 			await _measure_loose()
 		elif "seda" in _only:
 			await _measure_rubbed(Brushes.WATERCOLOR)
@@ -145,7 +148,8 @@ func _initialize() -> void:
 		await _check_eraser()
 		await _check_cutting()
 		await _check_pen_eraser()
-	if _runs("fondos"):
+	if _runs("fondos") and "coste" not in _only:
+		await _check_covered_paper()
 		await _check_backgrounds()
 		await _check_activity()
 	if _runs("papel"):
@@ -310,6 +314,64 @@ func _check_touch() -> void:
 	_line(Vector2(300, 300), Vector2(330, 300), 0.5, 6)
 	_check(_painting().strokes.size() == 1, "Un trazo de 30 px si cuenta")
 	_canvas.clear()
+
+
+## La presión del dedo sale de su velocidad, y la del lápiz ni se entera. Apagado, vale la que mande la pantalla.
+func _check_finger() -> void:
+	await _start_blank()
+	var stylus: Node = _canvas._stylus
+	var used: Array[float] = []
+	var listen := func(sample: Object) -> void:
+			if sample.is_down:
+				used.append(sample.pressure)
+	stylus.sampled.connect(listen)
+	var slide := func(step: float, tilt := Vector2.ZERO) -> float: # Devuelve la última presión
+			used.clear()
+			var at := Vector2(200, 300)
+			_touch(at, true)
+			var before := Time.get_ticks_usec()
+			var began := before
+			while before - began < 350000:
+				await _frames(1)
+				var now := Time.get_ticks_usec()
+				at.x += step * (now - before) * 1e-6
+				before = now
+				var event := InputEventScreenDrag.new()
+				event.position = at
+				event.pressure = 0.4
+				event.tilt = tilt
+				root.push_input(event, true)
+			_touch(at, false)
+			_canvas.clear()
+			return used[-1]
+	var pen := func() -> Array:
+			used.clear()
+			_button(Vector2(200, 300), true)
+			for i in range(1, 21):
+				_motion(Vector2(200 + 12 * i, 300), 0.3 + 0.02 * i)
+			_button(Vector2(440, 300), false)
+			_canvas.clear()
+			return used.duplicate()
+	_check(stylus.finger_by_speed, "La presion del dedo sale de su velocidad de serie")
+	stylus.finger_by_speed = false
+	pen.call()
+	var pen_before: Array = pen.call()
+	_check(is_equal_approx(await slide.call(200.0), 0.4) and is_equal_approx(await slide.call(1800.0), 0.4), "  y sin eso, usa la que manda la pantalla")
+	pen.call()
+	stylus.finger_by_speed = true
+	var slow: float = await slide.call(60.0)
+	_check(absf(used[0] - 0.5) < 1e-6 and slow > 0.7, "Un dedo lento aprieta mas (%.2f)" % slow)
+	var jump := 0.0
+	var fast: float = await slide.call(1800.0)
+	for i in range(1, used.size()):
+		jump = maxf(jump, absf(used[i] - used[i - 1]))
+	var usual: float = await slide.call(400.0) # A la velocidad a la que se dibuja
+	_check(slow - usual > 0.2 and usual - fast > 0.2, "  y uno normal queda en medio (%.2f)" % usual)
+	_check(fast < 0.2 and fast >= 0.11, "  y uno rapido, menos (%.2f), sin saltos (%.3f)" % [fast, jump])
+	_check(is_equal_approx(await slide.call(1800.0, Vector2(0.3, 0.1)), 0.4), "  con inclinacion es un lapiz: manda su presion")
+	_check(pen.call() == pen_before, "  y el de la Wacom da las mismas muestras, una a una")
+	stylus.sampled.disconnect(listen)
+	await _start_blank()
 
 
 func _check_drawing() -> void:
@@ -1401,6 +1463,44 @@ func _marked(before: Image, after: Image, at: Vector2) -> bool:
 				var b := after.get_pixelv(pixel)
 				change += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
 	return change / 25.0 > 0.08
+
+
+## Lo que ahorra no pintar de noche el papel que tapa la hoja nocturna: el mismo lienzo con la tinta escondida y pintándola, dos
+## veces y alternados; si no coinciden, no vale. Es lo que alargan cada fotograma los trazos, con la GPU a tope por el lastre:
+## así no importa a qué ventana le apunte la gráfica cada parte.
+func _measure_covered() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var ballast := _new_ballast()
+	var frame := func() -> float: # ms por fotograma
+			await _frames(15)
+			var began := Time.get_ticks_usec()
+			await _frames(80)
+			return (Time.get_ticks_usec() - began) / 80000.0
+	var empty := {}
+	for load: Array in [[0, false], [5, false], [20, false], [128, false], [128, true]]:
+		_canvas.clear()
+		_painting().background.show_paper(Papers.STARS, 0, Vector2.ZERO, true)
+		await _seconds(0.25)
+		await _fill_canvas(load[0], 1, false, load[1])
+		var spent := {true: [], false: []}
+		for covered: bool in [true, false, true, false]:
+			_painting()._cover_ink(covered)
+			spent[covered].append(await frame.call())
+		_painting()._cover_ink(true)
+		_painting().background.show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
+		await _seconds(0.25)
+		var paper: float = await frame.call()
+		if load[0] == 0:
+			empty = {"noche": 0.5 * (spent[true][0] + spent[true][1]), "papel": paper}
+			print("       vacio, con el lastre: noche, %.2f ms por fotograma; papel, %.2f" % [empty.noche, paper])
+			continue
+		print("       noche, %3d trazos%s: %.2f y %.2f ms; pintando tambien el papel tapado, %.2f y %.2f. En papel, %.2f" % [load[0], " largos" if load[1] else "",
+				spent[true][0] - empty.noche, spent[true][1] - empty.noche, spent[false][0] - empty.noche, spent[false][1] - empty.noche, paper - empty.papel])
+	_canvas.clear()
+	ballast.queue_free()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 
 
 ## Lo que cuestan las copias: trazos como los del grupo «matices», uno de cada cuatro con los tres. La GPU cambia de
@@ -3150,6 +3250,71 @@ func _check_sections() -> void:
 		await _click(_ui("ScenesButton"))
 	_canvas.clear()
 	await _seconds(0.8)
+
+
+## De noche, el papel tapado no se pinta, y no se nota: la misma imagen, byte a byte, que pintándolo todo, también en cada momento
+## del cambio entre papel y noche. Con una obra que tiene de todo: copias, matices, arcos, soplo, gotas, paisaje, goma y empuje.
+func _check_covered_paper() -> void:
+	await _start_blank()
+	await _paint_a_piece()
+	var painting: Painting = _painting()
+	var background: CanvasBackground = painting.background
+	var strokes: Node2D = painting.get_node("Strokes")
+	var both := CanvasBackground.LIGHT_LAYER | CanvasBackground.INK_LAYER
+	var is_real := DisplayServer.get_name() != "headless"
+	_canvas.get_node("UI").visible = false
+	var field: ForceField = painting.field
+	var look := func(covered: bool) -> PackedByteArray: # Con el lienzo parado, lo único que cambia es si se pinta la tinta
+			painting._cover_ink(covered)
+			await _frames(3)
+			return root.get_texture().get_image().get_data()
+	var names := {Papers.SHEET: "papel", Papers.HILLS: "colinas", Papers.STARS: "estrellas", Papers.EMBERS: "brasas"}
+	for change: Array in [[Papers.SHEET, Papers.STARS], [Papers.STARS, Papers.HILLS], [Papers.STARS, Papers.EMBERS], [Papers.SHEET, Papers.HILLS]]:
+		var wrong := PackedStringArray()
+		var moments := 0
+		background.show_paper(change[0], 0, Vector2.ZERO, true)
+		await _seconds(0.3)
+		background.show_paper(change[1], 0, Vector2(400, 300))
+		_check(not background.is_covered or (Papers.at(change[0]).night and Papers.at(change[1]).night),
+				"De %s a %s: la tinta esta desde el primer fotograma" % [names[change[0]], names[change[1]]])
+		for wave: float in [0.0, 0.04, 0.3, 0.6, 0.97, 1.0]:
+			_canvas.set_process(true)
+			background.wave = wave
+			await _frames(3)
+			_canvas.set_process(false)
+			background.wave = wave
+			background._show_wave()
+			field.position = Vector2(480, 520)
+			field.drag = Vector2(40, -50)
+			field.strength = 0.9
+			painting.upload_fields()
+			painting.show_sound(0.0)
+			var covered := background.is_covered
+			var night_whole: bool = Papers.at(change[1]).night and (wave == 1.0 or Papers.at(change[0]).night)
+			if covered != night_whole or strokes.visibility_layer != (CanvasBackground.LIGHT_LAYER if covered else both):
+				wrong.append("%.2f, mal decidido" % wave)
+			if is_real:
+				var seen: PackedByteArray = await look.call(covered)
+				var whole: PackedByteArray = await look.call(false)
+				if seen != whole:
+					wrong.append("%.2f, otra imagen" % wave)
+				if wave in [0.3, 0.6] and not covered and (await look.call(true)) == whole: # A medias asoma el papel: la prueba tiene que ver si falta
+					wrong.append("%.2f, no se distingue" % wave)
+				painting._cover_ink(covered)
+			moments += 1
+		_check(wrong.is_empty(), "  y en %d momentos del cambio, %s%s" % [moments, "la imagen es identica byte a byte" if is_real else "se decide bien que pintar", "" if wrong.is_empty() else ": " + ", ".join(wrong)])
+	field.strength = 0.0
+	painting.upload_fields()
+	_canvas.set_process(true)
+	background.show_paper(Papers.STARS, 0, Vector2.ZERO, true)
+	_check(background.is_covered and strokes.visibility_layer == CanvasBackground.LIGHT_LAYER, "Sin transicion, la noche tapa el papel en el acto")
+	await _shot("29_noche_sin_papel")
+	background.show_paper(Papers.SHEET, 0, Vector2.ZERO, true)
+	_check(not background.is_covered and strokes.visibility_layer == both, "  y el papel vuelve en el acto")
+	await _shot("29_papel_de_vuelta")
+	_canvas.get_node("UI").visible = true
+	background.show_biome(_brasas(), Vector2.ZERO, true)
+	await _start_blank()
 
 
 func _check_backgrounds() -> void:

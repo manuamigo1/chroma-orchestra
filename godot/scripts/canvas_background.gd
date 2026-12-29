@@ -25,6 +25,10 @@ const HOUR_TIME := 1.4 # s que tarda la luz en cambiar de hora: unos 2 beats
 const HILLS := ["res://art/papers/hills_sky.webp", "res://art/papers/hills_land.webp"]
 const CLOUDS := "res://art/papers/hills_clouds.webp"
 
+## La hoja de noche ha pasado a taparlo todo, o ha dejado de hacerlo: lo de papel no hace falta pintarlo mientras tanto. Llega
+## antes de que se dibuje el fotograma en el que cambia.
+signal paper_covered(covered: bool)
+
 @export var environment: Environment ## El de la noche: tono de película y Bloom
 
 ## Un fondo a la vista: el que entra o el que se va.
@@ -46,6 +50,7 @@ var asleep := false: ## No se ve: que no gaste
 		asleep = value
 		if is_node_ready():
 			_show_wave()
+var is_covered := false ## Lo último que ha dicho paper_covered
 var landscape := Landscape.new()
 var night_stage := SubViewport.new() ## El mundo de noche, con su Bloom
 var night_sheet := ColorRect.new() ## Lo enseña por encima del papel; va en el lienzo, tras los trazos
@@ -247,7 +252,11 @@ func _show_wave() -> void:
 		_day.material.set_shader_parameter("air_" + part[0], shown.air)
 		_day.material.set_shader_parameter("veil_" + part[0], Papers.raw(shown.veil))
 	var any_night := maxf(night_before, night_after) > 0.0
-	_day.visible = paper >= 0 and minf(night_before, night_after) < 1.0
+	var covered := paper >= 0 and minf(night_before, night_after) == 1.0
+	_day.visible = paper >= 0 and not covered
+	if covered != is_covered:
+		is_covered = covered
+		paper_covered.emit(covered)
 	night_sheet.visible = any_night
 	night_stage.render_target_update_mode = SubViewport.UPDATE_ALWAYS if any_night and not asleep else SubViewport.UPDATE_DISABLED
 

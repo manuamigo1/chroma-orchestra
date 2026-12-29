@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "chroma/audio_device.h"
+#include "chroma/buffer_tuner.h"
 #include "chroma/demo_layers.h"
 #include "chroma/mix_export.h"
 #include "chroma/own_scenes.h"
@@ -888,6 +889,42 @@ void test_meter() {
     check(late.late == 1 && std::abs(late.load - 1.25) < 1e-6 && std::abs(late.worst - 2.0) < 1e-6, "Medidor: un bloque mas lento que su musica es tarde");
 }
 
+// El búfer de AAudio, imitado: ráfagas de 192 muestras (4 ms) y 2.400 de serie (50 ms).
+void test_buffer_tuner() {
+    constexpr int kBurst = 192, kUsual = 2400, kCapacity = 4800;
+    constexpr double kTick = 0.02;
+    int cuts = 0;
+    const auto run = [&](BufferTuner& tuner, double load, double seconds) {
+        int size = 0;
+        for (double t = 0.0; t < seconds; t += kTick) size = tuner.next(BufferTuner::need_of(kBurst, load * kBurst), cuts, kTick);
+        return size;
+    };
+    BufferTuner tuner;
+    tuner.start(kBurst, kUsual, kCapacity, cuts, 48000.0);
+    check(run(tuner, 0.2, 2.5) == kUsual, "Bufer: empieza con el del sistema y espera antes de bajar");
+    const int light = run(tuner, 0.2, 15.0);
+    check(light == 3 * kBurst, "Bufer: con poca carga baja a tres rafagas (12 ms en lugar de 50)");
+
+    // Lo más que se ha medido en la tablet: un bloque que tarda un 130 % de lo que dura.
+    const int heavy = tuner.next(BufferTuner::need_of(kBurst, 1.3 * kBurst), cuts, kTick);
+    check(heavy > light && heavy >= kBurst + 1.3 * kBurst && heavy < kUsual, "Bufer: sube en el acto si un bloque cuesta mas, antes de cortarse");
+    check(run(tuner, 0.2, 2.5) == heavy && run(tuner, 0.2, 10.0) == light, "Bufer: y vuelve a bajar cuando pasa un rato");
+    check(tuner.next(BufferTuner::need_of(kBurst, 40.0 * kBurst), cuts, kTick) == kUsual, "Bufer: sin cortes nunca pasa del que da el sistema");
+    run(tuner, 0.2, 15.0);
+
+    ++cuts;
+    const int after_cut = tuner.next(BufferTuner::need_of(kBurst, 0.2 * kBurst), cuts, kTick);
+    check(after_cut == light + kBurst && run(tuner, 0.2, 60.0) == after_cut, "Bufer: un corte sube una rafaga y ya no se baja de ahi");
+    for (int i = 0; i < 100; ++i) tuner.next(0.0, ++cuts, kTick);
+    check(run(tuner, 0.2, 1.0) == kCapacity, "Bufer: con cortes seguidos llega hasta la capacidad, no mas");
+
+    BufferTuner coarse; // Un sistema con ráfagas de 20 ms y solo dos en su búfer
+    cuts = 0;
+    coarse.start(960, 1920, 3840, 0, 48000.0);
+    for (int i = 0; i < 1000; ++i) coarse.next(BufferTuner::need_of(960, 300), 0, kTick);
+    check(coarse.next(BufferTuner::need_of(960, 300), 0, kTick) == 1920, "Bufer: si ya es el minimo, no se toca");
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     audio.set_muted(true); // Antes de abrir: por la salida real no sale nada
@@ -943,6 +980,7 @@ int main(int argc, char** argv) {
     test_export();
     test_replay();
     test_meter();
+    test_buffer_tuner();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

@@ -5,6 +5,7 @@ add_library(audio_device STATIC
     src/audio_device.cpp
     src/miniaudio_impl.cpp
     src/mix_export.cpp
+    src/output_tuner.cpp
     src/replay_sound.cpp
     src/stream_health.cpp
 )

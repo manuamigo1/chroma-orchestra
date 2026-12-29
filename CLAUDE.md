@@ -642,7 +642,17 @@ Prueba corta, no el hito móvil. La app arranca y suena; la GPU no llega con el 
 - **Sin resolver a propósito:** segundo plano (el sonido puede seguir), llamadas y Bluetooth.
 - **Tests:** `test_meter()` en `audio_device_test`, y `tablet_check.gd`, con ventana, que imita la tablet en el PC.
 
+## Slice 22b, completado («Noche sin papel, latencia y dedo»), probado en la Redmi
+- **En la Redmi:** de noche, 60 fps con 20 trazos; en papel, de 60 a 30 fps al llegar a 9 (la hoja vacía gasta de 5 a 12 ms de GPU), sin resolver. Latencia, de 52 a 32-36 ms, sin cortes. Las medidas y lo que falta, en `docs/ROADMAP.md`.
+- **Papel tapado (`paper_covered` en `canvas_background.gd`, `_cover_ink()` en `painting.gd`):** con la noche entera, `Strokes` pierde la capa de visibilidad de la tinta y la ventana se la salta; la hoja nocturna la sigue viendo como luz. Vuelve en el mismo fotograma en el que empieza una transición. La imagen es idéntica byte a byte: lo vigila `fondos`, con ventana, en 24 momentos del cambio.
+- **Coste en el PC:** 128 trazos de noche, de 5,6 a 2,9 ms por fotograma; largos y a fondo, de 12,8 a 4,5. Se mide con `--only=coste,fondos`, que cronometra fotogramas con la GPU a tope. `_gpu_time` puede apuntarle al lienzo parte del lastre: con el lienzo vacío daba 1,2 o 8,5 ms.
+- **Búfer de AAudio (`buffer_tuner.h`, `output_tuner.cpp`):** empieza con el del sistema, baja de ráfaga en ráfaga tras 3 s de sobra y sube en el acto si un bloque cuesta más, antes de cortarse. Tras un corte ya no baja de ahí. Va en su propio hilo: AAudio no deja cambiarlo desde el de audio. En los demás sistemas no arranca. `set_buffer_tuning(false)` vuelve al del sistema.
+- **Dedo y lápiz en Android (Godot 4.8):** el dedo llega como `InputEventScreenDrag`, y solo si se mueve; el lápiz, como ratón con su presión.
+- **Presión del dedo (`finger_by_speed` en `stylus_input.gd`):** sale de su velocidad, puesta de serie: lento, más ancho. La Redmi manda siempre 0,001, y el tamaño de la huella tampoco cambia al apretar. `FINGER_*` está calibrado para gestos lentos. Solo cambia el camino del dedo; con inclinación cuenta como lápiz. Las muestras de la Wacom son las mismas, una a una (`trazos`).
+- **Medidor:** dice de cada toque el `device`, la presión y cuántos valores distintos, y la que usa la app (TOQUE en el registro); del audio, el búfer, la ráfaga, la vía rápida y MMAP. Botones: «+5 normales», «Dedo» y «Búfer».
+- **Tests:** `test_buffer_tuner()` en `audio_device_test`, `fondos` y `trazos` del lienzo y `tablet_check.gd`.
+
 ## Próximos slices
-Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. El siguiente es el 22b: no pintar de noche el papel tapado y volver a medir en la Redmi.
+Principios fijos y detalle en [`docs/ROADMAP.md`](docs/ROADMAP.md): leerlo antes de planificar un slice nuevo y anotar allí las ideas futuras. El siguiente es el 22c: perfilar el papel en la tablet, midiendo por separado fondo, tinta y matices, antes de decidir qué aligerar.
 - **A discutir, sin decidir:** dos modos de lienzo.
 - **Aparcado:** puzles sensoriales opcionales, detrás de todo lo anterior y hasta que el dibujo libre esté redondo por sí solo.

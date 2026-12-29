@@ -100,6 +100,8 @@ public:
     // Lo que cuesta el audio, para probarlo en otras máquinas. Apagado no hace nada; encendido, solo mira el reloj en cada bloque.
     void set_metering(bool on);
     AudioMeterReading read_meter(); // Desde la lectura anterior
+    // En Android, el búfer de salida se ajusta solo a lo que cuesta el audio (buffer_tuner.h). A false, el del sistema, para comparar.
+    void set_buffer_tuning(bool on);
 
     // Foto fija de lo que hay ahora, para exportarla: `scene` entera desde su principio, con las capas, sus
     // gestos, su máscara, sus trazos de arco, su modulación y los niveles. set_muted() no cuenta. No molesta al hilo de audio: sale

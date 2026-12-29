@@ -252,6 +252,7 @@ PackedFloat32Array AudioBridge::get_layer_levels() const {
 }
 
 void AudioBridge::set_metering(bool on) { audio_->set_metering(on); }
+void AudioBridge::set_buffer_tuning(bool on) { audio_->set_buffer_tuning(on); }
 
 Dictionary AudioBridge::read_meter() {
     const chroma::AudioMeterReading reading = audio_->read_meter();
@@ -263,6 +264,12 @@ Dictionary AudioBridge::read_meter() {
     out["blocks"] = static_cast<std::int64_t>(reading.blocks);
     out["cuts"] = reading.cuts;
     out["latency_ms"] = reading.latency_ms;
+    out["burst"] = reading.burst;
+    out["buffer"] = reading.buffer;
+    out["capacity"] = reading.capacity;
+    out["low_latency"] = reading.low_latency;
+    out["exclusive"] = reading.exclusive;
+    out["mapped"] = reading.mapped;
     out["voices"] = audio_->feedback().active_voices.load(std::memory_order_relaxed);
     out["rate"] = info.sample_rate;
     out["device_rate"] = info.device_sample_rate;
@@ -504,6 +511,7 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
     ClassDB::bind_method(D_METHOD("set_metering", "on"), &AudioBridge::set_metering);
     ClassDB::bind_method(D_METHOD("read_meter"), &AudioBridge::read_meter);
+    ClassDB::bind_method(D_METHOD("set_buffer_tuning", "on"), &AudioBridge::set_buffer_tuning);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);
     ClassDB::bind_method(D_METHOD("load_scene", "text"), &AudioBridge::load_scene);
     ClassDB::bind_method(D_METHOD("get_scene_text", "id"), &AudioBridge::get_scene_text);

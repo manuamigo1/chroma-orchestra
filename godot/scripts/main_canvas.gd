@@ -234,7 +234,7 @@ func _ready() -> void:
 		_notebook.look_in(works_folder, _biomes)
 	if Tablet.wants_diagnostics():
 		var diagnostics := Diagnostics.new()
-		diagnostics.setup(_painting, _audio, func() -> bool: return not _welcome.is_waiting() and not _replay.is_open, func() -> void:
+		diagnostics.setup(_painting, _audio, _stylus, func() -> bool: return not _welcome.is_waiting() and not _replay.is_open, func() -> void:
 				if not _playing:
 					toggle_playing())
 		add_child(diagnostics)

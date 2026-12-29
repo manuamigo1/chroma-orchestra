@@ -14,6 +14,13 @@ struct AudioMeterReading {
     double worst = 0.0;         // Lo mismo, del peor bloque
     int cuts = -1;              // Cortes desde que se abrió la salida, según el sistema; -1 si no lo dice
     double latency_ms = -1.0;   // De que el motor escribe una muestra a que suena; -1 si no lo dice
+    // Su búfer, en muestras del dispositivo; a 0 si el sistema no lo dice. Hoy solo AAudio.
+    int burst = 0;              // Lo que se lleva de una vez
+    int buffer = 0;             // Lo que se guarda por delante: casi todo el retraso
+    int capacity = 0;
+    bool low_latency = false;   // Si ha concedido el camino rápido
+    bool exclusive = false;
+    int mapped = -1;            // 1 si escribe directamente en la memoria del dispositivo (MMAP); -1 si no lo dice
 };
 
 // Lo escribe el hilo de audio y lo lee el de control. Solo mira el reloj, y no espera a nadie.

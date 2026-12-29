@@ -12,6 +12,7 @@
 
 #include "chroma/spsc_queue.h"
 #include "miniaudio.h"
+#include "output_tuner.h"
 #include "stream_health.h"
 
 namespace chroma {
@@ -112,6 +113,7 @@ struct AudioDevice::Impl {
     AudioDeviceInfo info;
     std::string error;
     AudioMeter meter;
+    OutputTuner tuner;
     std::uint32_t open_rate = kPreferredSampleRate; // La del motor. Cambia solo con el dispositivo cerrado
 
     // Fundido de cierre: el control pide silencio y el hilo de audio confirma.
@@ -208,6 +210,7 @@ struct AudioDevice::Impl {
 
     void close() {
         if (!open) return;
+        tuner.stop();
         if (ma_device_is_started(&device)) {
             fade_requested.store(true, std::memory_order_release);
             const auto deadline = std::chrono::steady_clock::now() + kFadeOutTimeout;
@@ -291,6 +294,7 @@ bool AudioDevice::start(AudioBackend backend) {
               s.device.playback.internalSampleRate,
               s.device.playback.internalPeriodSizeInFrames,
               s.device.playback.internalPeriods};
+    s.tuner.start(s.device);
     return true;
 }
 
@@ -567,10 +571,11 @@ Score AudioDevice::snapshot(const Scene& scene) const {
 }
 
 void AudioDevice::set_metering(bool on) { impl_->meter.turn_on(on); }
+void AudioDevice::set_buffer_tuning(bool on) { impl_->tuner.turn_on(on); }
 
 AudioMeterReading AudioDevice::read_meter() {
     AudioMeterReading reading = impl_->meter.read();
-    if (is_running()) read_stream_health(impl_->device, reading.cuts, reading.latency_ms);
+    if (is_running()) read_stream_health(impl_->device, reading);
     return reading;
 }
 
@@ -695,13 +700,15 @@ void AudioDevice::Impl::process_replay(float* out, std::uint32_t frames, const R
 
 void AudioDevice::render(float* interleaved_stereo, std::uint32_t frames) noexcept {
     Impl& s = *impl_;
-    if (!s.meter.is_on()) {
+    if (!s.meter.is_on() && !s.tuner.is_watching()) {
         s.render(interleaved_stereo, frames);
         return;
     }
     const auto began = AudioMeter::Clock::now();
     s.render(interleaved_stereo, frames);
-    s.meter.add(AudioMeter::Clock::now() - began, frames, s.open_rate);
+    const auto spent = AudioMeter::Clock::now() - began;
+    if (s.meter.is_on()) s.meter.add(spent, frames, s.open_rate);
+    if (s.tuner.is_watching()) s.tuner.add(std::chrono::duration<double>(spent).count(), frames, s.open_rate);
 }
 
 void AudioDevice::Impl::render(float* interleaved_stereo, std::uint32_t frames) noexcept {

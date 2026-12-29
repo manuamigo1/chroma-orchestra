@@ -1,20 +1,47 @@
 extends CanvasLayer
 ## Medidor discreto para la prueba en la tablet: fotogramas, CPU, GPU, audio y dedo. Cada dos segundos lo enseña arriba a la
-## izquierda y lo escribe en el registro (`adb logcat -s godot`), en una línea que empieza por MEDIDA. Con sus botones se
-## carga el lienzo, para no pintar 128 trazos a mano, y se cambia la resolución de las hojas. Solo mira: sin él, todo es igual.
+## izquierda y lo escribe en el registro (`adb logcat -s godot`), en una línea que empieza por MEDIDA; cada toque, en otra que
+## empieza por TOQUE. Con sus botones se carga el lienzo, para no pintar 128 trazos a mano, y se cambian la resolución de las hojas,
+## el búfer de audio y de dónde sale la presión del dedo. Solo mira: sin él, todo es igual.
 
 const Painting := preload("res://scripts/painting.gd")
 const Brushes := preload("res://scripts/brushes.gd")
+const StylusInput := preload("res://scripts/stylus_input.gd")
 
 const EVERY := 2.0 # s entre dos lecturas
 const LOAD := 32 # Trazos que pone cada toque
+const FEW := 5 # Los de un dibujo normal, repartidos por el lienzo
 const PER_FRAME := 2
 const MARGIN := 10.0
 const CELESTA := 4 # Su papel. Sin ella, el reparto le guardaría una de las 12 capas
 const PIGMENTS := 15
+const TELL_TOUCH := 0.15 # s entre dos avisos del mismo toque
+
+## Un contacto, tal como llega del sistema, y lo que la app ha entendido.
+class Contact:
+	var kind := ""
+	var device := 0
+	var last := 0.0 # Presión
+	var least := INF
+	var most := -INF
+	var values := {} # Las distintas: con una sola, la pantalla no mide lo que se aprieta
+	var tilt := Vector2.ZERO
+	var samples := 0
+	var used := Vector2(INF, -INF) # La que ha usado la app
+	var speeds := PackedFloat32Array() # px/s, una por fotograma
+
+	func _to_string() -> String:
+		if samples == 0:
+			return "%s, sin moverse: no llega ninguna presión" % kind
+		var sorted := speeds.duplicate()
+		sorted.sort()
+		var speed := func(part: float) -> float: return sorted[int(part * (sorted.size() - 1))] if not sorted.is_empty() else 0.0
+		return "%s, device %d: presión %.3f (de %.3f a %.3f, %d valores en %d muestras), inclinación (%.2f, %.2f); la app usa de %.2f a %.2f; velocidad %.0f, %.0f y %.0f" % [
+				kind, device, last, least, most, values.size(), samples, tilt.x, tilt.y, used.x, used.y, speed.call(0.1), speed.call(0.5), speed.call(0.9)] # La lenta, la media y la rápida
 
 var _painting: Painting
 var _audio: Node
+var _stylus: StylusInput
 var _ready_to_paint: Callable # Si ya se ha entrado en el lienzo
 var _start_music: Callable
 var _label := Label.new()
@@ -27,14 +54,21 @@ var _steps := 0.0 # ms sumados: lo que tardan los guiones
 var _drawing := 0 # Cuándo ha empezado a dibujarse
 var _draws := 0.0 # ms sumados del dibujo entero, también lo que se espera a la GPU
 var _gpu := Vector2.ZERO # ms sumados y fotogramas en los que la GPU los ha dicho
-var _touch := Vector2(INF, -INF) # Presión mínima y máxima que ha mandado el dedo
-var _touches := 0
+var _contact: Contact # El de ahora o el último
+var _moved: Contact # El último que se ha movido: se queda a la vista, aunque después se toque un botón
+var _touch_label := Label.new()
+var _touch_told := 0.0
+var _by_speed := Button.new()
+var _buffer := Button.new()
+var _is_tuned := true
 var _to_paint := 0
+var _few_to_paint := 0
 
 
-func setup(painting: Painting, audio: Node, ready_to_paint: Callable, start_music: Callable) -> void:
+func setup(painting: Painting, audio: Node, stylus: StylusInput, ready_to_paint: Callable, start_music: Callable) -> void:
 	_painting = painting
 	_audio = audio
+	_stylus = stylus
 	_ready_to_paint = ready_to_paint
 	_start_music = start_music
 
@@ -45,29 +79,43 @@ func _ready() -> void:
 	column.position = Vector2(MARGIN, MARGIN)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(column)
-	_label.add_theme_font_size_override("font_size", 12)
-	_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
-	_label.add_theme_constant_override("outline_size", 4)
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color(0, 0, 0, 0.5)
 	back.set_content_margin_all(5.0)
 	back.set_corner_radius_all(6)
-	_label.add_theme_stylebox_override("normal", back)
-	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(_label)
+	for label: Label in [_label, _touch_label]:
+		label.add_theme_font_size_override("font_size", 12)
+		label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
+		label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+		label.add_theme_constant_override("outline_size", 4)
+		label.add_theme_stylebox_override("normal", back)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(label)
+	_touch_label.text = "toque: ninguno todavía"
 	_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(_buttons)
 	var fill := Button.new()
 	fill.text = "+%d trazos" % LOAD
 	fill.pressed.connect(fill_canvas)
+	var few := Button.new()
+	few.text = "+%d normales" % FEW
+	few.pressed.connect(paint_few)
 	_sharpen.pressed.connect(_next_sharpness)
-	for button: Button in [fill, _sharpen]:
+	_by_speed.pressed.connect(func() -> void:
+			_stylus.finger_by_speed = not _stylus.finger_by_speed
+			_show_choices())
+	_buffer.pressed.connect(func() -> void:
+			_is_tuned = not _is_tuned
+			_audio.set_buffer_tuning(_is_tuned)
+			_show_choices())
+	_buffer.visible = false # Hasta saber que esta salida se puede ajustar
+	for button: Button in [few, fill, _sharpen, _by_speed, _buffer]:
 		button.custom_minimum_size = Vector2(96, 36)
 		button.focus_mode = Control.FOCUS_NONE
 		button.modulate.a = 0.9
 		_buttons.add_child(button)
 	_show_sharpness()
+	_show_choices()
 	for stage in _stages():
 		RenderingServer.viewport_set_measure_render_time(stage, true)
 	_audio.set_metering(true)
@@ -80,12 +128,35 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventScreenDrag:
-		_touch = Vector2(minf(_touch.x, event.pressure), maxf(_touch.y, event.pressure))
-		_touches += 1
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+		if event.pressed and (_contact == null or not _stylus.current.is_down): # Los demás dedos no cuentan
+			_contact = Contact.new()
+			_contact.kind = "dedo %d" % event.index if event is InputEventScreenTouch else "lápiz o ratón"
+			_contact.device = event.device
+			_touch_told = 0.0
+		elif not event.pressed and _contact != null:
+			print("TOQUE ", _contact)
+			_touch_told = 0.0
+	elif _contact != null and (event is InputEventScreenDrag or (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT)):
+		_contact.last = event.pressure
+		_contact.least = minf(_contact.least, event.pressure)
+		_contact.most = maxf(_contact.most, event.pressure)
+		_contact.values[snappedf(event.pressure, 0.001)] = true
+		_contact.tilt = event.tilt
+		_contact.samples += 1
+		_moved = _contact
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _stylus.current.is_down and _contact != null:
+		_contact.used = Vector2(minf(_contact.used.x, _stylus.current.pressure), maxf(_contact.used.y, _stylus.current.pressure))
+		_contact.speeds.append(_stylus.current.velocity.length())
+	_touch_told -= delta
+	if _contact != null and _touch_told <= 0.0:
+		_touch_told = TELL_TOUCH if _stylus.current.is_down else INF
+		_touch_label.text = "toque: %s" % (_contact if _moved == null or _stylus.current.is_down else _moved)
 	var now := Time.get_ticks_usec() # `delta` puede venir suavizado
 	_spent.append((now - _last) * 0.001)
 	_last = now
@@ -102,6 +173,9 @@ func _process(_delta: float) -> void:
 		if _to_paint > 0 and _buttons.visible:
 			_to_paint -= 1
 			_paint_one()
+		elif _few_to_paint > 0 and _buttons.visible:
+			_few_to_paint -= 1
+			_paint_one(true)
 	var whole := 0.0
 	for one in _spent:
 		whole += one
@@ -124,19 +198,30 @@ func _tell(whole: float) -> void:
 		"%.0f fps, mediana %.1f, p95 %.1f, peor %.1f ms" % [1000.0 * _spent.size() / whole, middle, _spent[floori(0.95 * _spent.size())], _spent[-1]],
 		"paso %.1f ms, dibujo con su espera %.1f ms, GPU %s" % [_steps / _spent.size(), _draws / _spent.size(), "%.1f ms" % (_gpu.x / _gpu.y) if _gpu.y > 0.0 else "?"],
 		"audio %.0f %%, peor bloque %.0f %%, tarde %d de %d, cortes %s, latencia %s" % [100.0 * sound.load, 100.0 * sound.worst, sound.late, sound.blocks, cuts, latency],
-		"%s, %d x %d a %d Hz (motor, %d)" % [sound.backend, sound.periods, sound.period, sound.device_rate, sound.rate],
+		"%s a %d Hz (motor, %d), %s" % [sound.backend, sound.device_rate, sound.rate, _tell_buffer(sound)],
 		"%d trazos, %d capas, %d voces, %s, hojas %d x %d" % [_painting.strokes.size(), _painting.pool.layers.size(), sound.voices,
-				"noche" if background.is_night() else "papel", background.pixels().x, background.pixels().y],
-		"dedo: %s" % ("nada" if _touches == 0 else "presión %.2f a %.2f, %d muestras" % [_touch.x, _touch.y, _touches]),
+				("noche" if background.is_night() else "papel") + ("" if background.wave == 1.0 else ", cambiando"), background.pixels().x, background.pixels().y],
 	])
+	_buffer.visible = sound.burst > 0
 	_label.text = "\n".join(lines)
 	print("MEDIDA ", " | ".join(lines))
 	_spent.clear()
 	_steps = 0.0
 	_draws = 0.0
 	_gpu = Vector2.ZERO
-	_touch = Vector2(INF, -INF)
-	_touches = 0
+
+
+func _tell_buffer(sound: Dictionary) -> String:
+	if sound.burst <= 0:
+		return "%d x %d" % [sound.periods, sound.period]
+	return "búfer %s de %d (%.0f ms; cabe hasta %d), ráfagas de %d, vía rápida %s, MMAP %s, exclusivo %s" % ["ajustado" if _is_tuned else "del sistema", sound.buffer,
+			1000.0 * sound.buffer / sound.device_rate, sound.capacity, sound.burst, "sí" if sound.low_latency else "no",
+			"?" if sound.mapped < 0 else ("sí" if sound.mapped == 1 else "no"), "sí" if sound.exclusive else "no"]
+
+
+func _show_choices() -> void:
+	_by_speed.text = "Dedo: velocidad" if _stylus.finger_by_speed else "Dedo: como llega"
+	_buffer.text = "Búfer: ajustado" if _is_tuned else "Búfer: sistema"
 
 
 # --- Cargar el lienzo -------------------------------------------------------------
@@ -144,19 +229,30 @@ func _tell(whole: float) -> void:
 
 func fill_canvas() -> void:
 	_start_music.call()
-	_to_paint += mini(LOAD, Painting.MAX_STROKES - _painting.strokes.size() - _to_paint)
+	_to_paint += mini(LOAD, Painting.MAX_STROKES - _painting.strokes.size() - _to_paint - _few_to_paint)
+
+
+func paint_few() -> void:
+	_start_music.call()
+	_few_to_paint += mini(FEW, Painting.MAX_STROKES - _painting.strokes.size() - _to_paint - _few_to_paint)
 
 
 ## Trazos de los cinco instrumentos repartidos en doce capas, y uno de cada cuatro con los tres matices: la carga con la que
-## se mide en el PC (`--only=coste`).
-func _paint_one() -> void:
-	if _painting.is_drawing() or _painting.erasing or _painting.shading != null:
-		_to_paint += 1 # Hay un dedo pintando: después
+## se mide en el PC (`--only=coste`). Con `spread`, los mismos sin amontonar, como en un dibujo de verdad.
+func _paint_one(spread := false) -> void:
+	if _painting.is_drawing() or _painting.erasing or _painting.shading != null: # Hay un dedo pintando: después
+		if spread:
+			_few_to_paint += 1
+		else:
+			_to_paint += 1
 		return
 	var i := _painting.strokes.size()
 	var brush := i % 4
 	var unit := _painting.canvas / Vector2(1152, 648)
 	var from := Vector2(80 + 330 * (i % 3), 60 + 4 * (i % 128))
+	if spread:
+		@warning_ignore("integer_division")
+		from = Vector2(80 + 330 * (i % 3), 250 + 55 * (i / 3 % 6))
 	var to := from + Vector2(300, 20)
 	var pigment := Brushes.HOME_PIGMENT[brush]
 	while i % 8 == 7 and Brushes.role_of(brush, pigment) != CELESTA:

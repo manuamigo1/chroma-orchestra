@@ -25,14 +25,26 @@ const VELOCITY_SMOOTHING := 0.04 # s
 const PEN_START_PRESSURE := 0.1
 const PEN_CONFIRM_MOVES := 4
 
+# Con el dedo (`finger_by_speed`): el recorrido es mayor que el del ratón y la presión va detrás de la velocidad, sin saltos.
+const FINGER_START := 0.5 # Al apoyarlo aún no se sabe a qué velocidad va
+const FINGER_SLOW := 0.95
+const FINGER_FAST := 0.12
+const FINGER_FULL_SPEED := 1200.0 # px/s. Con raíz: se dibuja despacio, y es ahí donde tiene que notarse
+const FINGER_SMOOTHING := 0.06 # s
+
 var current := Sample.new()
 var hover_pos := Vector2.ZERO ## Donde está el puntero, apoyado o no
 var can_hover := false ## Falso con el dedo, que solo está donde toca
+## La presión del dedo sale siempre de su velocidad, diga lo que diga la pantalla: la Redmi da un valor fijo, se apriete lo que se
+## apriete. No toca al lápiz: en Android llega como un ratón y, en iOS, como un dedo con inclinación. A false, solo para comparar.
+var finger_by_speed := true
 
 var _pointer := NO_POINTER
 var _is_pen := false
 var _moves_to_confirm := 0 # Movimientos que quedan para confirmar que sigue siendo un lápiz
 var _previous_pos := Vector2.ZERO
+var _finger := 0.0 # La presión que se le supone
+var _tilted := false # Un dedo no se inclina: es un lápiz
 
 
 func _ready() -> void:
@@ -45,7 +57,11 @@ func _process(delta: float) -> void:
 	var instant := (current.pos - _previous_pos) / maxf(delta, 1e-4)
 	_previous_pos = current.pos
 	current.velocity = current.velocity.lerp(instant, 1.0 - exp(-delta / VELOCITY_SMOOTHING))
-	if current.is_down and not _is_pen:
+	if _is_finger():
+		var speed := sqrt(minf(current.velocity.length() / FINGER_FULL_SPEED, 1.0))
+		_finger = lerpf(_finger, lerpf(FINGER_SLOW, FINGER_FAST, speed), 1.0 - exp(-delta / FINGER_SMOOTHING))
+		current.pressure = _finger
+	elif current.is_down and not _is_pen:
 		current.pressure = _simulated_pressure()
 
 
@@ -113,10 +129,21 @@ func _press(pointer: int, pos: Vector2) -> void:
 	# contacto anterior, y los primeros movimientos lo confirman o lo corrigen.
 	current.pressure = PEN_START_PRESSURE if _is_pen else SIMULATED_SLOW
 	_moves_to_confirm = PEN_CONFIRM_MOVES if _is_pen else 0
+	_tilted = false
+	_finger = FINGER_START
+	if _is_finger():
+		current.pressure = _finger
 	sampled.emit(current)
 
 
 func _move(pos: Vector2, pressure: float, tilt: Vector2) -> void:
+	_tilted = _tilted or tilt != Vector2.ZERO
+	if _is_finger(): # Sin tocar lo que se sabe del lápiz
+		current.pos = pos
+		hover_pos = pos
+		current.pressure = _finger
+		sampled.emit(current)
+		return
 	# Un ratón informa siempre de 0 o de 1 exactos; un lápiz pasa por valores intermedios.
 	if (pressure > 0.0 and pressure < 1.0) or tilt != Vector2.ZERO:
 		_is_pen = true
@@ -129,6 +156,10 @@ func _move(pos: Vector2, pressure: float, tilt: Vector2) -> void:
 	current.tilt = tilt
 	current.pressure = clampf(pressure, 0.0, 1.0) if _is_pen else _simulated_pressure()
 	sampled.emit(current)
+
+
+func _is_finger() -> bool:
+	return finger_by_speed and _pointer >= 0 and not _tilted
 
 
 func _simulated_pressure() -> float:
