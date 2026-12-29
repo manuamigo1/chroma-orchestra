@@ -1,0 +1,18 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Techno & Melodic Techno - Orbita
+mode AMinor
+bpm 114
+section A
+# Am9 Fmaj7 Dm9 Em7
+chord 4 9 9 9 11 0 4 7
+chord 4 5 5 5 9 0 4
+chord 4 2 2 2 4 5 9 0
+chord 4 4 4 4 7 11 2
+section B
+# Fmaj9 G6 Am7 Cmaj7/G
+chord 4 5 5 5 7 9 0 4
+chord 4 7 7 7 11 2 4
+chord 4 9 9 9 0 4 7
+chord 4 0 7 0 4 7 11
+form A A B B

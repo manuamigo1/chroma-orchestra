@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Classical - Espiral
+mode CMajor
+bpm 72
+section A
+# C Am F:2 Dm:2 G
+chord 4 0 0 0 4 7
+chord 4 9 9 9 0 4
+chord 2 5 5 5 9 0
+chord 2 2 2 2 5 9
+chord 4 7 7 7 11 2
+section B
+# Em Am D7/F# G7
+chord 4 4 4 4 7 11
+chord 4 9 9 9 0 4
+chord 4 2 6 2 6 9 0
+chord 4 7 7 7 11 2 5
+form A A B B

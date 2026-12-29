@@ -2614,6 +2614,14 @@ func _check_library() -> void:
 	bridge.free()
 	var choices := SceneLibrary.choices(alone)
 	_check(alone.size() == 5 and choices.size() == 1 and choices[0].title == "Brasas", "Sin carpeta se ofrece solo Brasas")
+	_check(SceneLibrary.or_own(_make_scenes_folder()) == _folder() and SceneLibrary.or_own(_folder().path_join("no_existe")) == SceneLibrary.OWN_FOLDER,
+			"Sin escenas importadas se usan las de la app")
+	_remove_scenes_folder()
+	bridge = FakeAudioBridge.new()
+	var ours := SceneLibrary.choices(SceneLibrary.load_all(bridge, SceneLibrary.OWN_FOLDER))
+	bridge.free()
+	_check(ours.map(func(b: SceneLibrary.Biome) -> String: return b.title) == ["Ambient", "Clásica", "Neo-Soul", "Folk", "Gospel", "Jazz", "Pop", "Techno"]
+			and ours.all(func(b: SceneLibrary.Biome) -> bool: return b.scenes.size() == 3), "  y salen las ocho criaturas, con tres cada una")
 	_check_palettes(_canvas._biomes.values().map(func(b: SceneLibrary.Biome) -> PackedColorArray: return b.palette))
 
 

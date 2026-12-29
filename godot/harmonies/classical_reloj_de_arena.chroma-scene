@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Classical - Reloj de arena
+mode AMinor
+bpm 72
+section A
+# Am E/G# C/G F
+chord 4 9 9 9 0 4
+chord 4 4 8 4 8 11
+chord 4 0 7 0 4 7
+chord 4 5 5 5 9 0
+section B
+# Dm Am/C F:2 Dm/F:2 E7
+chord 4 2 2 2 5 9
+chord 4 9 0 9 0 4
+chord 2 5 5 5 9 0
+chord 2 2 5 2 5 9
+chord 4 4 4 4 8 11 2
+form A A B B

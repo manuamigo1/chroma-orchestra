@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Neo-Soul - Coral
+mode CMajor
+bpm 78
+section A
+# Fmaj9 E7b9 Am9 Gm9:2 C9:2
+chord 4 5 5 5 7 9 0 4
+chord 4 4 4 4 5 8 11 2
+chord 4 9 9 9 11 0 4 7
+chord 2 7 7 7 9 10 2 5
+chord 2 0 0 0 2 4 7 10
+section B
+# Dm9 Em7 Fmaj7 G7sus4
+chord 4 2 2 2 4 5 9 0
+chord 4 4 4 4 7 11 2
+chord 4 5 5 5 9 0 4
+chord 4 7 7 7 0 2 5
+form A A B B

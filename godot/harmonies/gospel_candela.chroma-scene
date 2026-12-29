@@ -1,0 +1,20 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Gospel - Candela
+mode AMinor
+bpm 84
+section A
+# Am Em/G Fmaj7 E7
+chord 4 9 9 9 0 4
+chord 4 4 7 4 7 11
+chord 4 5 5 5 9 0 4
+chord 4 4 4 4 8 11 2
+section B
+# Dm7 G7 C:2 C/E:2 F:2 E7:2
+chord 4 2 2 2 5 9 0
+chord 4 7 7 7 11 2 5
+chord 2 0 0 0 4 7
+chord 2 0 4 0 4 7
+chord 2 5 5 5 9 0
+chord 2 4 4 4 8 11 2
+form A A B B

@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Neo-Soul - Medianoche
+mode CMajor
+bpm 78
+section A
+# Dm9 G9 Em7 A7b9
+chord 4 2 2 2 4 5 9 0
+chord 4 7 7 7 9 11 2 5
+chord 4 4 4 4 7 11 2
+chord 4 9 9 9 10 1 4 7
+section B
+# Fmaj9 Em7:2 A7b9:2 Dm9 G7sus4
+chord 4 5 5 5 7 9 0 4
+chord 2 4 4 4 7 11 2
+chord 2 9 9 9 10 1 4 7
+chord 4 2 2 2 4 5 9 0
+chord 4 7 7 7 0 2 5
+form A A B B

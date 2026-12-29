@@ -1,0 +1,18 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Folk - Vereda
+mode AMinor
+bpm 92
+section A
+# Am G Fmaj7 Em
+chord 4 9 9 9 0 4
+chord 4 7 7 7 11 2
+chord 4 5 5 5 9 0 4
+chord 4 4 4 4 7 11
+section B
+# C G/B Dm7 E
+chord 4 0 0 0 4 7
+chord 4 7 11 7 11 2
+chord 4 2 2 2 5 9 0
+chord 4 4 4 4 8 11
+form A A B B

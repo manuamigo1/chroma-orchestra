@@ -1,0 +1,18 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Jazz - Farola
+mode CMajor
+bpm 100
+section A
+# Cmaj9 Am7 Dm9 G9
+chord 4 0 0 0 2 4 7 11
+chord 4 9 9 9 0 4 7
+chord 4 2 2 2 4 5 9 0
+chord 4 7 7 7 9 11 2 5
+section B
+# Em7 Ebdim7 Dm7 G7b9
+chord 4 4 4 4 7 11 2
+chord 4 3 3 3 6 9 0
+chord 4 2 2 2 5 9 0
+chord 4 7 7 7 8 11 2 5
+form A A B B

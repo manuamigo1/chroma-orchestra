@@ -1,0 +1,18 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Techno & Melodic Techno - Satelite
+mode AMinor
+bpm 114
+section A
+# Am7 Em7/G Fmaj9 Dm7
+chord 4 9 9 9 0 4 7
+chord 4 4 7 4 7 11 2
+chord 4 5 5 5 7 9 0 4
+chord 4 2 2 2 5 9 0
+section B
+# Cmaj7 G6/B Dm9 Em7
+chord 4 0 0 0 4 7 11
+chord 4 7 11 7 11 2 4
+chord 4 2 2 2 4 5 9 0
+chord 4 4 4 4 7 11 2
+form A A B B

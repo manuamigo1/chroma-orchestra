@@ -1,6 +1,7 @@
 extends RefCounted
-## Las escenas que se pueden tocar: las cinco propias y, si las hay, las importadas de
-## <Documentos>/Chroma Orchestra/scenes. Las importadas se agrupan por género en biomas: todas
+## Las escenas que se pueden tocar: las cinco del motor y las importadas de
+## <Documentos>/Chroma Orchestra/scenes o, si no hay ninguna, las que trae la app en harmonies/
+## (tools/write_harmonies.py). Se agrupan por género en biomas: todas
 ## las de un género comparten criatura y paleta.
 
 const Palette := preload("res://scripts/stroke_palette.gd")
@@ -8,6 +9,7 @@ const Papers := preload("res://scripts/papers.gd")
 const Tablet := preload("res://scripts/tablet.gd")
 
 const FOLDER := "Chroma Orchestra/scenes"
+const OWN_FOLDER := "res://harmonies" ## Propias: se pueden redistribuir
 const EXTENSION := "chroma-scene"
 const MAX_IMPORTED := 256
 const MAX_FILE_BYTES := 64 * 1024
@@ -85,9 +87,17 @@ const GENRES := {
 
 
 static func default_folder() -> String:
-	if OS.has_feature("mobile"): # Android no deja leer los documentos
-		return Tablet.SCENES
-	return OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join(FOLDER)
+	# Android no deja leer los documentos
+	return or_own(Tablet.SCENES if OS.has_feature("mobile") else OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join(FOLDER))
+
+
+## Esa carpeta o, si no tiene ninguna escena, la de la app.
+static func or_own(folder: String) -> String:
+	var files := DirAccess.get_files_at(folder) if DirAccess.dir_exists_absolute(folder) else PackedStringArray()
+	for file in files:
+		if file.get_extension().to_lower() == EXTENSION:
+			return folder
+	return OWN_FOLDER
 
 
 ## Primero las propias, cada una con su bioma; luego los géneros de GENRES, en su orden, y

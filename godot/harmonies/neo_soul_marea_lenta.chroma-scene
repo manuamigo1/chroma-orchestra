@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Neo-Soul - Marea lenta
+mode AMinor
+bpm 78
+section A
+# Am9 D9 Fmaj9 E7b9
+chord 4 9 9 9 11 0 4 7
+chord 4 2 2 2 4 6 9 0
+chord 4 5 5 5 7 9 0 4
+chord 4 4 4 4 5 8 11 2
+section B
+# Dm9 G9 Cmaj9 Bm7b5:2 E7:2
+chord 4 2 2 2 4 5 9 0
+chord 4 7 7 7 9 11 2 5
+chord 4 0 0 0 2 4 7 11
+chord 2 11 11 11 2 5 9
+chord 2 4 4 4 8 11 2
+form A A B B

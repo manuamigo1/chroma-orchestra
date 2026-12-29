@@ -4,10 +4,9 @@ Pintar es tocar. Una app en la que cada trazo es una voz de una pequeña orquest
 
 Está hecha con Godot 4.8 y un motor de audio propio en C++20 que sintetiza todos los instrumentos en tiempo real, sin reproducir muestras grabadas. Funciona en Windows, con tableta gráfica o ratón, y como prototipo en una tablet Android.
 
-<https://github.com/user-attachments/assets/1b85ef91-17b5-46b5-be8c-fd7a244c0821>
+https://github.com/user-attachments/assets/1b85ef91-17b5-46b5-be8c-fd7a244c0821
 
-<!-- DESCARGA: cambiar esta línea cuando haya una versión publicada en Releases -->
-**Descarga:** aún no hay versión pública · **[Compilar desde el código](#compilar-y-ejecutar)** · **[Tests](#tests)** · **[Estado y límites](#estado-y-límites)**
+**[Página del proyecto](https://manuamigo1.github.io/chroma-orchestra/)** · **[Descargar el APK para Android](https://github.com/manuamigo1/chroma-orchestra/releases/latest)** · **[Compilar desde el código](#compilar-y-ejecutar)** · **[Tests](#tests)** · **[Estado y límites](#estado-y-límites)**
 
 ## Qué hace
 
@@ -130,10 +129,10 @@ $godot = "C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe"
 & $godot --path godot
 ```
 
-Un clon nuevo trae una sola escena, Brasas, y una obra de ejemplo: *La gran ola*, con el preludio op. 28 n.º 4 de Chopin. Los otros ocho ambientes usan progresiones de un pack comercial que no se puede redistribuir y que cada uno importa con [`tools/import_progressions.py`](tools/import_progressions.py).
+La app trae ocho ambientes con tres armonías propias cada uno ([`tools/write_harmonies.py`](tools/write_harmonies.py)) y una obra de ejemplo: *La gran ola*, con el preludio op. 28 n.º 4 de Chopin. También puede usar las progresiones de un pack comercial, que no está en el repositorio porque no se puede redistribuir: quien lo tenga las importa con [`tools/import_progressions.py`](tools/import_progressions.py), y entonces sustituyen a las propias.
 
 <details>
-<summary><b>Android (APK de pruebas)</b></summary>
+<summary><b>Android (APK)</b></summary>
 
 Hacen falta el NDK 29.0.14206865, Ninja, Python con `mido` y las plantillas de exportación de Godot 4.8, con el SDK de Android configurado en su editor. Las rutas del NDK y de Godot están escritas en [`CMakePresets.json`](CMakePresets.json) y en [`tools/export_apk.py`](tools/export_apk.py).
 
@@ -143,7 +142,7 @@ cmake --build --preset android
 python tools/export_apk.py --without-scenes
 ```
 
-El resultado es `out/chroma_pruebas.apk`. Sin `--without-scenes`, el APK incluye las progresiones importadas y no se debe compartir.
+El resultado es `out/chroma_orchestra.apk`. Sin `--without-scenes` sale `out/chroma_pruebas.apk`, que incluye las progresiones importadas y no se debe compartir.
 
 </details>
 

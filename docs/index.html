@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chroma Orchestra · Pintar es tocar</title>
+<meta name="description" content="Una app en la que cada trazo es una voz de una pequeña orquesta. Vídeo y descarga para tablets Android.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Chroma Orchestra">
+<meta property="og:description" content="Pintar es tocar: cada trazo es una voz de una pequeña orquesta.">
+<meta property="og:url" content="https://manuamigo1.github.io/chroma-orchestra/">
+<meta property="og:image" content="https://manuamigo1.github.io/chroma-orchestra/media/social.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="media/icono.png">
+<link rel="apple-touch-icon" href="media/icono.png">
+<style>
+@font-face { font-family: Nunito; src: url(media/Nunito.ttf); font-weight: 200 1000; font-display: swap; }
+:root { --paper: #f7f0df; --ink: #33291f; --soft: #6b5c4a; --line: #d9cbb0; --night: #130d38; --moon: #efe9ff; --sun: #f0a63c; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.125rem/1.6 Nunito, system-ui, sans-serif; }
+img, video { display: block; max-width: 100%; height: auto; }
+a { color: inherit; text-underline-offset: .2em; }
+a:focus-visible, video:focus-visible, summary:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; }
+.wrap { width: min(68rem, 100% - 2.5rem); margin-inline: auto; }
+.cover { background: var(--night); }
+.cover img { width: 100%; max-height: 78vh; object-fit: cover; object-position: 50% 0; }
+h1 { margin: 0 0 .5rem; font-size: clamp(2.2rem, 6vw, 3.6rem); font-weight: 900; line-height: 1.1; }
+h2 { margin: 0 0 1rem; font-size: clamp(1.5rem, 3.5vw, 2rem); font-weight: 800; line-height: 1.2; }
+p { max-width: 42rem; margin: 0 0 1rem; }
+.intro { padding: 2.5rem 0 3rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin-top: 1.5rem; }
+.button { display: inline-block; padding: .8rem 1.5rem; border-radius: 1rem; background: var(--ink); color: var(--paper); font-weight: 800; text-decoration: none; }
+.button:hover { background: #554433; }
+.note { color: var(--soft); font-size: 1rem; }
+.night { background: var(--night); color: var(--moon); padding: 3.5rem 0; }
+.night video { width: 100%; border-radius: 1rem; background: #000; }
+.night .button { background: var(--sun); color: #2a1a05; }
+.night .button:hover { background: #ffc163; }
+.night .note { color: #bdb3e0; }
+.day { padding: 3.5rem 0; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1.5rem; margin: 1.5rem 0 0; }
+figure { margin: 0; }
+figure img { border-radius: 1rem; border: 1px solid var(--line); }
+figcaption { margin-top: .5rem; color: var(--soft); font-size: 1rem; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem 2.5rem; margin: 3rem 0 0; }
+dt { font-weight: 800; }
+dd { margin: 0; }
+ol, ul { max-width: 42rem; margin: 0 0 1.5rem; padding-left: 1.3rem; }
+li { margin-bottom: .5rem; }
+h3 { margin: 2rem 0 .75rem; font-size: 1.2rem; font-weight: 800; }
+footer { padding: 2rem 0 3rem; color: var(--soft); font-size: 1rem; }
+</style>
+</head>
+<body>
+<header class="cover"><img src="media/portada.webp" width="1920" height="1008" alt="Portada de la app: un paisaje que pasa del día a la noche, con ocho criaturas dormidas, una por estilo de música."></header>
+
+<main>
+<section class="wrap intro">
+  <h1>Pintar es tocar</h1>
+  <p>En Chroma Orchestra cada trazo es una voz de una pequeña orquesta. Suena mientras lo dibujas, sigue la armonía de los demás y, si empujas el lienzo, se deforman a la vez el dibujo y el sonido.</p>
+  <div class="actions">
+    <a class="button" href="https://github.com/manuamigo1/chroma-orchestra/releases/latest/download/chroma_orchestra.apk">Descargar para Android</a>
+    <a href="#instalar">Cómo se instala</a>
+  </div>
+</section>
+
+<section class="night" aria-labelledby="video">
+  <div class="wrap">
+    <h2 id="video">La app, pintada y sonando</h2>
+    <video controls playsinline preload="metadata" poster="media/noche.webp" width="1280" height="672" src="media/demo.mp4">
+      <a href="media/demo.mp4">Ver el vídeo</a>
+    </video>
+    <p class="note" style="margin-top:.75rem">Minuto y medio, con sonido. Grabado en la versión de Windows.</p>
+  </div>
+</section>
+
+<section class="wrap day">
+  <h2>El mismo dibujo, de día y de noche</h2>
+  <p>En papel, los trazos son tinta. De noche, luz. Se puede cambiar en cualquier momento y la música sigue igual.</p>
+  <div class="pair">
+    <figure><img src="media/papel.webp" loading="lazy" alt="Un dibujo en papel, con trazos de carboncillo, acuarela y lápiz."><figcaption>Papel</figcaption></figure>
+    <figure><img src="media/noche.webp" loading="lazy" alt="El mismo dibujo de noche, con trazos luminosos sobre fondo oscuro."><figcaption>Noche</figcaption></figure>
+  </div>
+  <dl>
+    <div><dt>Cinco instrumentos</dt><dd>Cello, viola, clarinete, arpa y celesta. El sonido se calcula en el momento, sin grabaciones.</dd></div>
+    <div><dt>En bucle o a mano</dt><dd>Un trazo puede poner en marcha una melodía o dejarte tocar el instrumento con el lápiz.</dd></div>
+    <div><dt>Siempre afinado</dt><dd>La altura elige la nota, pero solo entre las que encajan con el acorde que suena.</dd></div>
+    <div><dt>Agua, Eco y Brisa</dt><dd>Se pintan por encima de un trazo para mojarlo, repetirlo o hacerlo temblar.</dd></div>
+    <div><dt>Se vuelve a pintar sola</dt><dd>La app repite el dibujo entero, trazo a trazo y con su música.</dd></div>
+    <div><dt>Ocho criaturas</dt><dd>Cada una trae su estilo, sus colores y sus armonías.</dd></div>
+  </dl>
+</section>
+
+<section class="night" id="instalar" aria-labelledby="descarga">
+  <div class="wrap">
+    <h2 id="descarga">Instalarla en una tablet Android</h2>
+    <ol>
+      <li>Abre esta página en la tablet y descarga el archivo. Ocupa unos 123 MB.</li>
+      <li>Ábrelo desde las descargas. Android pedirá permiso para instalar aplicaciones desde el navegador.</li>
+      <li>Puede avisar de que no conoce al desarrollador: la app no está en Google Play.</li>
+    </ol>
+    <div class="actions"><a class="button" href="https://github.com/manuamigo1/chroma-orchestra/releases/latest/download/chroma_orchestra.apk">Descargar para Android</a></div>
+    <h3>Antes de probarla</h3>
+    <ul>
+      <li>Es una versión de prueba. Solo se ha usado en una tablet, una Redmi Pad 2 Pro.</li>
+      <li>Hace falta Android 7 o posterior y un procesador ARM de 64 bits.</li>
+      <li>Va fluida con un dibujo normal, pero no con el lienzo lleno. Puede dar un tirón con los primeros trazos.</li>
+      <li>Está pensada para tablets en horizontal. En un móvil, los botones quedan muy pequeños.</li>
+      <li>En Android no exporta vídeo. Los dibujos se guardan en la tablet y se borran si desinstalas la app.</li>
+    </ul>
+    <p class="note">Para Windows no hay instalador todavía: se puede <a href="https://github.com/manuamigo1/chroma-orchestra#compilar-y-ejecutar">compilar desde el código</a>.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  Hecho por Manuel Amigo con Godot y un motor de audio propio en C++. <a href="https://github.com/manuamigo1/chroma-orchestra">Código en GitHub</a>.
+</footer>
+</body>
+</html>

@@ -139,5 +139,31 @@ async function bar() {
   await save("ui/tints.webp", sheetOf(66, 48, 6, TINTS.length, 3, (c, i) => daub(c, i, TINTS[i][1])));
 }
 
-const WORK = { grains, cover, tags, creatures, hills, bar }, only = new URLSearchParams(location.search).get("only");
+// --- El icono de la app y la pantalla de arranque: la medusa despierta. Android recorta el suyo a su gusto, así que
+// va en dos capas, con el dibujo dentro del círculo que siempre se ve. La cara es la de creature.gd.
+function mascot(c, x, y, unit, night = true) {
+  const one = newCanvas(1, 1), X = u => x + u * unit, Y = v => y + (v - 0.25) * unit; drawCreature(one, "jelly", unit, { w: 0.08 * TAU, a: 1, b: 0, night }); c.drawImage(one, X(0) - one.width / 2, Y(0) - one.height / 2);
+  const disc = (u, v, r, fill, tall = 1) => { c.fillStyle = fill; c.beginPath(); c.ellipse(X(u), Y(v), r * unit, r * tall * unit, 0, 0, TAU); c.fill(); };
+  for (const side of [-1, 1]) { const u = side * 0.16, v = 0.04, g = c.createRadialGradient(X(u + side * 0.10), Y(v + 0.085), 0, X(u + side * 0.10), Y(v + 0.085), 0.095 * unit);
+    g.addColorStop(0, "rgba(255,84,110,.55)"); g.addColorStop(1, "rgba(255,84,110,0)"); disc(u + side * 0.10, v + 0.085, 0.095, g); disc(u, v, 0.050, "#171038", 1.64); disc(u - 0.014, v - 0.030, 0.020, "#fff"); }
+  c.strokeStyle = "#171038"; c.lineWidth = 0.030 * unit; c.lineCap = "round"; c.beginPath(); c.moveTo(X(-0.045), Y(0.123)); c.quadraticCurveTo(X(0), Y(0.191), X(0.045), Y(0.123)); c.stroke();
+}
+function deepSea(c, S) { // Noche, el resplandor de la medusa y unas burbujas
+  const g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, "#1b1250"); g.addColorStop(1, "#0a2a55"); c.fillStyle = g; c.fillRect(0, 0, S, S);
+  const h = c.createRadialGradient(S / 2, S * 0.47, 0, S / 2, S * 0.47, S * 0.50); h.addColorStop(0, "rgba(63,230,220,.50)"); h.addColorStop(0.5, "rgba(63,180,230,.20)"); h.addColorStop(1, "rgba(63,180,230,0)"); c.fillStyle = h; c.fillRect(0, 0, S, S);
+  for (const [x, y, r] of [[0.17, 0.34, 0.016], [0.22, 0.23, 0.009], [0.84, 0.40, 0.012], [0.80, 0.24, 0.018], [0.21, 0.70, 0.011], [0.79, 0.72, 0.014]]) { c.strokeStyle = "rgba(200,250,255,.60)"; c.lineWidth = S * 0.005; c.beginPath(); c.arc(x * S, y * S, r * S, 0, TAU); c.stroke(); }
+}
+async function icon() {
+  const sheet = async (name, S, draw) => { const cv = newCanvas(S, S), c = cv.getContext("2d"); draw(c, S); await save(`icon/${name}.png`, cv); };
+  await sheet("icon", 512, (c, S) => { c.beginPath(); c.roundRect(0, 0, S, S, S * 0.21); c.clip(); deepSea(c, S); mascot(c, S / 2, S / 2, S * 0.50); });
+  await sheet("android_back", 432, deepSea); await sheet("android_front", 432, (c, S) => mascot(c, S / 2, S / 2, S * 0.39));
+  await sheet("android_mono", 432, (c, S) => { // Android lo tiñe entero: silueta blanca con la cara recortada
+    const unit = S * 0.39, X = u => S / 2 + u * unit, Y = v => S / 2 + (v - 0.25) * unit; mascot(c, S / 2, S / 2, unit, false);
+    c.globalCompositeOperation = "source-in"; c.fillStyle = "#fff"; c.fillRect(0, 0, S, S); c.globalCompositeOperation = "destination-out";
+    for (const side of [-1, 1]) { c.beginPath(); c.ellipse(X(side * 0.16), Y(0.04), 0.055 * unit, 0.09 * unit, 0, 0, TAU); c.fill(); }
+    c.lineWidth = 0.035 * unit; c.lineCap = "round"; c.beginPath(); c.moveTo(X(-0.055), Y(0.123)); c.quadraticCurveTo(X(0), Y(0.20), X(0.055), Y(0.123)); c.stroke(); });
+  await sheet("splash", 640, (c, S) => mascot(c, S / 2, S / 2, S * 0.42));
+}
+
+const WORK = { grains, cover, tags, creatures, hills, bar, icon }, only = new URLSearchParams(location.search).get("only");
 (async () => { const spent = {}; try { for (const [name, fn] of Object.entries(WORK)) if (!only || only.split(",").includes(name)) { const t = performance.now(); await fn(); spent[name] = Math.round(performance.now() - t); } await send("fin", JSON.stringify(spent)); } catch (e) { await send("fin", "ERROR " + e.stack); } })();

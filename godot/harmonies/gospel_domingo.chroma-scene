@@ -1,0 +1,20 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Gospel - Domingo
+mode CMajor
+bpm 84
+section A
+# F C/E Dm7 C:2 C7:2
+chord 4 5 5 5 9 0
+chord 4 0 4 0 4 7
+chord 4 2 2 2 5 9 0
+chord 2 0 0 0 4 7
+chord 2 0 0 0 4 7 10
+section B
+# Fmaj7 Em7 Dm7 Am7:2 G:2
+chord 4 5 5 5 9 0 4
+chord 4 4 4 4 7 11 2
+chord 4 2 2 2 5 9 0
+chord 2 9 9 9 0 4 7
+chord 2 7 7 7 11 2
+form A A B B

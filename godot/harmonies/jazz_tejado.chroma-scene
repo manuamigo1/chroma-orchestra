@@ -1,0 +1,20 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Jazz - Tejado
+mode CMajor
+bpm 100
+section A
+# Dm9 G9 Cmaj9 A7b9
+chord 4 2 2 2 4 5 9 0
+chord 4 7 7 7 9 11 2 5
+chord 4 0 0 0 2 4 7 11
+chord 4 9 9 9 10 1 4 7
+section B
+# Fmaj7 Bm7b5:2 E7b9:2 Am7 D9:2 G7:2
+chord 4 5 5 5 9 0 4
+chord 2 11 11 11 2 5 9
+chord 2 4 4 4 5 8 11 2
+chord 4 9 9 9 0 4 7
+chord 2 2 2 2 4 6 9 0
+chord 2 7 7 7 11 2 5
+form A A B B

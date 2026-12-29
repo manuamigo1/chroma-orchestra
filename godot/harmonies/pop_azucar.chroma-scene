@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Pop & Future Pop - Azucar
+mode CMajor
+bpm 108
+section A
+# Cadd9 Em7 F Fm6
+chord 4 0 0 0 2 4 7
+chord 4 4 4 4 7 11 2
+chord 4 5 5 5 9 0
+chord 4 5 5 5 8 0 2
+section B
+# Am7 G/B C:2 C/E:2 F
+chord 4 9 9 9 0 4 7
+chord 4 7 11 7 11 2
+chord 2 0 0 0 4 7
+chord 2 0 4 0 4 7
+chord 4 5 5 5 9 0
+form A A B B

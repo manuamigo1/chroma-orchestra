@@ -14,6 +14,10 @@ config/name="Chroma Orchestra"
 run/main_scene="res://scenes/main_canvas.tscn"
 config/features=PackedStringArray("4.8", "Mobile")
 config/quit_on_go_back=false
+boot_splash/bg_color=Color(0.074, 0.05, 0.22, 1)
+boot_splash/image="res://art/icon/splash.png"
+boot_splash/stretch_mode=0
+config/icon="res://art/icon/icon.png"
 run/max_fps.android=60
 
 [audio]

@@ -1,0 +1,18 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Ambient & Downtempo - Deshielo
+mode AMinor
+bpm 60
+section A
+# Am9 Fmaj9 Cmaj7/E G6
+chord 4 9 9 9 11 0 4 7
+chord 4 5 5 5 7 9 0 4
+chord 4 0 4 0 4 7 11
+chord 4 7 7 7 11 2 4
+section B
+# Dm9 Am7/E Fmaj7 Em7
+chord 4 2 2 2 4 5 9 0
+chord 4 9 4 9 0 4 7
+chord 4 5 5 5 9 0 4
+chord 4 4 4 4 7 11 2
+form A A B B

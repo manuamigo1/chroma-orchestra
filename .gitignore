@@ -11,6 +11,8 @@ godot/bin/*
 tools/tmp_samples/
 # Progresiones derivadas de packs con licencia (tools/import_progressions.py)
 *.chroma-scene
+# Las que trae la app son propias (tools/write_harmonies.py)
+!godot/harmonies/*.chroma-scene
 __pycache__/
 # Obras guardadas: llevan dentro los acordes de su escena
 *.chroma-obra

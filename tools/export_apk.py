@@ -1,11 +1,13 @@
-"""Hace el APK de pruebas para la tablet (Slice 22a): out/chroma_pruebas.apk.
+"""Hace el APK para Android.
 
-Uso: python tools/export_apk.py [--without-scenes]
+    python tools/export_apk.py                   out/chroma_pruebas.apk: con las escenas importadas, solo para la tablet propia
+    python tools/export_apk.py --without-scenes  out/chroma_orchestra.apk: el que se puede repartir
 
 Antes: cmake --preset android-arm64 && cmake --build --preset android
 
 Exporta desde una copia del proyecto, fuera del repositorio, con las escenas de <Documentos>/Chroma Orchestra/scenes dentro.
-Esas escenas salen de un pack con licencia: el APK es solo para la tablet de quien lo hace. No se versiona ni se comparte.
+Esas escenas salen de un pack con licencia: ese APK no se versiona ni se comparte. El otro lleva solo las armonías propias
+(godot/harmonies/), y no se da por bueno si dentro hay cualquier otra.
 La copia se conserva entre dos usos, para no volver a importar las imágenes.
 """
 
@@ -25,7 +27,9 @@ GODOT = Path("C:/Tools/Godot/Godot_v4.8-stable_win64_console.exe")
 LIBRARY = "bin/libchroma.android.template_debug.arm64.so"
 PRESET = "Pruebas en la tablet"
 SCENES = "escenas_privadas"  # Como SCENES en godot/scripts/tablet.gd
+OWN = "harmonies"
 OUT = ROOT / "out/chroma_pruebas.apk"
+PUBLIC = ROOT / "out/chroma_orchestra.apk"
 SKIPPED = {".godot", "tests"}
 
 
@@ -74,7 +78,7 @@ def copy_scenes(stage, wanted):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--without-scenes", action="store_true", help="sin las escenas importadas: solo sale Brasas")
+    parser.add_argument("--without-scenes", action="store_true", help="el que se puede repartir: solo con las armonías propias")
     options = parser.parse_args()
     if not (ROOT / "godot" / LIBRARY).exists():
         sys.exit(f"Falta godot/{LIBRARY}: cmake --build --preset android")
@@ -91,21 +95,28 @@ def main():
     code, log = run_godot(stage, "--editor", "--quit-after", "300")
     if code != 0:
         sys.exit(f"Godot no ha podido preparar la copia ({code}):\n{log[-4000:]}")
-    OUT.parent.mkdir(exist_ok=True)
-    OUT.unlink(missing_ok=True)
-    code, log = run_godot(stage, "--export-debug", PRESET, str(OUT))
+    out = PUBLIC if options.without_scenes else OUT
+    out.parent.mkdir(exist_ok=True)
+    out.unlink(missing_ok=True)
+    code, log = run_godot(stage, "--export-debug", PRESET, str(out))
     problems = [line for line in log.splitlines() if re.search(r"error|warning", line, re.IGNORECASE)]
     if problems:
         print("\n".join(problems))
-    if code != 0 or not OUT.exists():
+    if code != 0 or not out.exists():
         sys.exit(f"Godot no ha podido exportar ({code}):\n{log[-4000:]}")
-    with zipfile.ZipFile(OUT) as apk:
+    with zipfile.ZipFile(out) as apk:
         names = apk.namelist()
-    inside = sum(name.endswith(".chroma-scene") for name in names)
+        scenes = [name for name in names if name.endswith(".chroma-scene")]
+        derived = [name for name in scenes if b"pack con licencia" in apk.read(name)]
+    private = [name for name in scenes if f"/{OWN}/" not in name]
+    own = len(list((ROOT / "godot" / OWN).glob("*.chroma-scene")))
     libraries = [name for name in names if name.endswith(".so")]
-    if inside != count or not any("libchroma" in name for name in libraries):
-        sys.exit(f"El APK no está completo: {inside} escenas de {count}, {libraries}")
-    print(f"{OUT} ({OUT.stat().st_size / 1e6:.0f} MB, {inside} escenas, {', '.join(libraries)})")
+    if len(private) != count or len(scenes) - count != own or not any("libchroma" in name for name in libraries):
+        sys.exit(f"El APK no está completo: {len(private)} escenas de {count}, {len(scenes)} en total, {libraries}")
+    if options.without_scenes and (private or derived):
+        out.unlink()
+        sys.exit(f"El APK llevaba escenas del pack y se ha borrado: {private or derived}")
+    print(f"{out} ({out.stat().st_size / 1e6:.0f} MB, {count} escenas importadas y {own} propias, {', '.join(libraries)})")
 
 
 if __name__ == "__main__":

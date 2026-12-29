@@ -1,0 +1,19 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Gospel - Rescoldo
+mode CMajor
+bpm 84
+section A
+# C C7/E F F#dim7
+chord 4 0 0 0 4 7
+chord 4 0 4 0 4 7 10
+chord 4 5 5 5 9 0
+chord 4 6 6 6 9 0 3
+section B
+# C/G A7 Dm7 G7sus4:2 G7:2
+chord 4 0 7 0 4 7
+chord 4 9 9 9 1 4 7
+chord 4 2 2 2 5 9 0
+chord 2 7 7 7 0 2 5
+chord 2 7 7 7 11 2 5
+form A A B B

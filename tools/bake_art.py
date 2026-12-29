@@ -1,7 +1,7 @@
 """Pinta las ilustraciones de Chroma Orchestra (tools/art/*.js) y las guarda en godot/art/.
 
     python tools/bake_art.py                 todo
-    python tools/bake_art.py tags creatures  solo esas: grains, cover, tags, creatures, hills o bar
+    python tools/bake_art.py tags creatures  solo esas: grains, cover, tags, creatures, hills, bar o icon
 
 El dibujo se hace con el Canvas 2D de Chrome, sin ventana y en un perfil temporal. Solo hace falta
 repetirlo si cambia algún archivo de tools/art/; el resultado se versiona.

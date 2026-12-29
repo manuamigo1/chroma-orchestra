@@ -1,0 +1,18 @@
+chroma-scene 1
+# Armonia propia de Chroma Orchestra (tools/write_harmonies.py)
+name Ambient & Downtempo - Niebla baja
+mode CMajor
+bpm 60
+section A
+# Cmaj9 Em7/B Fmaj9 Gsus4
+chord 4 0 0 0 2 4 7 11
+chord 4 4 11 4 7 11 2
+chord 4 5 5 5 7 9 0 4
+chord 4 7 7 7 0 2
+section B
+# Am9 Fmaj7 Dm9 G7sus4
+chord 4 9 9 9 11 0 4 7
+chord 4 5 5 5 9 0 4
+chord 4 2 2 2 4 5 9 0
+chord 4 7 7 7 0 2 5
+form A A B B
