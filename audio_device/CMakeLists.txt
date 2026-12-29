@@ -6,6 +6,7 @@ add_library(audio_device STATIC
     src/miniaudio_impl.cpp
     src/mix_export.cpp
     src/replay_sound.cpp
+    src/stream_health.cpp
 )
 target_include_directories(audio_device
     PUBLIC include

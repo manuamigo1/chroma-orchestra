@@ -251,6 +251,27 @@ PackedFloat32Array AudioBridge::get_layer_levels() const {
     return out;
 }
 
+void AudioBridge::set_metering(bool on) { audio_->set_metering(on); }
+
+Dictionary AudioBridge::read_meter() {
+    const chroma::AudioMeterReading reading = audio_->read_meter();
+    const chroma::AudioDeviceInfo& info = audio_->info();
+    Dictionary out;
+    out["load"] = reading.load;
+    out["worst"] = reading.worst;
+    out["late"] = static_cast<std::int64_t>(reading.late);
+    out["blocks"] = static_cast<std::int64_t>(reading.blocks);
+    out["cuts"] = reading.cuts;
+    out["latency_ms"] = reading.latency_ms;
+    out["voices"] = audio_->feedback().active_voices.load(std::memory_order_relaxed);
+    out["rate"] = info.sample_rate;
+    out["device_rate"] = info.device_sample_rate;
+    out["period"] = info.period_frames;
+    out["periods"] = info.periods;
+    out["backend"] = String::utf8(info.backend.c_str());
+    return out;
+}
+
 const Dictionary& AudioBridge::keep_scene(const chroma::SceneSpec& spec, const chroma::Scene& scene) {
     Dictionary info;
     info["id"] = static_cast<int>(scenes_->size());
@@ -442,13 +463,13 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("lower_bow", "slot", "layer_id", "tone", "height", "pressure", "pan"), &AudioBridge::lower_bow);
     ClassDB::bind_method(D_METHOD("move_bow", "height", "pressure", "pan"), &AudioBridge::move_bow);
     ClassDB::bind_method(D_METHOD("lift_bow"), &AudioBridge::lift_bow);
-    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask", "muted"), &AudioBridge::set_bow, DEFVAL(0xFFFFFFFFll), DEFVAL(false));
+    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask", "muted"), &AudioBridge::set_bow, DEFVAL(std::int64_t{0xFFFFFFFF}), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_bow_mask", "slot", "mask"), &AudioBridge::set_bow_mask);
     ClassDB::bind_method(D_METHOD("set_bow_muted", "slot", "muted"), &AudioBridge::set_bow_muted);
     ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &AudioBridge::clear_bow);
     ClassDB::bind_method(D_METHOD("add_pluck_layer", "layer_id", "role"), &AudioBridge::add_pluck_layer);
     ClassDB::bind_method(D_METHOD("settle_pluck", "beat"), &AudioBridge::settle_pluck);
-    ClassDB::bind_method(D_METHOD("list_plucks", "scene_id", "role", "section", "beat", "tone", "points", "mask", "start"), &AudioBridge::list_plucks, DEFVAL(0xFFFFFFFFll), DEFVAL(-1.0));
+    ClassDB::bind_method(D_METHOD("list_plucks", "scene_id", "role", "section", "beat", "tone", "points", "mask", "start"), &AudioBridge::list_plucks, DEFVAL(std::int64_t{0xFFFFFFFF}), DEFVAL(-1.0));
     ClassDB::bind_method(D_METHOD("get_pluck_feel"), &AudioBridge::get_pluck_feel);
     ClassDB::bind_method(D_METHOD("set_pluck_feel", "feel"), &AudioBridge::set_pluck_feel);
     ClassDB::bind_method(D_METHOD("clear_strokes"), &AudioBridge::clear_strokes);
@@ -481,6 +502,8 @@ void AudioBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_sound_version"), &AudioBridge::get_sound_version);
     ClassDB::bind_method(D_METHOD("get_clock_beat"), &AudioBridge::get_clock_beat);
     ClassDB::bind_method(D_METHOD("get_layer_levels"), &AudioBridge::get_layer_levels);
+    ClassDB::bind_method(D_METHOD("set_metering", "on"), &AudioBridge::set_metering);
+    ClassDB::bind_method(D_METHOD("read_meter"), &AudioBridge::read_meter);
     ClassDB::bind_method(D_METHOD("get_scenes"), &AudioBridge::get_scenes);
     ClassDB::bind_method(D_METHOD("load_scene", "text"), &AudioBridge::load_scene);
     ClassDB::bind_method(D_METHOD("get_scene_text", "id"), &AudioBridge::get_scene_text);

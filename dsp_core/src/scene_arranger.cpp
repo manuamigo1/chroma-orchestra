@@ -387,7 +387,7 @@ bool write_arpeggio(const Form& form, Scene& scene) {
 
 // Celesta: tres notas de color, pulsadas en 3+3+2.
 bool write_sparkle(const Form& form, Scene& scene) {
-    constexpr std::size_t voices = 3;
+    static constexpr std::size_t voices = 3;
     const auto lines = lead_sections(form, [](const Chord& chord) {
         // Do-Mi-Si, por ejemplo, no cabe aquí a tres sin que dos se rocen: entonces, con una nota menos.
         std::vector<Voicing> found;

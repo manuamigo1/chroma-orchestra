@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "chroma/audio_meter.h"
 #include "chroma/engine.h"
 #include "chroma/offline_render.h"
 #include "chroma/replay_sound.h"
@@ -95,6 +96,10 @@ public:
     LayerModulation* modulation(int layer); // nullptr si la capa no existe
     void set_instrument_level(Instrument instrument, float level); // [0, kMaxLevel]; 1 = natural
     const EngineFeedback& feedback() const;
+
+    // Lo que cuesta el audio, para probarlo en otras máquinas. Apagado no hace nada; encendido, solo mira el reloj en cada bloque.
+    void set_metering(bool on);
+    AudioMeterReading read_meter(); // Desde la lectura anterior
 
     // Foto fija de lo que hay ahora, para exportarla: `scene` entera desde su principio, con las capas, sus
     // gestos, su máscara, sus trazos de arco, su modulación y los niveles. set_muted() no cuenta. No molesta al hilo de audio: sale

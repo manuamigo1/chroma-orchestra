@@ -5,6 +5,7 @@ extends RefCounted
 
 const Palette := preload("res://scripts/stroke_palette.gd")
 const Papers := preload("res://scripts/papers.gd")
+const Tablet := preload("res://scripts/tablet.gd")
 
 const FOLDER := "Chroma Orchestra/scenes"
 const EXTENSION := "chroma-scene"
@@ -84,6 +85,8 @@ const GENRES := {
 
 
 static func default_folder() -> String:
+	if OS.has_feature("mobile"): # Android no deja leer los documentos
+		return Tablet.SCENES
 	return OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join(FOLDER)
 
 

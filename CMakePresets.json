@@ -8,11 +8,27 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/msvc2022"
+    },
+    {
+      "name": "android-arm64",
+      "displayName": "Android arm64 (Clang del NDK)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/android-arm64",
+      "environment": { "ANDROID_NDK_ROOT": "C:/Tools/Android/sdk/ndk/29.0.14206865" },
+      "toolchainFile": "$env{ANDROID_NDK_ROOT}/build/cmake/android.toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ANDROID_ABI": "arm64-v8a",
+        "ANDROID_PLATFORM": "android-24",
+        "ANDROID_STL": "c++_static",
+        "BUILD_TESTING": "OFF"
+      }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "msvc2022", "configuration": "Release" },
-    { "name": "debug", "configurePreset": "msvc2022", "configuration": "Debug" }
+    { "name": "debug", "configurePreset": "msvc2022", "configuration": "Debug" },
+    { "name": "android", "configurePreset": "android-arm64" }
   ],
   "testPresets": [
     {

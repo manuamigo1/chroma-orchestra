@@ -110,7 +110,8 @@ func show_film(able: bool, ready_now: bool, progress: float) -> void:
 	_film_button.disabled = not able or not ready_now or progress >= 0.0
 	_film_button.progress = progress
 	if not able:
-		_explain(_film_button, "Guardar vídeo", "a este Windows le falta Media Foundation; lo demás funciona igual")
+		_explain(_film_button, "Guardar vídeo", "en la tablet todavía no se puede; lo demás funciona igual" if OS.has_feature("mobile")
+				else "a este Windows le falta Media Foundation; lo demás funciona igual")
 	elif progress >= 0.0:
 		_explain(_film_button, "Guardando el vídeo", "puedes seguir mirando; si vuelves al lienzo, se cancela")
 	else:

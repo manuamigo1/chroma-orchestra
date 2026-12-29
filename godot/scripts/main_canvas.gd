@@ -31,6 +31,8 @@ const Work := preload("res://scripts/work.gd")
 const WorkFile := preload("res://scripts/work_file.gd")
 const WorkKeeper := preload("res://scripts/work_keeper.gd")
 const Snapshot := preload("res://scripts/snapshot.gd")
+const Tablet := preload("res://scripts/tablet.gd")
+const Diagnostics := preload("res://scripts/diagnostics.gd")
 const Mode := Toolbar.Mode
 
 const SHADE_EASE := 0.4 # Por muestra: la presión no da saltos dentro de una pasada
@@ -129,6 +131,11 @@ var _opening_scene := false # El motor aún no ha dicho que ya está en la escen
 @onready var _timeline: TimelineStrip = %TimelineStrip
 
 
+func _enter_tree() -> void: # Antes de que la barra y la obra midan la ventana
+	if Tablet.is_here():
+		Tablet.enlarge(get_window())
+
+
 func _ready() -> void:
 	_painting.audio = _audio
 	_painting.tape = tape
@@ -225,6 +232,12 @@ func _ready() -> void:
 				_notebook.renew(path))
 	if show_welcome:
 		_notebook.look_in(works_folder, _biomes)
+	if Tablet.wants_diagnostics():
+		var diagnostics := Diagnostics.new()
+		diagnostics.setup(_painting, _audio, func() -> bool: return not _welcome.is_waiting() and not _replay.is_open, func() -> void:
+				if not _playing:
+					toggle_playing())
+		add_child(diagnostics)
 
 
 func _process(delta: float) -> void:
@@ -506,7 +519,9 @@ func _open_save_dialog(suggested: String, done: Callable) -> void:
 	var asked := ERR_UNAVAILABLE
 	var film := suggested.get_extension() == "mp4"
 	var folder: String = _save_folders[suggested.get_extension()]
-	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+	if OS.has_feature("mobile"): # Su diálogo no da una ruta en la que el motor pueda escribir
+		folder = Tablet.save_folder(OS.SYSTEM_DIR_MOVIES if film else OS.SYSTEM_DIR_MUSIC)
+	elif DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
 		asked = DisplayServer.file_dialog_show("Guardar tu vídeo" if film else "Guardar tu música", folder, suggested, false, DisplayServer.FILE_DIALOG_MODE_SAVE_FILE,
 				PackedStringArray(["*.mp4;Vídeo MP4;video/mp4" if film else "*.wav;Música WAV;audio/wav"]), func(ok: bool, paths: PackedStringArray, _filter: int) -> void:
 					done.call(paths[0] if ok and not paths.is_empty() else ""))

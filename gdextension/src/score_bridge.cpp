@@ -149,7 +149,7 @@ void ScoreBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("lower_bow", "slot", "layer_id", "tone", "height", "pressure", "pan"), &ScoreBridge::lower_bow);
     ClassDB::bind_method(D_METHOD("move_bow", "height", "pressure", "pan"), &ScoreBridge::move_bow);
     ClassDB::bind_method(D_METHOD("lift_bow"), &ScoreBridge::lift_bow);
-    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask", "muted"), &ScoreBridge::set_bow, DEFVAL(0xFFFFFFFFll), DEFVAL(false));
+    ClassDB::bind_method(D_METHOD("set_bow", "slot", "layer_id", "section", "beat", "tone", "points", "mask", "muted"), &ScoreBridge::set_bow, DEFVAL(std::int64_t{0xFFFFFFFF}), DEFVAL(false));
     ClassDB::bind_method(D_METHOD("set_bow_mask", "slot", "mask"), &ScoreBridge::set_bow_mask);
     ClassDB::bind_method(D_METHOD("set_bow_muted", "slot", "muted"), &ScoreBridge::set_bow_muted);
     ClassDB::bind_method(D_METHOD("clear_bow", "slot"), &ScoreBridge::clear_bow);

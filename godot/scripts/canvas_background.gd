@@ -62,6 +62,13 @@ var _night := ColorRect.new()
 var _lit := WorldEnvironment.new()
 var _view := Rect2(Vector2.ZERO, Vector2.ONE) # Lo que se ve, en unidades de la obra (Painting.view). El fondo lo llena entero
 var _pixels := Vector2i.ONE # Los de verdad
+## Píxeles por unidad de la ventana en las hojas del lienzo vivo. Con la ventana ampliada (tablet.gd) pueden ser más de uno.
+var pixel_ratio := 1.0:
+	set(value):
+		pixel_ratio = value
+		if not _fitted.is_empty():
+			fit.callv(_fitted)
+var _fitted := [] # Lo último que se le pidió a fit()
 var _detail := 1.0 # y cuántos por cada unidad: así el grano y el Bloom crecen y encogen con la obra
 
 
@@ -271,14 +278,16 @@ func _paint(slot: Slot) -> void:
 
 ## Ocupa toda la ventana. `canvas`, `view` y `to` son los de la obra (Painting.fit): `to` la lleva a la ventana.
 func fit(canvas := Vector2.ZERO, view := Rect2(), to := Transform2D.IDENTITY) -> void:
+	_fitted = [canvas, view, to]
 	var window := get_viewport().get_visible_rect().size
 	if view.size == Vector2.ZERO:
 		view.size = window
 		canvas = window
 	var stage := get_viewport() as SubViewport # En el vídeo, cada unidad de la ventana son varios píxeles
-	_pixels = stage.size if stage != null else Vector2i(window.ceil())
+	var is_scaled := stage != null or pixel_ratio != 1.0
+	_pixels = stage.size if stage != null else Vector2i((window * pixel_ratio).ceil())
 	_view = view
-	_detail = (_pixels.x if stage != null else window.x) / view.size.x
+	_detail = (_pixels.x if is_scaled else window.x) / view.size.x
 	_day.size = window
 	_night.size = window
 	night_sheet.position = view.position # Va en el lienzo, que ya está encajado
@@ -286,13 +295,17 @@ func fit(canvas := Vector2.ZERO, view := Rect2(), to := Transform2D.IDENTITY) ->
 	for sheet: ColorRect in [_day, _night, night_sheet]:
 		sheet.material.set_shader_parameter("size", view.size)
 	night_stage.size = _pixels
-	night_stage.size_2d_override = Vector2i.ZERO if stage == null or Vector2(_pixels) == window else Vector2i(window.round())
+	night_stage.size_2d_override = Vector2i.ZERO if not is_scaled or Vector2(_pixels) == window else Vector2i(window.round())
 	night_stage.canvas_transform = to
 	_lit.environment = environment if _detail == 1.0 else _spread_glow(_detail)
 	landscape.fit(canvas, view, _pixels)
 	for slot in _slots:
 		if slot.paper >= 0:
 			_paint(slot)
+
+
+func pixels() -> Vector2i:
+	return _pixels
 
 
 ## El mismo Bloom con más píxeles: cada nivel abarca el doble que el anterior, así que se corre lo que haga falta.

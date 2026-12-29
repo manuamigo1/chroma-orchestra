@@ -851,6 +851,43 @@ void test_replay() {
     listen(audio, 960);
 }
 
+// Medir no cambia ni una muestra, no reserva memoria y, apagado, no cuenta nada.
+void test_meter() {
+    AudioDevice plain, metered;
+    for (AudioDevice* audio : {&plain, &metered}) {
+        audio->set_variation(true, 7);
+        paint(*audio);
+        audio->set_playing(true);
+    }
+    pump(metered, 480);
+    std::vector<float> a(2 * 480), b(2 * 480);
+    plain.render(a.data(), 480);
+    check(metered.read_meter().blocks == 0, "Medidor: apagado no cuenta nada");
+    metered.set_metering(true);
+    const int memory_before = g_memory_ops;
+    bool same = true;
+    g_count_memory = true;
+    for (int i = 0; i < 200; ++i) {
+        plain.render(a.data(), 480);
+        metered.render(b.data(), 480);
+        same &= a == b;
+    }
+    g_count_memory = false;
+    check(same, "Medidor: el sonido es identico bit a bit");
+    check(g_memory_ops == memory_before, "Medidor: no reserva memoria");
+    const AudioMeterReading reading = metered.read_meter();
+    std::printf("[INFO] %.1f %% de un nucleo, %.1f %% el peor bloque\n", 100.0 * reading.load, 100.0 * reading.worst);
+    check(reading.blocks == 200 && reading.load > 0.0 && reading.worst >= reading.load, "Medidor: cuenta los bloques y lo que cuestan");
+    check(reading.cuts == -1 && reading.latency_ms == -1.0, "Medidor: sin salida abierta no se inventa cortes ni latencia");
+    check(metered.read_meter().blocks == 0, "Medidor: cada lectura empieza otra cuenta");
+
+    AudioMeter meter;
+    meter.add(2ms, 48, 48000); // 2 ms para un bloque de 1 ms
+    meter.add(500us, 48, 48000);
+    const AudioMeterReading late = meter.read();
+    check(late.late == 1 && std::abs(late.load - 1.25) < 1e-6 && std::abs(late.worst - 2.0) < 1e-6, "Medidor: un bloque mas lento que su musica es tarde");
+}
+
 void test_live(AudioBackend backend) {
     AudioDevice audio;
     audio.set_muted(true); // Antes de abrir: por la salida real no sale nada
@@ -905,6 +942,7 @@ int main(int argc, char** argv) {
     test_snapshot();
     test_export();
     test_replay();
+    test_meter();
     test_live(AudioBackend::Null);
     if (argc > 1 && std::strcmp(argv[1], "system") == 0) test_live(AudioBackend::System);
     std::printf("\n%s (%d fallos)\n", g_failures == 0 ? "TODO CORRECTO" : "HAY FALLOS", g_failures);

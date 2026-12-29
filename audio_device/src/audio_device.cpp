@@ -12,6 +12,7 @@
 
 #include "chroma/spsc_queue.h"
 #include "miniaudio.h"
+#include "stream_health.h"
 
 namespace chroma {
 namespace {
@@ -110,6 +111,8 @@ struct AudioDevice::Impl {
     bool open = false;
     AudioDeviceInfo info;
     std::string error;
+    AudioMeter meter;
+    std::uint32_t open_rate = kPreferredSampleRate; // La del motor. Cambia solo con el dispositivo cerrado
 
     // Fundido de cierre: el control pide silencio y el hilo de audio confirma.
     std::atomic<bool> fade_requested{false};
@@ -201,6 +204,7 @@ struct AudioDevice::Impl {
     void retire(std::shared_ptr<const ReplaySound> sound, bool running);
     // El motor o la repetición, y el paso de uno a otra.
     void process(float* out, std::uint32_t frames) noexcept;
+    void render(float* interleaved_stereo, std::uint32_t frames) noexcept;
 
     void close() {
         if (!open) return;
@@ -266,6 +270,7 @@ bool AudioDevice::start(AudioBackend backend) {
     }
 
     s.engine.prepare(s.device.sampleRate, s.bpm);
+    s.open_rate = s.device.sampleRate;
     s.fade_requested.store(false, std::memory_order_relaxed);
     s.silent.store(false, std::memory_order_relaxed);
     s.fade_gain = 1.0f;
@@ -561,6 +566,14 @@ Score AudioDevice::snapshot(const Scene& scene) const {
     return score;
 }
 
+void AudioDevice::set_metering(bool on) { impl_->meter.turn_on(on); }
+
+AudioMeterReading AudioDevice::read_meter() {
+    AudioMeterReading reading = impl_->meter.read();
+    if (is_running()) read_stream_health(impl_->device, reading.cuts, reading.latency_ms);
+    return reading;
+}
+
 const EngineFeedback& AudioDevice::feedback() const { return impl_->engine.feedback(); }
 
 std::uint32_t AudioDevice::sample_rate() const { return impl_->open ? impl_->device.sampleRate : kPreferredSampleRate; }
@@ -682,12 +695,23 @@ void AudioDevice::Impl::process_replay(float* out, std::uint32_t frames, const R
 
 void AudioDevice::render(float* interleaved_stereo, std::uint32_t frames) noexcept {
     Impl& s = *impl_;
+    if (!s.meter.is_on()) {
+        s.render(interleaved_stereo, frames);
+        return;
+    }
+    const auto began = AudioMeter::Clock::now();
+    s.render(interleaved_stereo, frames);
+    s.meter.add(AudioMeter::Clock::now() - began, frames, s.open_rate);
+}
+
+void AudioDevice::Impl::render(float* interleaved_stereo, std::uint32_t frames) noexcept {
+    Impl& s = *this;
     s.apply_commands();
     s.process(interleaved_stereo, frames);
 
-    const bool muted = s.muted.load(std::memory_order_relaxed);
-    if (muted || s.mute_gain < 1.0f) {
-        const float step = muted ? -s.mute_step : s.mute_step;
+    const bool hushed = s.muted.load(std::memory_order_relaxed);
+    if (hushed || s.mute_gain < 1.0f) {
+        const float step = hushed ? -s.mute_step : s.mute_step;
         for (std::uint32_t n = 0; n < frames; ++n) {
             s.mute_gain = std::clamp(s.mute_gain + step, 0.0f, 1.0f);
             interleaved_stereo[2 * n] *= s.mute_gain;
