@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://manuamigo1.github.io/chroma-orchestra/sitemap.xml
